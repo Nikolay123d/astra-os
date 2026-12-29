@@ -1,0 +1,86 @@
+name: Import verified Linux RC8 (one-time)
+on:
+  push:
+    branches:
+      - import/verified-linux-rc8
+    paths:
+      - .github/workflows/import-verified-linux-rc8.yml
+permissions:
+  contents: write
+concurrency:
+  group: astra-release-import
+  cancel-in-progress: false
+
+jobs:
+  import-rc8:
+    if: github.repository == 'Nikolay123d/astra-os' && github.ref == 'refs/heads/import/verified-linux-rc8'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SOURCE_REPO: Nikolay123d/nikolaj-dev-landing
+      TAG: v1.1.0-linux-rc8
+    steps:
+      - name: Verify published original, upload draft, re-download and publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          cd "$work"
+          cat > manifest.sha256 <<'HASHES'
+          cd164de4d6cf9551b66632b03d7c3dd199e4a98a0f7a11c3265455708e568e06  astra-os_1.1.0.rc8_amd64.deb
+          96e94a8ca663c0d5f51e382c7e6ad6a5d76f5f4374c53b976ae9a7ebe81c65b8  astra-os_1.1.0.rc8_amd64.deb.sha256
+          ea8119b4c8f0224d8723afae32f6191cbcf1d92f9b6baadde7c933e361d265fe  AstraOS-Dot-Linux-1.1.0-rc8.zip
+          3214d45e1836763cb20c5cec7e481d4b1f750c6159523d75d99045ae573eb281  AstraOS-Dot-Linux-1.1.0-rc8.zip.sha256
+          8909e4ea18cd29fd9515a36ad96cea072d0898db2c471f7d5ea0ae99fd226e33  browser-qa.json
+          2bd7a267daabbabd4453df71209506aceb889025e4b9bbd5d185a0a78f54fc04  handoff-qa.json
+          feeae36a68e81345abd3426b4514183dc3123202caa65fcbba96e50242f7f15b  parser.json
+          1ac84a7dcb22133ce36d4b57721d95fcbe0b90b832e27756c86c2f3f35eddad9  public-research-smoke.png
+          673792447510cd2016d40084b1eb683cb44a3312646f1b0d296fd63f0ebfabbd  rc7-layout.json
+          e88a3a8f58b9c9a80a4cb8af82630560883c8a737dab561b3de82ddcabf764c9  rc8-browser.png
+          c757eecf6b1f457ae91379daf1b57b8ed37922b7226f310f941d63a1aa024fa2  rc8-chat.png
+          bb144ab0f3a3c9b23ea8ef9d9b24a5c5d0b3b4e8b6966f51a7bc4044050f01e5  rc8-memory.png
+          882f5f8e132ec9045b2584fb5457e6616dcbb2f65b8377e30ca5ecff6d71e79b  rc8-models.png
+          a6c957c26135ec9836c3a75b0af732e02917386880d4d4871a6320f328fbc66c  rc8-native-browser.png
+          d3ec4cceb1c780ee08c51e083fd3288d7b6f662260b689fcd1fe37c1d6c67245  rc8-onboarding.json
+          7dd96170a345dbb04b048e6c5fbdc04811fdd287d77d9613de186958927324e0  rc8-persona.png
+          67da63b997cfd038720adae9db66ee3bb35650d4a805f47dba7ade6fed9650bd  rc8-workspace.json
+          df4b0274856b966c1d7e9fea6d51029f9401a3fd87f5b56ebb90c922d39812ea  research-qa.json
+          3078bb84082799e87a2126b0b02dcb4888e60cae467490f9b47ff3465829f6d9  voice-rc8.json
+          HASHES
+          # Original release was confirmed as public prerelease before this branch push.
+          source="https://github.com/${SOURCE_REPO}/releases/download/${TAG}"
+          while read -r sha name; do
+            curl --fail --location --retry 3 --silent --show-error "$source/$name" --output "$name"
+          done < manifest.sha256
+          sha256sum --check manifest.sha256
+          sha256sum --check astra-os_1.1.0.rc8_amd64.deb.sha256
+          sha256sum --check AstraOS-Dot-Linux-1.1.0-rc8.zip.sha256
+          python3 - <<'PY'
+          import json
+          b=json.load(open("browser-qa.json"));v=json.load(open("voice-rc8.json"));h=json.load(open("handoff-qa.json"));r=json.load(open("research-qa.json"));o=json.load(open("rc8-onboarding.json"));l=json.load(open("rc7-layout.json"));w=json.load(open("rc8-workspace.json"))
+          assert b["passed"] and len(b["commands"])==48 and len(b["models"])==2 and all(r["llm_calls_for_browser"]==0 for r in b["models"]) and sum(x["ok"] for x in b["commands"])==42
+          assert v["passed"]==v["total"]==42 and v["wake_passed"]==3 and h["passed"] and h["count"]==31
+          assert r["passed"] and r["public_smoke"]["status"]=="PASS" and r["public_smoke"]["independent_match"] and not r["public_smoke"]["search_results_read"]
+          assert o["complete"] and o["live_weather"]=="PASS" and len(l["checks"])==5 and len(w["checks"])>=12
+          print("Acceptance confirmed")
+          PY
+          # Refuse to overwrite any existing RC8 tag/release.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Existing release requires explicit maintainer inspection; no overwrite"
+            exit 1
+          fi
+          assets=( $(awk '{print $2}' manifest.sha256) )
+          # Preserve the source's sidecars and generate evidence-only checksums.
+          for file in browser-qa.json handoff-qa.json research-qa.json rc8-workspace.json rc7-layout.json rc8-onboarding.json voice-rc8.json parser.json rc8-chat.png rc8-models.png rc8-persona.png rc8-memory.png rc8-browser.png rc8-native-browser.png public-research-smoke.png; do
+            sha256sum "$file" > "$file.sha256"
+            assets+=("$file.sha256")
+          done
+          gh release create "$TAG" --draft --prerelease --target "$GITHUB_SHA" --title 'Astra OS 1.1.0 RC8 · new interface, weather and browser safety' --notes 'Experimental Linux RC8. Native WebKit: 48/48 expected outcomes (42 actions, 6 safe refusals), both real Qwen3 1.7B and 8B, zero LLM calls for browser actions. 31 safe handoff checks on synthetic account, direct official source and live forecast checks, five actual UI sections and viewports, real TTS, 42/42 synthetic voice results, opt-in X11 cursor movement. Physical microphone, arbitrary external browser sites, actual accounts, Wayland and Windows 11 not certified here. Verified original https://github.com/Nikolay123d/nikolaj-dev-landing/releases/tag/v1.1.0-linux-rc8. © 2026 Nikolaj Yurchik.' "${assets[@]}"
+          verify="$(mktemp -d)"
+          gh release download "$TAG" --dir "$verify"
+          for file in "${assets[@]}"; do cmp "$file" "$verify/$file"; done
+          (cd "$verify" && sha256sum --check "$work/manifest.sha256")
+          gh release edit "$TAG" --draft=false --prerelease
+          gh release view "$TAG" --json url,isDraft,isPrerelease,assets
