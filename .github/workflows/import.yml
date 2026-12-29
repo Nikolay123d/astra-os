@@ -1,0 +1,47 @@
+name: Windows 1.1.1 RC4 - verify and publish Windows prerelease
+on:
+  push:
+    branches:
+      - import/verified-windows-111-rc4
+permissions:
+  contents: write
+concurrency: astra-windows-v111rc4-import
+jobs:
+  import:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the RC2 base, apply the Windows delta and publish the verified prerelease
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SRC: '5ac43e12014f9d92e118ee4ef51c289d7269e9b5'
+          TAG: v1.1.1-windows-rc4
+          EXE: AstraOS-1.1.1-rc4-Windows-x64.exe
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$SRC" --jq .sha)" = "$SRC"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq length)" = 0
+          curl -fsSL --retry 3 --connect-timeout 20 --max-time 540 https://github.com/Nikolay123d/astra-os/releases/download/v1.1.1-windows-rc2/AstraOS-1.1.1-rc2-Windows-x64.exe -o baseline.exe
+          python3 restore_artifact.py
+          cd files
+          echo "2378dbf13d1256fc8f4dfb62383a58de40b47fba2c2af2bde4b3b8e21d60f5a9  $EXE" | sha256sum --check
+          sha256sum --strict --check SHA256SUMS.txt
+          unzip -tq AstraOS-1.1.1-rc4-Windows-Source.zip
+          unzip -tq AstraOS-1.1.1-rc4-Windows-Evidence.zip
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$SRC" --prerelease --latest=false --title 'Astra OS 1.1.1-rc4 · Windows x64 · Aurora · Проверочная версия' --notes-file CHANGELOG.md "$EXE" *.zip *.md *.png SHA256SUMS.txt
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets | python3 -c 'import json,sys; j=json.load(sys.stdin); assert not j["isDraft"] and j["isPrerelease"] and all(a["state"]=="uploaded" for a in j["assets"]) and len(j["assets"])>=12; print("Prerelease verified",len(j["assets"]))'
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets > ../result.json
+          python3 - <<'PY'
+          from pathlib import Path
+          import json,hashlib
+          assets={a["name"]:a for a in json.load(open("../result.json"))["assets"]}
+          for f in Path(".").iterdir():
+              assert assets[f.name]["size"]==f.stat().st_size
+              with f.open("rb") as h:
+                  assert assets[f.name]["digest"]=="sha256:"+hashlib.file_digest(h,"sha256").hexdigest()
+          print("GitHub release digests checked",len(assets))
+          PY
