@@ -1,0 +1,40 @@
+name: Mirror verified Astra RC19 prerelease
+on:
+  push:
+    branches: [astra-rc19-release-mirror]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Fetch and verify exact original public prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/rc19-mirror
+          gh release view v1.1.0-linux-rc19 --repo Nikolay123d/nikolaj-dev-landing --json isDraft,isPrerelease --jq '.isDraft == false and .isPrerelease == true' | grep -Fx true
+          gh release download v1.1.0-linux-rc19 --repo Nikolay123d/nikolaj-dev-landing --dir /tmp/rc19-mirror
+          cd /tmp/rc19-mirror
+          sha256sum -c SHA256SUMS.txt
+          echo 'd8a4207768b41b4d0130fa36efe4d8882af150d61352e459757d3e5c4d5cc44b  astra-os_1.1.0.rc19_amd64.deb' | sha256sum -c
+          echo '3c48b2251f31bff73a91b3604e01f0fe0d368015088695db17fecc9eb3745ed1  AstraOS-Dot-Linux-1.1.0-rc19.zip' | sha256sum -c
+      - name: Publish identical prerelease to official Astra repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd /tmp/rc19-mirror
+          gh release view v1.1.0-linux-rc19 --repo Nikolay123d/nikolaj-dev-landing --json body --jq .body > /tmp/rc19-notes.md
+          if gh release view v1.1.0-linux-rc19 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo 'Refuse existing RC19 release overwrite';exit 1;fi
+          gh release create v1.1.0-linux-rc19 --repo "$GITHUB_REPOSITORY" --target "${{ github.sha }}" --draft --prerelease --latest=false --title 'Astra OS 1.1.0 RC19 · Aurora UI, global voice and local browser' --notes-file /tmp/rc19-notes.md ./*
+          mkdir -p /tmp/mirror-check
+          gh release download v1.1.0-linux-rc19 --repo "$GITHUB_REPOSITORY" --dir /tmp/mirror-check
+          cd /tmp/mirror-check
+          sha256sum -c SHA256SUMS.txt
+          for f in /tmp/rc19-mirror/*;do cmp "$f" "$(basename "$f")";done
+          gh release edit v1.1.0-linux-rc19 --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
+          gh release view v1.1.0-linux-rc19 --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease --jq '.isDraft == false and .isPrerelease == true' | grep -Fx true
