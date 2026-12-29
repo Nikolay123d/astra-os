@@ -7,7 +7,7 @@ window.Shell112=(()=>{
  const tabs={chat:"talk112",browser:"web",planner:"plan112",models:"models",memory:"memory",tools:"more112",settings:"prefs112"};
  const art={chat:6,browser:2,planner:7,models:8,memory:3,tools:5,settings:4};
  const root=$("chat"),pane=$("pane112"),portrait=$("portrait112");
- let view="chat",testing=false,awake=null,entries=[],onlyNotes=false,scan=0,timer;
+ let view="chat",testing=false,startingTest=false,awake=null,entries=[],onlyNotes=false,scan=0,timer;
  const choose=(ids,id)=>ids.forEach(x=>$(x).setAttribute("aria-pressed",x===id));
  for(const [k,id] of Object.entries(tabs)){
   paintButton(id,k==="tools"?"more":k,25);
@@ -226,10 +226,15 @@ window.Shell112=(()=>{
    const bar=node("b","");bar.style.height=(4+Math.exp(-Math.pow((j-18)/3,2))*94+Math.exp(-Math.pow((j-8)/3,2))*38+8*Math.sin(j/2))+"px";side.append(bar);
  }
  $("test112").onclick=$("sound112").onclick=async()=>{
+  if(startingTest)return;
   if(testing)return endTest();
   if(!awake)return;
   testing=true;txt("test112","Остановить тест");$("mic112").classList.add("testing112");
-  const x=await astraWake.test({device:$("device112").value,threshold:awake.threshold});
+  // Switching from patrol to a trial emits a transient "off" before the test starts.
+  startingTest=true;
+  let x;
+  try{x=await astraWake.test({device:$("device112").value,threshold:awake.threshold,restore:true})}
+  finally{startingTest=false}
   if(!x.ok||view!=="settings"){await endTest();feedback(x.error)}
  };
  $("device112").onchange=$("wake112").onchange=async(e)=>{
@@ -242,7 +247,7 @@ window.Shell112=(()=>{
  window.addEventListener("astra-mic",({detail:d})=>{
   $("micBadge112").hidden=testing||d.mode==="off";
   txt("micBadge112",d.mode==="talk"?"Слушаю · выключить":"Жду «Привет, Астра» · выключить");
-  if(testing&&!d.testing&&d.mode==="off"){endTest();return}if(testing){$("mic112").style.setProperty("--level",Math.max(.05,d.level/60));feedback(d.error||d.phrase||d.info||"Уровень "+d.level+"%")}
+  if(testing&&!d.testing&&d.mode==="off"){if(!startingTest)endTest();return}if(testing){$("mic112").style.setProperty("--level",Math.max(.05,d.level/60));feedback(d.error||d.phrase||d.info||"Уровень "+d.level+"%")}
  });
  $("micBadge112").onclick=()=>astraWake.listen("off");
  $("commands112").onclick=()=>window.AstraTour.commands();

@@ -144,10 +144,16 @@ class Decoder:
         self.lib.vosk_recognizer_reset(self.rec)
         self.greeting=[]
         self.frames=[]
+        self.clear_audio()
         self.live=False
         self.silence=self.elapsed=0.
         self.hit=""
         self.floor=[]
+    def clear_audio(self):
+        self.segment=[]
+        self.voiced_seconds=0.
+        self.audio_epoch=None
+
     def keyphrase(self,frames,*,split=False,strict=False):
         # A second recognizer shares the same acoustic model. Lazy allocation,
         # no second continuous stream and at most 4.5 seconds per check.
@@ -223,9 +229,13 @@ class Decoder:
     def feed(self,data,priority=False):
         if not data:return ""
         if self.recheck and self.listener.asr and self.listener.asr.engine!="vosk" and not self.listener.speaking and not priority:
+            epoch=self.listener.asr.epoch
+            if self.audio_epoch!=epoch:
+                self.clear_audio()
+                self.audio_epoch=epoch
             if not self.live:del self.segment[:-6]
             if len(self.segment)<340:self.segment.append(data)
-        else:self.segment.clear()
+        else:self.clear_audio()
         if self.greeting and (self.listener.mode!="patrol" or self.listener.prefix_until<time.monotonic()):
             self.greeting=[]
         if self.recheck and self.listener.mode=="patrol":
@@ -251,6 +261,7 @@ class Decoder:
         if not voice:self.noise+=min(1,dt*1.3)*(min(1800,rms)-self.noise)
         else:
             self.live=True
+            if self.segment:self.voiced_seconds+=dt
             self.gain+=(min(18,2200/rms)-self.gain)*min(1,dt*10)
         self.elapsed+=dt
         self.silence=0 if voice else self.silence+dt
@@ -266,11 +277,12 @@ class Decoder:
             self.live=False
             self.hit=""
             if not heard:
-                self.segment.clear()
+                self.clear_audio()
                 self.frames.clear()
                 return ""
-            finished,self.segment=self.segment,[]
-            return self.listener.refine(self.confirm(text),finished)
+            finished,voiced=self.segment,self.voiced_seconds
+            self.clear_audio()
+            return self.listener.refine(self.confirm(text),finished,voiced)
         if priority and self.live and self.elapsed>.18:
             partial=clean(json.loads(self.lib.vosk_recognizer_partial_result(self.rec)).get("partial",""))
             if STOP.fullmatch(partial) or OFF.fullmatch(partial):
@@ -281,7 +293,7 @@ class Decoder:
             else:self.hit=""
         if self.live and (self.silence>=(1.1 if self.listener.mode=="patrol" else .72) or self.elapsed>=16):
             text=self.confirm(json.loads(self.lib.vosk_recognizer_final_result(self.rec)).get("text",""))
-            text=self.listener.refine(text,self.segment)
+            text=self.listener.refine(text,self.segment,self.voiced_seconds)
             saved=self.greeting
             self.reset()
             self.greeting=saved
@@ -328,7 +340,7 @@ class Listener:
         self.lib=lib
         self.model=lib.vosk_model_new(str(ROOT/"vosk-model-small-ru-0.22").encode())
         if not self.model:raise OSError()
-    def refine(self,raw,frames):
+    def refine(self,raw,frames,voiced=0.):
         # The fast Vosk path always handles stop, the wake phrase and tour.
         # Only one local retry may run, never stall the device capture thread.
         if not frames or not self.asr or self.asr.engine=="vosk":return raw
@@ -349,10 +361,12 @@ class Listener:
                 self.serial114+=1
                 return raw
             if waiting:
-                if self.prefix_until>now or re.fullmatch(HI,text):return raw
+                if OTHER.match(text) or self.prefix_until>now or re.fullmatch(HI,text):return raw
                 # A weak model must not trigger on an arbitrary TV sentence.
                 if not re.match(r"^(?:(?:ну|а|эй) )?(?:прив[еи]т|привед|ривет|при вет|приве|прывет)\b",text):return raw
-            if not text or len(frames)<7:return raw
+            # Vosk RU can leave a non-Russian utterance blank. Require sustained
+            # speech and an active conversation, never wake from silence.
+            if len(frames)<7 or (not text and (self.mode!="talk" or voiced<.35)):return raw
             if self.alternate and self.alternate.is_alive():
                 self.serial114+=1
                 return raw
