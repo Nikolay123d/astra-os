@@ -1,0 +1,23 @@
+name: Withdraw Windows RC4 after microphone regression
+on:
+  push:
+    branches: [hold/windows-111-rc4]
+permissions:
+  contents: write
+jobs:
+  withdraw:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Quarantine only the affected Windows RC4 prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          p="repos/Nikolay123d/astra-os/releases"
+          tag=v1.1.1-windows-rc4
+          id=$(gh api "$p/tags/$tag" --jq '. | select(.prerelease and .tag_name=="v1.1.1-windows-rc4") | .id')
+          test -n "$id"
+          gh api -X PATCH "$p/$id" -f name='WITHDRAWN · Windows RC4 · Не устанавливать' -f body='Обнаружена ошибка голосового ввода на первом кадре. Эта версия отозвана. Используйте обновлённый выпуск на официальном сайте.' --silent
+          gh api -X PATCH "$p/$id" -F draft=true --silent
+          gh api "$p/$id" --jq '.draft' | grep -Fx true
+
