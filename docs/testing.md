@@ -2,11 +2,23 @@
 
 | Version | Status | Evidence |
 | --- | --- | --- |
+| Linux 1.1.0 RC6 | Experimental release candidate | [GitHub assets and test report](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc6), [native acceptance CI](https://github.com/Nikolay123d/nikolaj-dev-landing/actions/runs/52436342304) |
 | Linux 1.1.0 RC5 | Experimental release candidate | [GitHub assets and test report](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc5) |
 | Linux 1.1.0 RC4 | Experimental release candidate | [GitHub assets](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc4), [CI log](https://github.com/Nikolay123d/nikolaj-dev-landing/actions/runs/52426641089), [report](https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/qa-rc4.json) |
 | Windows x64 1.1.0 beta | Experimental release | [GitHub assets](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-windows-beta) |
 
-All three prereleases were mirrored into this standalone repository with the original payload hashes and exact binary content. [Verified import run](https://github.com/Nikolay123d/astra-os/actions/runs/52436235269). The historical [source publication](https://github.com/Nikolay123d/nikolaj-dev-landing/releases) remains unchanged.
+All four prereleases were mirrored into this standalone repository with the original payload hashes and exact binary content. [Initial verified import](https://github.com/Nikolay123d/astra-os/actions/runs/52436235269) · [RC6 verified import](https://github.com/Nikolay123d/astra-os/actions/runs/52437233503). The historical [source publication](https://github.com/Nikolay123d/nikolaj-dev-landing/releases) remains unchanged.
+
+## RC6 native browser and voice acceptance
+
+- Browser: **46/46 expected results**, 42 successful actions and four safe refusals; Qwen3 1.7B / 8B native configurations.
+- Browser actions required **zero LLM calls**; median core 5 ms, median end-to-end command 82 ms.
+- RC6 measured RSS 4209.9 / 9477.0 MiB for Qwen3 1.7B / 8B configurations; individual ordinary LLM probe 865 / 3270 ms. These are isolated probes, not a general accuracy or performance claim.
+- Voice A/B on identical synthetic virtual-microphone prompts: **42/42 RC6 versus 36/42 RC5**.
+- 33/33 positive commands and 9/9 negative cases; wake recognition 3/3 versus 1/3. Median voice path 3790 ms versus 3879 ms.
+- These results are controlled-fixture evidence, not proof for real sites or physical microphone use. The Groq API was not tested.
+
+[Release evidence](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc6) includes browser and parser reports, voice RC6/A-B reports and actual screenshots. Historical RC5 measurements below were separate from the RC6 measurements above.
 
 ## RC5 browser command verification
 

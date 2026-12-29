@@ -4,16 +4,16 @@ Astra OS is experimental. Use a test profile and keep a backup. Obtain packages 
 
 ## Ubuntu 24.04 amd64
 
-1. Download the RC5 .deb and its SHA-256 file from the [release](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc5).
+1. Download the RC6 .deb and its SHA-256 file from the [release](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc6).
 2. In your downloads folder, verify the package. The GitHub filename is sanitized to include dots; the website filename contains a tilde. Both have this SHA-256:
 
 ```bash
-sha256sum 'astra-os_1.1.0.rc5_amd64.deb'
-# expected: bc26afe061535e6f6f231deb7754e32518ee3d70b08f81d0c82214139f4b7f8a
-sudo apt install './astra-os_1.1.0.rc5_amd64.deb'
+sha256sum 'astra-os_1.1.0.rc6_amd64.deb'
+# expected: 3974ff053b1cb8f46765fb3e424c23f1f9137309a4e806007eb40e72194f06c0
+sudo apt install './astra-os_1.1.0.rc6_amd64.deb'
 ```
 
-If you downloaded from the website instead, substitute `astra-os_1.1.0~rc5_amd64.deb` in both commands. Ubuntu Universe and a functioning system keyring may be needed. The test target was Ubuntu 24.04 amd64. Other distributions are not certified.
+If you downloaded from the website instead, substitute `astra-os_1.1.0~rc6_amd64.deb` in both commands. Ubuntu Universe and a functioning system keyring may be needed. The test target was Ubuntu 24.04 amd64. Other distributions are not certified.
 
 Open Astra OS from the applications menu. Choose the local model download (Qwen3 1.7B Q8, about 1.83 GB), select an existing compatible GGUF model, or explicitly select an optional API provider. Local inference needs no cloud key. Internet access is needed for downloads, websites and cloud services.
 
@@ -37,4 +37,4 @@ Only run a matching file from the official source. Review installer prompts and 
 
 ## Source and reproducibility
 
-The public Linux RC5 source archive is in the release assets. Its SHA-256 is `51836a53fc77c7429657f7095ee9b68e33e13c76533c9cf80485f40037b530b9`. Keep this exact archive, package and their sidecars for a reproducibility check. The prior [RC4 release](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc4) included a source archive from which a prior package rebuild matched the published RC4 package hash exactly; that fact is not itself proof of RC5 reproducibility.
+The public Linux RC6 source archive is in the release assets. Its SHA-256 is `80dc071cd803b21d7228c764eca2225901ed7adf5b40c5e4ce383448dc19e61e`. Keep this exact archive, package and their sidecars for a reproducibility check. The prior [RC4 release](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc4) included a source archive from which a prior package rebuild matched the published RC4 package hash exactly; that fact is not itself proof of RC6 reproducibility.

@@ -4,7 +4,7 @@
 
 **A desktop AI companion: local models, voice, persistent personality and deterministic computer actions.**
 
-[![Linux](https://img.shields.io/badge/Linux-1.1.0%20RC5-2ea44f)](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc5) [![Windows](https://img.shields.io/badge/Windows-1.1.0%20beta-0078D4)](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-windows-beta) [![Status](https://img.shields.io/badge/status-experimental-orange)](docs/testing.md)
+[![Linux](https://img.shields.io/badge/Linux-1.1.0%20RC6-2ea44f)](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc6) [![Windows](https://img.shields.io/badge/Windows-1.1.0%20beta-0078D4)](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-windows-beta) [![Status](https://img.shields.io/badge/status-experimental-orange)](docs/testing.md)
 
 [Official website](https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/) · [Downloads and setup](https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/#help) · [Русский](README.ru.md) · [Terms and privacy](https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/terms.html)
 
@@ -25,14 +25,14 @@
 
 ## Download
 
-The official [GitHub Releases](https://github.com/Nikolay123d/astra-os/releases) contain verified mirrors of the original publication. Historical release integrity and migration are documented in the [import workflow run](https://github.com/Nikolay123d/astra-os/actions/runs/52436235269). Before downloading, review the [terms and privacy policy](https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/terms.html). The website provides an explicit acceptance checkbox; optional download statistics are separate.
+The official [GitHub Releases](https://github.com/Nikolay123d/astra-os/releases) contain verified mirrors of the original publication. Historical release integrity and migration are documented in the [original import run](https://github.com/Nikolay123d/astra-os/actions/runs/52436235269) and the [RC6 import run](https://github.com/Nikolay123d/astra-os/actions/runs/52437233503). Before downloading, review the [terms and privacy policy](https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/terms.html). The website provides an explicit acceptance checkbox; optional download statistics are separate.
 
 | Platform | Channel | Download |
 | --- | --- | --- |
-| Ubuntu 24.04 amd64 | 1.1.0 RC5, experimental | [Linux release](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc5) · [Official website](https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/) |
+| Ubuntu 24.04 amd64 | 1.1.0 RC6, experimental | [Linux release](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc6) · [Official website](https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/) |
 | Windows x64 | 1.1.0 beta, experimental | [Windows release](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-windows-beta) · [Official website](https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/) |
 
-The release pages contain checksums; see [installation](docs/installation.md) for verification. Linux model weights are downloaded separately on request. The Windows installer is approximately 102.6 MB. The Linux RC5 package is approximately 64.4 MB.
+The release pages contain checksums; see [installation](docs/installation.md) for verification. Linux model weights are downloaded separately on request. The Windows installer is approximately 102.6 MB. The Linux model is downloaded separately; RC6 package is approximately 64.4 MB.
 
 ## Inside Astra
 
@@ -46,7 +46,7 @@ The release pages contain checksums; see [installation](docs/installation.md) fo
 <img alt="Astra browser" src="https://raw.githubusercontent.com/Nikolay123d/nikolaj-dev-landing/98a61dc1c8f0345fc54171449b52dded21c84f25/astra-os/rc4-browser.png" width="470">
 </p>
 
-Screenshots above are genuine public RC4 Linux test captures. They are not conceptual renders. For RC5, see the [real browser](https://github.com/Nikolay123d/astra-os/releases/download/v1.1.0-linux-rc5/Qwen3-1.7B-Q8_0-browser.png) and [full-screen playback](https://github.com/Nikolay123d/astra-os/releases/download/v1.1.0-linux-rc5/Qwen3-1.7B-Q8_0-fullscreen.png) screenshots from the native test.
+Screenshots above are genuine public RC4 Linux test captures. They are not conceptual renders. For RC6, see the [real browser](https://github.com/Nikolay123d/astra-os/releases/download/v1.1.0-linux-rc6/Qwen3-1.7B-Q8_0-browser.png) and [full-screen playback](https://github.com/Nikolay123d/astra-os/releases/download/v1.1.0-linux-rc6/Qwen3-1.7B-Q8_0-fullscreen.png) screenshots from the native test.
 
 ## Hardware guidance
 
@@ -55,13 +55,15 @@ Screenshots above are genuine public RC4 Linux test captures. They are not conce
 | Linux + Qwen3 1.7B Q8 | 8 GB RAM | 12–16 GB RAM |
 | Linux + Qwen3 8B Q4_K_M | 16 GB RAM | 24–32 GB RAM |
 
-Use a modern 64-bit CPU; four or more CPU threads are a reasonable starting point for 1.7B, and eight or more for 8B. Allow at least 4 GB / 10 GB of free storage respectively. GPU acceleration may help with a supported inference backend; exact GPU requirements and VRAM compatibility have not been independently verified. These are planning estimates, not certified minimums. RC5 measured RSS of 4209.7 / 9477.0 MiB in the two native runs, respectively. Leave headroom for the operating system, browser tabs and other processes. Comparable Windows requirements remain unverified.
+Use a modern 64-bit CPU; four or more CPU threads are a reasonable starting point for 1.7B, and eight or more for 8B. Allow at least 4 GB / 10 GB of free storage respectively. GPU acceleration may help with a supported inference backend; exact GPU requirements and VRAM compatibility have not been independently verified. These are planning estimates, not certified minimums. RC6 measured RSS of 4209.9 / 9477.0 MiB in the two native runs, respectively. Leave headroom for the operating system, browser tabs and other processes. Comparable Windows requirements remain unverified.
 
 ## Evidence, not promises
 
-RC5 passed **46/46 expected native WebKit outcomes** (42 successful actions and four safe refusals), 23 per real Qwen3 1.7B / 8B model configuration. Browser actions invoked the language model **zero times**. Median core command time was **5 ms** and median complete command time **81.5 ms** in the fixture. The real LLM probe took 875 ms / 3118 ms respectively; these are single ordinary probes, not an accuracy benchmark.
+RC6 passed **46/46 expected native WebKit outcomes** (42 successful actions and four safe refusals), using real Qwen3 1.7B / 8B configurations. Browser actions invoked the language model **zero times**. Median core command time was **5 ms** and median complete command time **82 ms** in the fixture.
 
-[RC5 release evidence](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc5) · [Test notes and limitations](docs/testing.md). Some actions, physical microphones, real third-party sites, and the Groq API have not been verified by this suite. Historical RC4 scored **88/100** in a separate strict 100-request local benchmark, not a directly comparable test of browser skills.
+Virtual-microphone A/B testing on identical synthetic voice prompts improved from **36/42 (RC5) to 42/42 (RC6)**, including all 33 positives, all nine negative cases, and wake recognition 3/3 versus 1/3. Median voice path: 3790 ms versus 3879 ms. This was not a physical microphone test.
+
+[RC6 release evidence](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc6) · [Test notes and limitations](docs/testing.md). Real third-party sites, physical microphones and Groq API have not been independently verified by these suites. Historical RC4 scored 88/100 in a separate strict 100-request local benchmark; the browser and voice outcomes are different tests, not equivalent language-model accuracy.
 
 ## Start here
 
