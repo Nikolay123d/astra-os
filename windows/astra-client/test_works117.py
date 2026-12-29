@@ -1,0 +1,72 @@
+"""Exercise the chat path using an isolated profile, real public sources, no user API credentials."""
+import os,sys,unittest,tempfile,hashlib,zipfile,json
+from pathlib import Path
+C=Path(__file__).resolve().parent
+stage=C/"out/win117/release"
+if not (stage/"client.py").exists():stage=C
+sys.path[:0]=[str(stage),str(C),str(C.parent)]
+import client, documents117 as docs, images117 as imgs
+class Chat(unittest.TestCase):
+    def setUp(self):
+        self.home=tempfile.TemporaryDirectory()
+        self.path=Path(self.home.name)
+        self.app=client.Client(self.path)
+        self.n=0; self.session=""
+    def tearDown(self):
+        self.app.local.close()
+        self.app.asr.close()
+        self.home.cleanup()
+    def call(self,text,online=True):
+        self.n+=1
+        data=self.app.handle(dict(i=self.n,op="chat",text=text,sid=self.session,online=online))
+        self.assertIn("session",data)
+        self.session=data["session"]["id"]
+        return data["session"]["messages"][-1]
+    def enter(self):self.app.handle(dict(op="commands"))
+    def test_gate(self):
+        self.assertFalse(self.app.describe()["entered"])
+        self.assertIn("error",self.app.handle(dict(op="enter",order=list(client.REGISTRY))))
+        self.assertFalse(self.app.unlocked)
+        self.assertIn("error",self.app.handle(dict(op="mode",mode="local")))
+        self.assertIn("error",self.app.handle(dict(op="chat",text="4 + 3")))
+        self.enter()
+        self.assertFalse(self.app.describe()["ready"])
+        self.assertEqual(self.call("4 + 3",False)["text"],"7")
+        self.assertIn("error",self.app.handle(dict(op="chat",text="Сочини стих про кота",i=100)))
+    def test_private(self):
+        self.enter()
+        for line in ("Найди фотографии Праги и пришли в чат","Напиши документ о Праге с источниками"):
+            r=self.call(line,False)
+            self.assertIn("разреши интернет",r["text"])
+            self.assertNotIn("file",r)
+            self.assertNotIn("pictures",r)
+        self.assertEqual(self.app.handle(dict(op="thumb117",key="../abc")),{})
+    def test_weather_export(self):
+        self.enter()
+        self.assertIn("города",self.call("прогноз погоды на завтра")["text"])
+        r=self.call("прага")
+        self.assertTrue(r['text'].startswith("Прага,"),r["text"][:80])
+        self.assertTrue(r["sources"][0]["url"].startswith("https://api.open-meteo.com/"))
+        f=self.call("Сохрани ответ в TXT",False)["file"]
+        self.assertEqual(f["format"],"txt")
+        buf=docs.resolve_file(self.path,f["name"],f["sha256"]).read_text('utf-8-sig')
+        self.assertIn("Прага",buf);self.assertIn("open-meteo.com",buf)
+    def test_docx(self):
+        self.enter()
+        r=self.call("Подготовь документ на тему квантовая запутанность с источниками")
+        self.assertIn("file",r,r["text"])
+        f=r["file"]
+        self.assertNotIn("path",f)
+        self.assertGreater(f["sources"],0)
+        with zipfile.ZipFile(docs.resolve_file(self.path,f["name"],f["sha256"])) as z:
+            self.assertIn("https://",z.read('word/_rels/document.xml.rels').decode())
+        self.assertIn("Подборка",r["text"])
+    def test_pictures(self):
+        self.enter()
+        r=self.call("Найди фотографии Праги и пришли в чат")
+        self.assertTrue(r.get("pictures"),r["text"])
+        for p in r["pictures"]:
+            self.assertTrue(p['by'] and p['license'] and p['url'].startswith("https://"))
+            img=self.app.handle(dict(op="thumb117",key=p["id"]))
+            self.assertTrue(img["jpg"].startswith('/9j/'))
+if __name__=="__main__":unittest.main(argv=[sys.argv[0]],verbosity=2)

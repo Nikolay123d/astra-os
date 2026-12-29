@@ -286,6 +286,7 @@ $("back").onclick=()=>{clearKeys();reveal()};
 $("returnHome").onclick=()=>{clearKeys();$("setup").hidden=true;$("home").hidden=false;place()};
 $("chooseCloud").onclick=()=>showKeys();
 function render(){
+ window.Clarify117?.clear();
  const row=sessions.find(r=>r.id===sid);
  $("history").replaceChildren(...sessions.map(r=>{
    const b=node("button",r.title,()=>{if(!working){sid=r.id;render()}});b.title=r.title;if(sid===r.id)b.className="selected";return b;
@@ -498,7 +499,7 @@ function routeBrowser111(text){
      // Only transient read-only lookups may repeat. Never replay a navigation or a click.
      do{
        item.attempts++;
-       result=await rpc("browser111",{browser:browserId,action:step.action,arg:step.arg||""});
+       result=await rpc("browser111",{browser:browserId,action:step.action==="type"&&step.searchField?"typeSearch":step.action,arg:step.arg||""});
        if(token!==epoch111||!full||!$("resume").hidden)break;
        if(result.state!=="FAILED"||!["find","findField"].includes(step.action)||item.attempts>=2||performance.now()-began>2400)break;
        await new Promise(resolve=>setTimeout(resolve,230));
@@ -600,10 +601,14 @@ function local(text,skill=""){
 $("stop").onclick=()=>{if(browserBusy111){routeBrowser111("Стоп");if(!working)$("stop").hidden=true;return}stopping=true;post("speak ");rpc("stop");notice("Останавливаю…")};
 $("draft").onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();$("send").requestSubmit()}};
 $("send").onsubmit=async e=>{
- e.preventDefault();const text=$("draft").value.trim();if(!text||!active||!$("gate").hidden||$("profileDialog").open)return;
- if(globalThis.AstraTour?.handle(text)||window.Aurora113?.route(text)||window.AstraNative?.route(text)||routeBrowser111(text)){$("draft").value="";return}
+ e.preventDefault();let text=$("draft").value.trim();if(!text||!active||!$("gate").hidden||$("profileDialog").open)return;
+ if(globalThis.AstraTour?.handle(text)){$("draft").value="";return}
+ if(!working&&!connecting&&!browserBusy111)text=Clarify117.resolve(text);
+ if(!text){$("draft").value="";return}
+ const information=Clarify117.info(text);
+ if(!information&&(window.Aurora113?.route(text)||window.AstraNative?.route(text)||routeBrowser111(text))){$("draft").value="";return}
  if(working||connecting||$("modelDialog").open)return;
- $("draft").value="";notice("");if(local(text))return;
+ $("draft").value="";notice("");if(!information&&local(text))return;
  working=true;stopping=false;deferredMood="";silent();work(true);
  $("submit").hidden=true;$("stop").hidden=false;$("active").disabled=true;
  $("empty")?.remove();message({role:"user",text});notice("Готовлю ответ…");

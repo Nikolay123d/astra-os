@@ -1,0 +1,457 @@
+"""Local document export. No URL fetches, Office automation or model calls.
+
+Only the citations supplied by the research layer become external relationships.
+Drafts use the client's DPAPI wrapper. User-requested TXT/DOCX exports are plain files.
+"""
+import hashlib
+import hmac
+import io
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import stat
+import tempfile
+import threading
+from urllib.parse import unquote, urlsplit
+import xml.etree.ElementTree as ET
+import zipfile
+
+
+_LOCK = threading.RLock()
+_LIMIT = 2_000_000
+_DRAFT_LIMIT = 12_000_000
+_KEY = re.compile(
+    r"парол|pass(?:word|phrase)|api[\s_-]*(?:key|ключ)|"
+    r"(?:ключ|токен)\s+(?:api|от|для)|секретн\w* (?:ключ|код)|приватн\w* ключ|"
+    r"(?:код (?:подтверждения|підтвердження|доступа|доступу)|(?:pin|п[иі]н)[\s-]*код|cvv|cvc)\b|"
+    r"\bbearer\s+|\b(?:gsk_|nvapi-|sk-(?:or-|proj-)?|AIza|gh[pousr]_|github_pat_)[a-z0-9_-]{8}|"
+    r"-----BEGIN [\w ]*PRIVATE KEY|(?:^|[\s?&;])(?:auth|authorization|access_token|token|key|"
+    r"pwd|pass|cookie|secret|signature|sig|sessionid|токен|секрет|x-amz-signature)\s*[=:]|"
+    r"https?://[^/\s?#]*@", re.I)
+_INVALID = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff\u202a-\u202e\u2066-\u2069]")
+_TXT = {
+    "ru": ("Источники","Глава","Черновик","Подготовлено глав"),
+    "uk": ("Джерела","Розділ","Чернетка","Підготовлено розділів"),
+}
+
+
+def _require(ok, message="Проверь данные документа."):
+    if not ok:
+        raise ValueError(message)
+
+
+def _text(value, limit=_LIMIT, line=False):
+    _require(isinstance(value, str) and 0 < len(value) <= limit and value.strip(),
+             "Проверь длину и содержимое текста.")
+    _require(not _KEY.search(value) and ("%" not in value or not _KEY.search(unquote(value))),
+             "Убери пароли, ключи и данные для входа перед сохранением.")
+    _require(not _INVALID.search(value), "Недопустимые символы в тексте.")
+    return " ".join(value.split()) if line else value.strip().replace("\r\n","\n").replace("\r","\n")
+
+
+def _format(fmt):
+    _require(isinstance(fmt,str) and fmt.lower() in ("docx","txt"),"Доступны DOCX и TXT.")
+    return fmt.lower()
+
+
+_DOC = (r"документ\w*|файл\w*|реферат\w*|отч[её]т\w*|звіт\w*|доклад\w*|доповід\w*|"
+        r"курсов\w*|дипломн\w*|диссертаци\w*|дисертаці\w*|исследовани\w*|дослідженн\w*|"
+        r"книг[ауи]|рукопис\w*|эссе|есе|стать[юя]|статт[яю]|черновик\w*|чернетк\w*")
+_PLAIN = r"txt|тхт|текстов(?:ый|ом|ий|ому)\s+(?:файл|документ)\w*"
+_FORMAT = r"docx?|word|ворд[аеі]?|док[сх]|"+_PLAIN
+_CREATE = (r"создай|создать|подготовь|подготовить|сделай|составь|собери|напиши|оформи|"
+           r"сформируй|сгенерируй|створи|зроби|підготуй|склади|сформуй|хочу|нужен|нужна|треба|потріб\w+")
+_EXPORT = r"сохрани|сохранить|экспортируй|выгрузи|скачай|перенеси|збережи|експортуй|завантаж|запиши"
+_CHAPTER = r"глав\w*|раздел\w*|розділ\w*|част[ьиі]\w*|документ\w*|черновик\w*|чернет\w*|работ\w*|робот\w*|книг\w*"
+_NUMBERS = {
+    "один одна одну одній":1,"два две дві двух двох":2,"три трёх трех трьох":3,
+    "четыре четырёх четырех чотири чотирьох":4,"пять п'ять пяти":5,"шесть шість":6,
+    "семь сім":7,"восемь вісім":8,"девять дев'ять":9,"десять десяти":10,"одиннадцать одинадцять":11,
+    "двенадцать дванадцять":12,"тринадцать тринадцять":13,"четырнадцать чотирнадцять":14,
+    "пятнадцать п'ятнадцять":15,"двадцать двадцять":20,"тридцать тридцять":30,"пятьдесят п'ятдесят":50,
+    "сорок":40,"шестьдесят шістдесят":60,"семьдесят сімдесят":70,"восемьдесят вісімдесят":80,"девяносто дев'яносто":90,
+    "сто":100,"двести двісті":200,"пятьсот п'ятсот":500,"тысяча тысячу тисяча тисячу":1000,
+}
+_NUM = {name:number for words,number in _NUMBERS.items() for name in words.split()}
+_TENS = "|".join(k for k,v in _NUM.items() if 20<=v<100)
+_ONES = "|".join(k for k,v in _NUM.items() if v<10)
+_LENGTH = re.compile(
+    r"\b(?:(?:объ[её]м\w*|обсяг\w*|длиной|довжиною)\s*)?(?:(?:на|из|із|з|в|до|около|близько)\s+)?"
+    r"(?P<count>\d{1,6}(?: \d{3})?|(?:"+_TENS+r") (?:"+_ONES+r")|"+'|'.join(_NUM)+r")\s*(?P<scale>тыс\.?|тысяч\w*|тис\.?|тисяч\w*)?\s*"
+    r"(?P<unit>страниц\w*|сторін\w*|стр|стор|глав\w*|раздел\w*|розділ\w*|слов\w*|слів|слівця)\b\.?",re.I)
+
+
+def parse_request(text):
+    """Return a structured intent or None. A missing size is 0, not an estimate."""
+    if not isinstance(text,str) or not text.strip() or len(text)>12000:
+        return None
+    phrase=" ".join(text.replace("’","'").split())
+    def has(pattern):
+        return re.search(r"\b(?:"+pattern+r")\b",phrase,re.I)
+    if has(r"не\s+(?:"+_CREATE+"|"+_EXPORT+r"|продолжай|продовжуй|добавляй)") or re.match(
+            r"(?i)^(?:астра[,! ]+)?(?:как|як|почему|чому|что такое|що таке|где|де)\s+",phrase):
+        return None
+    fmt=has(_FORMAT)
+    doc=has(_DOC) or (has(r"работу|роботу") and (has(r"тем[уе]|темою|по главам|за розділами") or _LENGTH.search(phrase)))
+    exp=has(_EXPORT)
+    portion=has(_CHAPTER)
+    if portion and has(r"статус|прогресс|прогрес|готов[оыі]|написано|які розділи вже є|сколько глав осталось|скільки розділів залишилось"):
+        action="status"
+    elif portion and has(r"продолжи|продолжай|продовжуй|продовж|допиши|добавь|додай|напиши следующ\w*|напиши наступн\w*"):
+        action="append"
+    elif (exp and (doc or fmt or has(r"ответ|відповідь|черновик|чернетку|результат"))) or (
+            (doc or fmt) and has(_CREATE) and has(r"из (?:этого|предыдущего|последнего) ответа|"
+                r"(?:последний|этот|предыдущий) ответ|(?:з|із) (?:цієї|попередньої) відповіді|цю відповідь|сохрани это|оформи это")):
+        action="export"
+    elif (fmt or doc) and (has(_CREATE) or re.match(r"(?i)^(?:реферат|отчёт|звіт|документ) (?:о |про |на тему )",phrase)):
+        action="create"
+    else:
+        return None
+    uk=bool(has(r"українськ\w*|украинск\w*|створи|підготуй|зроби|збережи|проєкт\w*|джерел\w*|сторін\w*|розділ\w*|слів|зві\w*|чернет\w*|продовж\w*|додай|відповідь"))
+    kind="txt" if has(_PLAIN) and not has(r"docx?|word|ворд[аеі]?") else "docx"
+    counts=dict(words=0,pages=0,chapters=0)
+    def size(match):
+        raw=match["count"].lower()
+        n=int(raw.replace(" ","")) if raw[0].isdecimal() else sum(_NUM[k] for k in raw.split())
+        unit=match["unit"].lower()
+        key="chapters" if unit.startswith(("глав","раздел","розділ")) else "words" if unit.startswith(("слов","слів")) else "pages"
+        counts[key]=n*(1000 if match["scale"] else 1)
+        return " "
+    topic=_LENGTH.sub(size,phrase)
+    quote=re.search(r'[«“"]([^»”"]+)[»”"]',topic)
+    if quote:
+        topic=quote[1]
+    else:
+        topic=re.sub(r"\b(?:(?:в|у|как|як|у вигляді|в формате|у форматі|формат)\s+)?(?:"+_FORMAT+r")\b"," ",topic,flags=re.I)
+        topic=re.sub(r"\b(?:со? (?:ссылками на )?(?:перво)?источник(?:ами|и)|на основе источников|"
+                     r"і?з посиланнями(?: на джерела)?|і?з джерелами|по главам|за розділами|"
+                     r"пожалуйста|будь ласка|на русском(?: языке)?|українською(?: мовою)?|на украинском(?: языке)?)\b"," ",topic,flags=re.I)
+        marker=re.search(r"(?i)\b(?:на тему|по теме|за темою|про|о|об)\s*[:—-]?\s+",topic)
+        if marker:
+            topic=topic[marker.end():]
+        else:
+            topic=re.sub(r"(?i)^(?:привет[,! ]+)?(?:астра|astra)[,!: ]+","",topic)
+            topic=re.sub(r"(?i)\b(?:"+_CREATE+"|"+_EXPORT+r"|мне|мені|для меня|для мене|в формате|у форматі)\b"," ",topic)
+            topic=re.sub(r"(?i)\b(?:(?:курсов\w*|дипломн\w*) (?:работу|роботу)|"+_DOC+r"|работ[ау]|робот[ау])\b"," ",topic,count=1)
+            topic=re.sub(r"(?i)^\W*(?:по|за|на|для|в|у)\s+","",topic)
+        topic=" ".join(topic.split()).strip(" .,:;!?–—-")
+    if action=="status" or (action=="append" and not quote and not re.search(r"(?i)\b(?:на тему|про|о|об)\b",phrase)) or (
+            action=="export" and has(r"ответ\w*|відповід\w*|этот|це|это|результат\w*")):
+        topic=""
+    return dict(action=action,topic=topic,format=kind,language="uk" if uk else "ru",**counts)
+
+
+def _citations(sources):
+    refs={}
+    for row in sources or ():
+        if not isinstance(row,dict):
+            continue
+        url=row.get("url")
+        if not isinstance(url,str) or not 1<=len(url)<=2048 or re.search(r'[\s\\<>"\x00-\x1f]',url):
+            continue
+        try:
+            split=urlsplit(url)
+            domain=(split.hostname or "").encode("idna").decode("ascii")
+            if split.scheme!="https" or split.username is not None or split.port not in (None,443):
+                continue
+            if not re.fullmatch(r"(?:[a-z0-9-]+\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]+)",domain) or domain.endswith((".local",".internal",".localhost",".lan",".home",".invalid")):
+                continue
+            ref={"title":_text(row.get("title") or domain,400,True),"url":_text(url,2048)}
+        except (ValueError,UnicodeError):
+            continue
+        refs.setdefault(url,ref)
+        _require(len(refs)<=100,"Слишком много источников в одном разделе.")
+    return list(refs.values())
+
+
+def _dir(home):
+    home=Path(home).absolute()
+    dest=home/"Documents117"
+    _require(home.resolve()==home and dest.resolve()==dest,"Папка документов недоступна.")
+    dest.mkdir(parents=True,exist_ok=True)
+    _require(dest.resolve(strict=True)==dest and dest.is_dir())
+    return dest
+
+
+def _regular(path,maximum):
+    try:
+        st=path.lstat()
+        _require(stat.S_ISREG(st.st_mode) and st.st_nlink==1 and path.resolve(strict=True)==path
+                 and not getattr(st,"st_file_attributes",0)&stat.FILE_ATTRIBUTE_REPARSE_POINT
+                 and 0<st.st_size<=maximum)
+    except OSError as exc:
+        raise ValueError("Файл недоступен.") from exc
+
+
+def resolve_file(home,name,sha256):
+    _require(isinstance(name,str) and re.fullmatch(r"[\w -]{1,60}-[0-9a-f]{16}\.(?:docx|txt)",name))
+    _require(isinstance(sha256,str) and re.fullmatch("[0-9A-Fa-f]{64}",sha256))
+    path=_dir(home)/name
+    _regular(path,32_000_000)
+    with path.open("rb") as f:
+        actual=hashlib.file_digest(f,"sha256").hexdigest()
+    _require(hmac.compare_digest(actual,sha256.lower()),"Документ изменился. Подготовь его ещё раз.")
+    return path
+
+
+_W="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+_R="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+_REL="http://schemas.openxmlformats.org/package/2006/relationships"
+_CONTENT="http://schemas.openxmlformats.org/package/2006/content-types"
+ET.register_namespace("w",_W)
+ET.register_namespace("r",_R)
+
+
+def _w(parent,tag,**attrs):
+    return ET.SubElement(parent,"{"+_W+"}"+tag,{"{"+_W+"}"+k:str(v) for k,v in attrs.items()})
+
+
+def _styles(language):
+    root=ET.Element("{"+_W+"}styles")
+    for key,face,size,color,space,outline in [
+            ("Normal","Calibri",23,"24354A",0,None),
+            ("Title","Cambria",52,"142E4A",0,None),
+            ("Heading1","Cambria",36,"115365",360,0),
+            ("Heading2","Calibri",28,"12636A",240,1),
+            ("Note","Calibri",20,"4D647A",0,None),
+            ("Link","Calibri",20,"006974",0,None)]:
+        style=_w(root,"style",type="paragraph",styleId=key)
+        _w(style,"name",val=key)
+        if key=="Normal":
+            style.set("{"+_W+"}default","1")
+        else:
+            _w(style,"basedOn",val="Normal")
+        _w(style,"next",val="Normal")
+        pp=_w(style,"pPr")
+        if outline is not None or key=="Title":
+            _w(pp,"keepNext")
+            _w(pp,"keepLines")
+        _w(pp,"widowControl")
+        _w(pp,"spacing",before=space,after=150 if key!="Title" else 320,line=290,lineRule="auto")
+        if outline is not None:
+            _w(pp,"outlineLvl",val=outline)
+        rp=_w(style,"rPr")
+        _w(rp,"rFonts",ascii=face,hAnsi=face,cs=face)
+        if size>24:
+            _w(rp,"b")
+        _w(rp,"color",val=color)
+        _w(rp,"sz",val=size)
+        if key=="Link":
+            _w(rp,"u",val="single")
+        _w(rp,"lang",val="uk-UA" if language=="uk" else "ru-RU")
+    return root
+
+
+def _docx(lines,language):
+    package=ET.Element("Relationships",xmlns=_REL)
+    ET.SubElement(package,"Relationship",Id="rId1",Type=_R+"/officeDocument",Target="word/document.xml")
+    rels=ET.Element("Relationships",xmlns=_REL)
+    ET.SubElement(rels,"Relationship",Id="rId1",Type=_R+"/styles",Target="styles.xml")
+    ET.SubElement(rels,"Relationship",Id="rId2",Type=_R+"/footer",Target="footer1.xml")
+    types=ET.Element("Types",xmlns=_CONTENT)
+    ET.SubElement(types,"Default",Extension="rels",ContentType="application/vnd.openxmlformats-package.relationships+xml")
+    ET.SubElement(types,"Default",Extension="xml",ContentType="application/xml")
+    for name,key in [("document","document.main"),("styles","styles"),("footer1","footer")]:
+        ET.SubElement(types,"Override",PartName="/word/"+name+".xml",
+                      ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml."+key+"+xml")
+    footer=ET.Element("{"+_W+"}ftr")
+    para=_w(footer,"p")
+    meta=_w(para,"pPr")
+    _w(meta,"pStyle",val="Note")
+    _w(meta,"jc",val="right")
+    _w(para,"fldSimple",instr=" PAGE ")
+    doc=ET.Element("{"+_W+"}document")
+    body=_w(doc,"body")
+    links={}
+    for style,text,url,page in lines:
+        para=_w(body,"p")
+        meta=_w(para,"pPr")
+        _w(meta,"pStyle",val=style)
+        if page:
+            _w(meta,"pageBreakBefore")
+        if url:
+            if url not in links:
+                rid="rId"+str(len(links)+3)
+                links[url]=rid
+                ET.SubElement(rels,"Relationship",Id=rid,Type=_R+"/hyperlink",Target=url,TargetMode="External")
+            para=_w(para,"hyperlink")
+            para.set("{"+_R+"}id",links[url])
+        for i in range(0,len(text),4000):
+            span=_w(_w(para,"r"),"t")
+            span.set("{http://www.w3.org/XML/1998/namespace}space","preserve")
+            span.text=text[i:i+4000]
+    section=_w(body,"sectPr")
+    ref=_w(section,"footerReference",type="default")
+    ref.set("{"+_R+"}id","rId2")
+    _w(section,"pgSz",w=11906,h=16838)
+    _w(section,"pgMar",top=1247,bottom=1247,left=1474,right=1247,header=630,footer=630,gutter=0)
+    parts={"[Content_Types].xml":types,"_rels/.rels":package,"word/document.xml":doc,
+           "word/styles.xml":_styles(language),"word/footer1.xml":footer,"word/_rels/document.xml.rels":rels}
+    out=io.BytesIO()
+    with zipfile.ZipFile(out,"w",zipfile.ZIP_DEFLATED) as z:
+        for name,element in parts.items():
+            z.writestr(name,ET.tostring(element,encoding="utf-8",xml_declaration=True))
+    with zipfile.ZipFile(out) as z:
+        _require(set(z.namelist())==set(parts))
+        for name in parts:
+            ET.fromstring(z.read(name))
+    return out.getvalue()
+
+
+def _lines(title,parts,language,planned):
+    sources,chapter,draft,done=_TXT[language]
+    yield "Title",title,None,False
+    if planned>len(parts):
+        yield "Note",f"{draft}  ·  {done} {len(parts)}/{planned}",None,False
+    for i,part in enumerate(parts,1):
+        if part["title"]:
+            name=part["title"]
+            if not re.match(r"(?i)^(?:глава|розділ|раздел)\s+\d+",name):
+                name=f"{chapter} {i}. {name}"
+            yield "Heading1",name,None,i>1
+        code=False
+        for line in part["text"].splitlines():
+            if line.lstrip().startswith(chr(96)*3):
+                code=not code
+                continue
+            if not line.strip():
+                continue
+            kind="Normal"
+            if not code:
+                line=line.strip()
+                m=re.fullmatch(r"(#{1,6})\s+(.+)|\*\*(.{1,180})\*\*",line)
+                if m:
+                    kind="Heading2" if part["title"] or (m[1] and len(m[1])>1) else "Heading1"
+                    line=m[2] or m[3]
+                    if line in (title,part["title"]):
+                        continue
+                elif re.match(r"[-*]\s+",line):
+                    line="• "+line[2:].strip()
+            yield kind,line,None,False
+        if part["sources"]:
+            yield "Heading2",sources,None,False
+            for ref in part["sources"]:
+                url=ref["url"]
+                yield "Link",ref["title"]+"  ·  "+url,url,False
+
+
+def _words(text):
+    return sum(1 for _ in re.finditer(r"\w+(?:[-'’]\w+)*",text))
+
+
+def _export(home,title,parts,fmt,language,planned=0):
+    _require(language in _TXT and parts,"Добавь текст документа.")
+    fmt=_format(fmt)
+    title=_text(title,240,True)
+    _require(sum(len(p["text"]) for p in parts)<=_LIMIT,"Раздели работу на несколько документов.")
+    lines=list(_lines(title,parts,language,planned))
+    _require(len(lines)<=30000 and sum(len(row[1]) for row in lines)<=4_000_000,"Слишком много разделов.")
+    if fmt=="docx":
+        data=_docx(lines,language)
+    else:
+        data=("\r\n\r\n".join(line for _,line,_,_ in lines)+"\r\n").encode("utf-8-sig")
+    expected=hashlib.sha256(data).hexdigest()
+    part=re.sub(r"[^\w -]"," ",title)
+    part=" ".join(part.split())[:55].strip(" -") or "Astra"
+    folder=_dir(home)
+    path=folder/(part+"-"+secrets.token_hex(8)+"."+fmt)
+    with path.open("xb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    resolve_file(home,path.name,expected)
+    return dict(name=path.name,path=str(path),format=fmt,size=len(data),sha256=expected,
+                words=sum(_words(p["text"]) for p in parts),
+                sources=len({s["url"] for p in parts for s in p["sources"]}))
+
+
+def save_document(home,title,text,sources=(),fmt="docx",language="ru"):
+    part=dict(title="",text=_text(text),sources=_citations(sources))
+    return _export(home,title,[part],fmt,language)
+
+
+def _draft_path(home,identifier):
+    _require(isinstance(identifier,str) and re.fullmatch("[0-9a-f]{32}",identifier),"Черновик не найден.")
+    return _dir(home)/(identifier+".dpapi")
+
+
+def _persist(home,state,create=False):
+    from expert_api import protect
+    path=_draft_path(home,state["id"])
+    raw=json.dumps(state,ensure_ascii=False,separators=(",",":")).encode()
+    _require(len(raw)<=_DRAFT_LIMIT-8192,"Слишком большой черновик.")
+    protected=protect(raw)
+    with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as f:
+        tmp=Path(f.name)
+        f.write(protected)
+        f.flush()
+        os.fsync(f.fileno())
+    try:
+        if create:
+            _require(not os.path.lexists(path))
+        else:
+            _regular(path,_DRAFT_LIMIT)
+        os.replace(tmp,path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _load(home,identifier):
+    from expert_api import protect
+    path=_draft_path(home,identifier)
+    _regular(path,_DRAFT_LIMIT)
+    try:
+        state=json.loads(protect(path.read_bytes(),True))
+        _require(state["id"]==identifier and state["schema"]==1)
+        return state
+    except (OSError,ValueError,TypeError,KeyError) as exc:
+        raise ValueError("Не удалось открыть защищённый черновик.") from exc
+
+
+def _status(state):
+    completed=len(state["parts"])
+    plan=state["chapters"]
+    return dict(id=state["id"],title=state["title"],language=state["language"],format=state["format"],
+                chapters=plan.copy(),completed=completed,remaining=len(plan)-completed,
+                next=plan[completed] if completed<len(plan) else "",words=state["words"])
+
+
+def start_draft(home,title,chapters,fmt="docx",language="ru"):
+    _require(language in _TXT)
+    if type(chapters) is int and 1<=chapters<=200:
+        chapters=[f"{_TXT[language][1]} {i+1}" for i in range(chapters)]
+    _require(isinstance(chapters,(list,tuple)) and 1<=len(chapters)<=200,"Нужен план от 1 до 200 глав.")
+    state=dict(schema=1,id=secrets.token_hex(16),title=_text(title,240,True),language=language,
+               chapters=[_text(ch,240,True) for ch in chapters],format=_format(fmt),parts=[],words=0)
+    with _LOCK:
+        _persist(home,state,True)
+        return _status(state)
+
+
+def draft_status(home,draft_id):
+    with _LOCK:
+        return _status(_load(home,draft_id))
+
+
+def add_chapter(home,draft_id,title,text,sources=()):
+    with _LOCK:
+        state=_load(home,draft_id)
+        pos=len(state["parts"])
+        _require(pos<len(state["chapters"]),"Все главы уже сохранены.")
+        name=_text(title or state["chapters"][pos],240,True)
+        body=_text(text)
+        _require(not any(p["title"]==name and p["text"]==body for p in state["parts"]),"Глава уже сохранена.")
+        _require(sum(len(p["text"]) for p in state["parts"])+len(body)<=_LIMIT,"Черновик слишком большой.")
+        state["chapters"][pos]=name
+        state["parts"].append(dict(title=name,text=body,sources=_citations(sources)))
+        state["words"]+=_words(body)
+        _persist(home,state)
+        return _status(state)
+
+
+def export_draft(home,draft_id,fmt=None):
+    with _LOCK:
+        state=_load(home,draft_id)
+    return _export(home,state["title"],state["parts"],fmt or state["format"],state["language"],len(state["chapters"]))

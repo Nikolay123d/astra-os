@@ -102,6 +102,33 @@ window.Aurora113=(()=>{
   m.text.split("\x60\x60\x60").forEach((part,i)=>{if(i%2)el.append(node("pre",part));else markdown(el,part)});
   const tools=node("div","");tools.className="tools113";
   const user=$("messages").lastElementChild?.textContent||"";
+  if(m.file){
+    const f=m.file,b=node("button","Сохранить "+f.format.toUpperCase()+" · "+Math.ceil(f.size/1024)+" КБ",e=>{
+      if(e.isTrusted)post("save117 "+f.sha256+" "+f.name);
+    });
+    b.className="file117";b.title=f.name;tools.append(b);
+  }
+  if(m.draft&&m.remaining>0)tools.append(node("button","Следующая глава",e=>{
+    if(!e.isTrusted||working)return;
+    if(sessions.find(s=>s.id===sid)?.messages.findLast(x=>x.draft)?.draft!==m.draft)return notice("Открой последний черновик этого чата.");
+    if(m.needsTopic){if(!$("draft").value)$("draft").value="Добавь главу о ";$("draft").focus();return}
+    const draft=$("draft").value;$("draft").value="Продолжи следующую главу";$("send").requestSubmit();$("draft").value=draft;
+  }));
+  if(m.pictures?.length){
+    const row=node("div","");row.className="images117";
+    for(const pic of m.pictures){
+      const card=node("button","",e=>go(pic.url,e)),img=node("img","");
+      img.alt=pic.title;card.title=pic.url;card.append(img,node("strong",pic.title),node("small","↗ "+pic.by+" · "+pic.license));
+      row.append(card);
+      const observer=new IntersectionObserver(entries=>{
+        if(!entries.some(x=>x.isIntersecting))return;
+        observer.disconnect();
+        rpc("thumb117",{key:pic.id}).then(r=>{if(r.jpg)img.src="data:image/jpeg;base64,"+r.jpg;else img.hidden=true});
+      });
+      observer.observe(card);
+    }
+    el.append(row);
+  }
   for(const r of m.sources||[]){
     const b=node("button","↗ "+r.title,e=>go(r.url,e));b.title=r.url;tools.append(b)
   }

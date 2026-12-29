@@ -6,7 +6,7 @@
  const ok=(message,more={})=>({state:"VERIFIED",message,...more});
  const fail=(message,state="FAILED")=>({state,message});
  const one=xs=>xs.length===1?xs[0]:xs.length?fail("Вижу несколько вариантов. Уточни название.","NEEDS_CLARIFICATION"):fail("Не нашла подходящий элемент на странице.");
- const sensitive=/войти|логин|регистрац|парол|капч|оплат|плат[её]ж|купить|заказ|подтверд|удалить|скачать|отправить|sign.?in|log.?in|password|captcha|checkout|billing|payment|purchase|buy|bank|credit.card|one.time|authoriz|delete|download|submit|send/i;
+ const sensitive=/войти|логин|регистрац|парол|капч|оплат|плат[еёі]ж|купить|заказ|подтверд|удалить|скачать|отправить|увійти|вхід|логін|реєстрац|купити|замовити|підтверд|видалити|завантажити|надіслати|відправити|обліковий запис|sign.?in|log.?in|password|captcha|checkout|billing|payment|purchase|buy|bank|credit.card|one.time|authoriz|delete|download|submit|send/i;
  const blocked=()=>fail("Здесь нужен человек. Выполни действие самостоятельно.","PERMISSION_REQUIRED");
  const meta=e=>[e.name,e.id,e.autocomplete,e.getAttribute("aria-label"),e.placeholder,e.title].join(" ");
  const credential='input[type=password],input[autocomplete=one-time-code],iframe[src*="captcha"],iframe[src*=challenges],[id*="captcha"],#challenge-form,input[autocomplete^="cc-"],input[name*="otp" i],input[autocomplete=current-password],input[autocomplete=new-password]';
@@ -23,21 +23,22 @@
    if(sensitive.test(link.innerText+" "+link.href))return blocked();
    return ok("Нашла результат.",{link:link.href});
  }
- if(a==="focus"||a==="type"){
+ if(a==="focus"||a==="type"||a==="typeSearch"){
    const inputs=all('input[type="search"],input[type="text"],input:not([type]),textarea').filter(e=>visible(e)&&!e.readOnly&&!e.disabled&&!sensitive.test(meta(e)));
-   const candidates=inputs.filter(e=>e.type==="search"||/search|поиск|найти|^q /i.test(meta(e))||e.getAttribute("role")==="searchbox");
+   const candidates=inputs.filter(e=>e.type==="search"||/search|поиск|найти|пошук|знайти|^q /i.test(meta(e))||e.getAttribute("role")==="searchbox");
    const e=one(a==="type"&&inputs.includes(document.activeElement)?[document.activeElement]:candidates.length?candidates:a==="type"?inputs:[]);
    if(e.state)return e;
    if(e.form&&sensitive.test(e.form.action))return blocked();
    e.focus();
    if(document.activeElement!==e)return fail("Не получилось выбрать поле.");
    if(a==="focus")return ok("Выбрала поле поиска.");
+   if(!e.isConnected||!visible(e)||e.disabled||e.readOnly||sensitive.test(meta(e))||all(credential).some(visible))return blocked();
    if(!q||sensitive.test(q)||/cookie|api[ _-]?key|\botp\b|\d{6}/i.test(q))return blocked();
    if(e.value&&e.value!==q)return fail("В поле уже есть текст. Очисти его вручную.","NEEDS_CLARIFICATION");
    e.value=q;
    e.dispatchEvent(new Event("input",{bubbles:true}));
    e.dispatchEvent(new Event("change",{bubbles:true}));
-   return e.value===q?ok("Проверила текст в поле."):fail("Поле не приняло текст.");
+   return e.isConnected&&visible(e)&&e.value===q?ok("Проверила текст в поле."):fail("Поле не приняло текст.");
  }
  if(a==="click"||a==="color"){
    const matches=all('button,[role="button"],input[type="button"],input[type="submit"]').filter(e=>visible(e)&&!e.disabled&&e.getAttribute("aria-disabled")!=="true").filter(e=>{
@@ -49,7 +50,7 @@
    if(e.state)return e;
    const label=norm(e.innerText||e.value||e.getAttribute("aria-label")||e.title);
    if(!label||sensitive.test(label+" "+e.getAttribute("aria-label")+" "+e.title)||e.closest("a[download]")||
-     e.form&&e.type==="submit"&&(!/^(поиск|найти|search|go)$/i.test(label)||e.form.method!=="get"||sensitive.test(e.form.action)))return blocked();
+     e.form&&e.type==="submit"&&(!/^(поиск|найти|пошук|знайти|search|go)$/i.test(label)||e.form.method!=="get"||sensitive.test(e.form.action)))return blocked();
    const box=e.getBoundingClientRect();
    if(box.y<0||box.bottom>innerHeight||box.x<0||box.right>innerWidth)e.scrollIntoView({block:"center",inline:"center",behavior:"instant"});
    const target=e.getBoundingClientRect();

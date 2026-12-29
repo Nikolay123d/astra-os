@@ -14,7 +14,7 @@ import time
 from urllib.parse import urlsplit, parse_qs, quote_plus
 
 DOM=(Path(__file__).parent/"web/intent_dom.js").read_text("utf8")
-ACTIONS=set("open new next prev tab ordinal close refresh back forward video search searchNew navigate site siteNew find result resultNew click color focus type top bottom up down play pause volume louder softer mute unmute fullscreen exitfull".split())
+ACTIONS=set("open new next prev tab ordinal close refresh back forward video search searchNew navigate site siteNew find result resultNew click color focus type typeSearch top bottom up down play pause volume louder softer mute unmute fullscreen exitfull".split())
 SITES={"Gemini":"https://gemini.google.com/","YouTube":"https://www.youtube.com/",
        "Chess.com":"https://www.chess.com/","ChatGPT":"https://chatgpt.com/","GitHub":"https://github.com/"}
 

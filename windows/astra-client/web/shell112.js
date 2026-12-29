@@ -241,6 +241,26 @@ window.Shell112=(()=>{
   if(!testing)return;testing=false;sample=null;floor.disabled=cal.disabled=false;txt("test112","Начать тест");$("mic112").classList.remove("testing112");
   await astraWake.endTest();feedback("");
  }
+ const revoke117=node("button","Отозвать доступ к микрофону");
+ revoke117.id="revokeMic117";
+ $("micInfo").after(revoke117);
+ function showPermission117(granted,error){
+  revoke117.hidden=!granted&&!error;
+  revoke117.textContent=error?"Повторить отзыв доступа":"Отозвать доступ к микрофону";
+  $("micInfo").textContent=error||(granted?
+   "Доступ к микрофону сохранён. Остановка разговора не отменяет разрешение.":
+   "Разреши доступ при первом разговоре. Тест использует микрофон только на время проверки.");
+ }
+ window.addEventListener("astra-mic-permission",e=>showPermission117(e.detail.allowed,e.detail.error));
+ revoke117.onclick=async()=>{
+  revoke117.disabled=true;
+  try{
+   const r=await astraWake.revoke();
+   if(testing)await endTest();
+   $("wake112").checked=false;
+   feedback(r.error||"Микрофон выключен. Для следующего разговора понадобится разрешение.");
+  }finally{revoke117.disabled=false}
+ };
  async function settings(tab){
    choose(["audio112","permission112","persona112"],tab);
    $("listen112").hidden=tab!=="audio112";$("control112").hidden=tab!=="permission112";$("traits112").hidden=tab!=="persona112";
@@ -250,6 +270,7 @@ window.Shell112=(()=>{
    $("speaker112").replaceChildren(...Array.from($("speaker").options,o=>new Option(o.text,o.value)));
    $("speaker112").value=$("speaker").value;
    awake=await astraWake.settings();
+   showPermission117(awake.consent,awake.permissionError);
    $("device112").replaceChildren(...awake.devices.map(d=>new Option(d.label,d.id)));
    floor.value=awake.threshold||0;showFloor();$("device112").value=awake.device;$("wake112").checked=awake.auto;
  }
@@ -279,12 +300,31 @@ window.Shell112=(()=>{
   const x=await astraWake.configure(opts);
   feedback(x.error);settings("audio112");
  };
+ const talk117=$("micBadge112"),talkLabel117=node("span","");
+ talk117.innerHTML=icon("mic",22);
+ talk117.append(talkLabel117);
+ talk117.hidden=false;
+ function showTalk117(mode,trial){
+  const active=mode==="talk"&&!trial;
+  const line=trial?"Проверка микрофона":active?"Остановить разговор":mode==="patrol"?"Жду «Привет, Астра»":"Голосовой режим";
+  if(talkLabel117.textContent===line)return;
+  talk117.disabled=trial;
+  talk117.dataset.mode=trial?"test":mode;
+  talk117.setAttribute("aria-pressed",String(active));
+  talk117.title=trial?"Заверши проверку в настройках":active?"Остановить разговор и выключить микрофон":"Начать разговор с Астрой";
+  talkLabel117.textContent=line;
+ }
+ showTalk117("off",false);
+ talk117.onclick=async()=>{
+  if(talk117.disabled)return;
+  talk117.disabled=true;
+  try{await astraWake.listen(talk117.dataset.mode==="talk"?"off":"talk")}
+  finally{talk117.disabled=talk117.dataset.mode==="test"}
+ };
  window.addEventListener("astra-mic",({detail:d})=>{
-  $("micBadge112").hidden=testing||d.mode==="off";
-  txt("micBadge112",d.mode==="talk"?"Слушаю · выключить":"Жду «Привет, Астра» · выключить");
+  showTalk117(d.mode,d.testing);
   if(testing&&!d.testing&&d.mode==="off"){if(!startingTest)endTest();return}if(testing){$("mic112").style.setProperty("--level",Math.max(.05,d.level/60));if(sample)calibrate(d);else{if(d.phrase||d.woken)lastHeard=d.phrase||"Привет, Астра";feedback(d.error||d.info||lastHeard||"Уровень "+d.level+"%")}}
  });
- $("micBadge112").onclick=()=>astraWake.listen("off");
  $("commands112").onclick=()=>window.AstraTour.commands();
  $("guide112").onclick=$("again112").onclick=()=>window.AstraTour.offer(true);
  $("notice").onclick=()=>{if(!full&&/доступ/i.test($("notice").textContent))access();else notice("")};

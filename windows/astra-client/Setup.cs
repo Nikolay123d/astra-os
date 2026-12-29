@@ -16,12 +16,12 @@ using Microsoft.Win32;
 
 [assembly:System.Reflection.AssemblyVersion("1.1.1.0")]
 [assembly:System.Reflection.AssemblyFileVersion("1.1.1.0")]
-[assembly:System.Reflection.AssemblyInformationalVersion("1.1.1-rc6")]
+[assembly:System.Reflection.AssemblyInformationalVersion("1.1.1-rc7")]
 [assembly:System.Reflection.AssemblyProduct("Astra OS")]
 [assembly:System.Reflection.AssemblyTitle("Astra OS • Установка и обновление")]
 
 partial class Setup:Form {
-    const string VersionName="1.1.1-rc6",Asset="AstraOS-1.1.0-Chess.zip";
+    const string VersionName="1.1.1-rc7",Asset="AstraOS-1.1.0-Chess.zip";
     static readonly string[] Sources={
         "https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/downloads/"+Asset,
         "https://github.com/Nikolay123d/nikolaj-dev-landing/releases/download/v1.1.0-windows-beta/"+Asset};
@@ -779,7 +779,7 @@ partial class Setup:Form {
     void Smoke(string stage,string temp,bool withChess){
         string imports="client,ssl,PIL.Image,listener,local_engine,preferences,tools.tools"+(withChess?",chess_tools,chess_vision,opera_match":"");
 #if !SETUP_QA
-        imports+=",asr114,giga114,voice_setup116";
+        imports+=",asr114,giga114,voice_setup116,images117,documents117,works117";
 #endif
         var pi=new ProcessStartInfo(Path.Combine(stage,"runtime","python.exe"),"-B -X utf8 -c \"import "+imports+"\""){
             WorkingDirectory=stage,UseShellExecute=false,CreateNoWindow=true};

@@ -8,6 +8,7 @@ import preferences
 import skills_core as core
 import planner112
 import research113 as lookup
+import works117
 from memory_store import MemoryStore
 import datetime
 from local_engine import Local
@@ -225,6 +226,17 @@ class Client:
                     step=None if recollection else core.deterministic(text,self.settings,self.save)
             result=("memory",recollection) if recollection else ("core",step[1]) if step else None
             sources=[]
+            extra={}
+            if not result:
+                try:
+                    work=works117.produce(self,a,turns,mode)
+                except (ValueError,OSError,KeyError,TypeError):
+                    return dict(error="Не удалось проверить материалы или записать файл. Проверь тему и место на диске.")
+                if self.cancel.is_set():return dict(error="Остановлено")
+                if work:
+                    content,extra=work
+                    result=("core",content)
+                    sources=extra.pop("sources",[])
             if not result and a.get("online") is True:
                 inquiry=lookup.check(text, turns, self.cancel,lambda:self.stream and self.stream(a["i"],dict(searching=True)))
                 if self.cancel.is_set():return dict(error="Остановлено")
@@ -276,6 +288,7 @@ class Client:
                 today=datetime.date.today().isoformat()
                 hidden=not self.settings.get('remember',True)
                 turns=[*turns,dict(role="user",text=text,private=private,date=today,memoryHidden=hidden),dict(role="assistant",text=answer,model=label,sources=sources,private=private,date=today,memoryHidden=hidden,ms=round(1000*(time.monotonic()-t)))][-120:]
+                turns[-1].update(extra)
                 row=dict(row,messages=turns)
                 before=self.settings
                 self.settings=dict(before,sessions=[row]+[r for r in sessions if r["id"]!=sid][:59],preferences=preferences.observe(before,text,private))
@@ -334,6 +347,7 @@ class Client:
             return self.describe()
         if not self.unlocked and not (op=="opera-match" and a.get("mode")=="stop"):
             return dict(error="Сначала подключи модель.")
+        if op=="thumb117":return works117.images.preview(self.home,a.get("key"))
         if op=="planner":
             if a.get("action")=="due":return dict(error="Уточни действие планировщика.")
             return self.planner(a)

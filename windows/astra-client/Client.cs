@@ -125,6 +125,41 @@ internal sealed partial class ChatWindow {
         // The separate browser shell never receives the account, model, app,
         // settings or desktop-command bridges of the main client.
         if(parent113!=null&&!Regex.IsMatch(cmd,@"^(manual112|hide|viewport112|bounds|handoff|resume-control)$"))return true;
+        if(cmd=="save117"){
+            if(!entered||userControl||parent113!=null||(child113!=null&&child113.userControl))return true;
+            try{
+                var match=Regex.Match(value,@"\A([a-f0-9]{64}) ([\w -]{1,60}-[0-9a-f]{16}\.(docx|txt))\z");
+                if(!match.Success)throw new IOException();
+                string folder=Path.Combine(Profile,"Documents117"),file=match.Groups[2].Value;
+                string source=Path.Combine(folder,file),ext=match.Groups[3].Value;
+                foreach(string p in new[]{Profile,folder,source})
+                    if((File.GetAttributes(p)&FileAttributes.ReparsePoint)!=0)throw new IOException();
+                using(var input=File.OpenRead(source))
+                using(var hash=System.Security.Cryptography.SHA256.Create()){
+                    if(input.Length<1||input.Length>16000000||
+                        BitConverter.ToString(hash.ComputeHash(input)).Replace("-","").ToLowerInvariant()!=match.Groups[1].Value)
+                        throw new IOException();
+                    using(var dialog=new SaveFileDialog{Title="Сохранить документ Астры",FileName=file,
+                        AddExtension=true,DefaultExt=ext,Filter=ext.ToUpperInvariant()+"|*."+ext,
+                        RestoreDirectory=true,OverwritePrompt=true,CheckPathExists=true}){
+                        if(dialog.ShowDialog(this)!=DialogResult.OK)return true;
+                        if(!Path.GetExtension(dialog.FileName).Equals("."+ext,StringComparison.OrdinalIgnoreCase))throw new IOException();
+                        // Prepare the full copy before replacing any existing, explicitly chosen file.
+                        string tmp=Path.Combine(Path.GetDirectoryName(dialog.FileName),".astra-"+Guid.NewGuid().ToString("N")+".tmp");
+                        try{
+                            input.Position=0;
+                            using(var output=File.Open(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+                                input.CopyTo(output);output.Flush(true);
+                            }
+                            if(File.Exists(dialog.FileName))File.Replace(tmp,dialog.FileName,null);
+                            else File.Move(tmp,dialog.FileName);
+                        }finally{if(File.Exists(tmp))File.Delete(tmp);}
+                        Notify("appstatus","Документ сохранён.");
+                    }
+                }
+            }catch{Notify("appstatus","Не удалось сохранить файл. Проверь папку и расширение документа.");}
+            return true;
+        }
         if(cmd=="pick-model"){
             string path=null;
             if(value=="file"){

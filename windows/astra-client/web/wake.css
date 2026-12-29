@@ -22,3 +22,20 @@
 #wakeAuto{width:17px;height:17px;flex:none;accent-color:#5ae8cf;margin:2px 0 0}
 #ears[data-state="LISTENING_FOR_WAKE_WORD"],#ears[data-state="LISTENING_FOR_COMMAND"]{color:#73efdc}
 #ears[data-state="ERROR"]{color:#ffbd8b}
+/* Keep all three controls below the live avatar even on short screens. */
+#chat aside #voiceRow,#chat aside #patrol,#chat aside #micBadge112{
+ height:7cqh;min-height:0;max-height:50px;left:3%;width:94%;padding:0 6%;
+ display:flex;align-items:center;justify-content:flex-start;gap:clamp(6px,4cqw,14px);
+ font-size:clamp(13px,5.5cqw,18px)!important;white-space:nowrap;line-height:1.12
+}
+#chat aside #voiceRow{top:76.5%}
+#chat aside #patrol{top:92%}
+#chat aside #micBadge112{top:84.25%;bottom:auto;color:#c5fff9;border-radius:18px;border:1px solid #6be4db;
+ background:linear-gradient(112deg,#085963bf,#073650ba);box-shadow:inset 0 0 12px #61f5dc2b}
+#chat aside #micBadge112:hover{border-color:white;color:white}
+#chat aside #micBadge112[data-mode="talk"]{background:linear-gradient(115deg,#762546cf,#37224acf);color:#fff3f6;border-color:#ff9eba}
+#chat aside #micBadge112[data-mode="talk"] svg{visibility:hidden}
+#chat aside #micBadge112[data-mode="talk"]:before{content:"";position:absolute;left:calc(6% + 4px);width:13px;height:13px;background:#ffacc4;border-radius:3px}
+#chat aside #micBadge112 span{overflow:hidden;text-overflow:ellipsis}
+#chat aside #micBadge112 svg{flex:none}
+#chat #revokeMic117{color:#ffc7d4;font-size:15px;border:1px solid #d87c9677;padding:8px 15px;border-radius:12px}

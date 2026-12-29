@@ -31,6 +31,11 @@ NOISE=re.compile(r"э+|м+|мы|ма|а+|ну|такш|эм")
 def threshold(value):
     return max(0,min(100,value)) if type(value) is int else 0
 
+def consented(cfg):
+    # Older profiles had only the explicit "listen for wake word at startup"
+    # checkbox. Choosing a device or running a one-minute test is not consent.
+    return cfg.get("consent",cfg.get("auto")) is True
+
 def control_tag(text):
     if OFF.fullmatch(text):return "off"
     if re.search(LESSON,text):return "tour"
@@ -341,10 +346,12 @@ class Listener:
         self.device="default"
         self.previous=""
         self.sequence=0
+        self.choice_sequence=0
         self.last=time.monotonic()
         self.threshold=0
         self.tour=False
         self.trial=False
+        self.clarifying=False
         self.level=self.generation=self.failures=0
         self.speaking=self.processing=self.vad=self.woken=self.echo=self.expired=False
     def load(self):
@@ -393,9 +400,13 @@ class Listener:
                 # No continuous background dictation. Recheck a missed greeting
                 # or a sustained speech segment that produced no Vosk words.
                 if hint and not re.match(r"^(?:(?:ну|а|эй|да) )?(?:прив[еи]т|привед|ривет|при вет|приве|прывет)\b",hint):return raw
-            if len(frames)<7 or (not text and (voiced<.35 or (waiting and not giga))):return raw
+            # Only for a visible clarification. Keep the normal gate on all
+            # other audio and require GigaAM's own Silero speech check.
+            short=not text and voiced<.35
+            if short and not (self.clarifying and giga and not waiting and not self.trial and voiced>=.14):return raw
+            if len(frames)<7 or (not text and waiting and not giga):return raw
             state=(self.generation,self.mode,self.asr.epoch,self.serial114)
-            job=(state,b"".join(frames),hint,split,giga)
+            job=(state,b"".join(frames),hint,split,giga,short)
             if self.transcribing:
                 # A cold CPU start can outlast the next phrase. Keep at most
                 # one follow-up, and never run an unverified Vosk guess.
@@ -409,7 +420,7 @@ class Listener:
     def _decode_jobs(self,job):
         try:
             while job:
-                state,pcm,hint,split,giga=job
+                state,pcm,hint,split,giga,short=job
                 waiting=state[1]=="patrol"
                 try:
                     line=clean(self.asr.transcribe(pcm,"ru" if waiting else None))
@@ -429,6 +440,7 @@ class Listener:
                                 result="привет астра" if re.match(HI+r" (?:астра|астро|аста|острая|остра|astra)(?= |$)",line) else ""
                         else:
                             result=self._giga_result(line,hint,waiting,split)
+                        if short and (not self.clarifying or result not in ("да","нет","так","ні")):result=""
                         if result:self._hear(result,time.monotonic())
                     job,self.queued=self.queued,None
                     if not valid or self.pending or self.mode!=state[1]:job=None
@@ -568,18 +580,36 @@ class Listener:
         action=a.get("mode","poll")
         if action=="devices":
             return dict(devices=[dict(id=d["id"],label=d["label"]) for d in devices()])
-        if action=="configure":
+        if action in ("configure","permission"):
             device=a.get("device","default")
-            if device not in [d["id"] for d in devices()] and a.get("auto") is True:
+            if action=="configure" and a.get("auto") is True and device not in [d["id"] for d in devices()]:
                 return dict(error="Выбранный микрофон недоступен. Выбери другой.")
             if not isinstance(device,str) or not re.fullmatch(r"default|[0-9a-f]{16}-[0-9]+",device):
                 return dict(error="Не удалось определить устройство.")
-            saved=dict(device=device,auto=a.get("auto") is True,threshold=threshold(a.get("threshold")),configured=True)
+            if action=="permission" and (type(a.get("allow")) is not bool or a.get("confirmed") is not True):
+                return dict(error="Подтверди выбор для микрофона.")
             with client.lock:
+                seq=a.get("seq")
+                if type(seq) is int:
+                    if seq<=self.choice_sequence:return dict(error="Настройки микрофона уже изменились.")
+                    self.choice_sequence=seq
                 old=client.settings.get("wake")
+                revoke=action=="permission" and not a["allow"]
+                if action=="permission":
+                    saved=dict(old or {},consent=a["allow"])
+                    if revoke:
+                        saved["auto"]=False
+                        self.control("off")
+                        if type(seq) is int:self.sequence=max(seq,self.sequence)
+                else:
+                    auto=a.get("auto") is True
+                    saved=dict(device=device,auto=auto,threshold=threshold(a.get("threshold")),configured=True,
+                               consent=auto or consented(old or {}))
                 client.settings["wake"]=saved
                 try:client.save()
                 except Exception:
+                    if revoke:
+                        return dict(wake=saved,error="Микрофон выключен. Не удалось сохранить отзыв доступа. Повтори перед выходом.")
                     if old is None:client.settings.pop("wake",None)
                     else:client.settings["wake"]=old
                     return dict(error="Не удалось сохранить выбор микрофона.")
@@ -589,16 +619,18 @@ class Listener:
         cfg=client.settings.get("wake",{})
         if action in ("patrol","talk"):
             approved=a.get("approved") is True
-            auto=action=="patrol" and cfg.get("auto") is True and a.get("auto") is True
+            auto=action=="patrol" and consented(cfg) and cfg.get("auto") is True and a.get("auto") is True
+            if cfg.get("consent") is False and not a.get("trial") is True:approved=False
             if not approved and not auto:return dict(mode="off",error="Подключи микрофон в настройках.")
             if self.asr and hasattr(self.asr,"warmup"):self.asr.warmup()
         echo=a.get("echo")
         return self.control(action,bool(a.get("muted")),speaking=bool(a.get("speaking")),
+                            clarifying=a.get("clarifying") is True,
                             processing=bool(a.get("processing")),echo=echo if isinstance(echo,list) else bool(echo),
                             tour=a.get("tour") is True,trial=a.get("trial") is True,limit=threshold(a.get("threshold",cfg.get("threshold"))),
                             device=a.get("device") if a.get("approved") is True else cfg.get("device"),seq=a.get("seq"))
 
-    def control(self,action,muted=False,*,speaking=False,processing=False,echo=False,device=None,seq=None,tour=False,trial=False,limit=0):
+    def control(self,action,muted=False,*,speaking=False,processing=False,echo=False,device=None,seq=None,tour=False,trial=False,limit=0,clarifying=False):
         with self.lock:
             if isinstance(seq,int):
                 if seq<=self.sequence:return dict(mode=self.mode,state=self.status())
@@ -611,6 +643,7 @@ class Listener:
                 if self.speaking and not speaking:self.until=self.last+.24
                 if muted or self.tour!=tour or self.trial!=trial:self.pending=""
             self.trial=trial
+            self.clarifying=clarifying
             self.tour,self.threshold=tour,limit
             self.muted,self.processing,self.speaking,self.echo=muted,processing,speaking,echo
             if action=="off":
