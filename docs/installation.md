@@ -4,22 +4,22 @@ Astra OS is experimental. Use a test profile and keep a backup. Obtain packages 
 
 ## Ubuntu 24.04 amd64
 
-1. Download the RC14 .deb and its SHA-256 file from the [release](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc14).
+1. Download the RC18 .deb and its SHA-256 file from the [release](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc18).
 2. In your downloads folder, verify the package. The GitHub filename is sanitized to include dots; the website filename contains a tilde. Both have this SHA-256:
 
 ```bash
-sha256sum 'astra-os_1.1.0.rc14_amd64.deb'
-# expected: ecd0b2d4099960680b80b7271fc17209aed75a2b17962d3ab3e9867beefeaea3
-sudo apt install './astra-os_1.1.0.rc14_amd64.deb'
+sha256sum 'astra-os_1.1.0.rc18_amd64.deb'
+# expected: 7de6ad27c4d6c7754cebddc6082fd00e9cc360630b2004b9867a0eb8e0f6ced5
+sudo apt install './astra-os_1.1.0.rc18_amd64.deb'
 ```
 
-If you downloaded from the website instead, substitute `astra-os_1.1.0~rc14_amd64.deb` in both commands. Ubuntu Universe and a functioning system keyring may be needed. The test target was Ubuntu 24.04 amd64. Other distributions are not certified.
+If you downloaded from the website instead, substitute `astra-os_1.1.0~rc18_amd64.deb` in both commands. Ubuntu Universe and a functioning system keyring may be needed. The test target was Ubuntu 24.04 amd64. Other distributions are not certified.
 
-Open Astra OS from the applications menu. Choose the local model download (Qwen3 1.7B Q8, about 1.83 GB), select an existing compatible GGUF model, or explicitly select an optional API provider. Local inference needs no cloud key. Internet access is needed for downloads, websites and cloud services.
+The installed RC18 package also allows a session-only command mode without a model or API key. Open Astra OS from the applications menu. Choose the local model download (Qwen3 1.7B Q8, about 1.83 GB), select an existing compatible GGUF model, or explicitly select an optional API provider. Local inference needs no cloud key. Internet access is needed for downloads, websites and cloud services.
 
 ## Windows x64
 
-[Windows 1.1.1 RC1](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.1-windows-rc1) is an optional unsigned noncommercial test build (SHA-256 `d7763b6c20a370d951873953cea0dbe0efc6f731820b7bda7ebee85ae63d0045`); read its limitations before testing. The existing beta remains the primary website download.
+[Windows 1.1.1 RC2](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.1-windows-rc2) is an optional unsigned noncommercial test build (Silero CC BY-NC 4.0, 362,138,905 bytes, SHA-256 `c77f555226ee19f22bbbd1335addd29cfc3015c4bb9fa61f337736cf88338162`); read its limitations. The existing beta remains the primary website download. [RC1](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.1-windows-rc1) is archived. The current RC2 assets and SHA list were independently checked; the EXE was not executed in Linux.
 
 Download the beta EXE and checksum from the [release](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-windows-beta).
 
@@ -39,4 +39,4 @@ Only run a matching file from the official source. Review installer prompts and 
 
 ## Source and reproducibility
 
-The public Linux RC14 source archive is in the release assets. Its SHA-256 is `d5d2a549065b18790d61c7e0203a1fb6a1370b0fbe4e6a3d8747157370c3b5f7`. Keep this exact archive, package and their sidecars for a reproducibility check. The prior [RC4 release](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc4) included a source archive from which a prior package rebuild matched the published RC4 package hash exactly; that fact is not itself proof of RC14 reproducibility.
+The public Linux RC18 source archive (81,574,010 bytes) is in the release assets; both source and DEB were downloaded directly from the live public website and matched the release and checksum sidecars. Its SHA-256 is `e311bd82358cd054e5a87034ca7936a1823bfd2f252a8f781cdaa1f40358a7f5`. Keep this exact archive, package and their sidecars for a reproducibility check. The prior [RC4 release](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc4) included a source archive from which a prior package rebuild matched the published RC4 package hash exactly; that fact is not itself proof of RC18 reproducibility.
