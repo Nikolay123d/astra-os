@@ -106,7 +106,9 @@ class Decoder:
     """Continuous Vosk with bounded adaptive gain and silence endpointing.
     Silence always reaches Vosk internally, including consonants before onset.
     """
-    def __init__(self,l):
+    def __init__(self,l,recheck=True):
+        self.listener=l
+        self.recheck=recheck
         self.lib=l.lib
         self.rec=l.lib.vosk_recognizer_new(l.model,RATE)
         if not self.rec:raise RuntimeError("decoder")
@@ -118,11 +120,32 @@ class Decoder:
         if self.rec:self.lib.vosk_recognizer_free(self.rec);self.rec=None
     def reset(self):
         self.lib.vosk_recognizer_reset(self.rec)
+        self.frames=[]
         self.live=False
         self.silence=self.elapsed=0.
         self.hit=""
+    def confirm(self,text):
+        frames,self.frames=self.frames,[]
+        # A near miss is not a wake word. Re-decode locally at lower gain,
+        # only for a greeting immediately followed by navigation. The second
+        # pass must independently hear the exact name and the same command.
+        if not frames or self.listener.mode!="patrol":return text
+        m=re.fullmatch(r"привет [а-я]{0,2}астр[аоы] ((?:открой|найди|покажи|перейди) .+)",clean(text))
+        if not m or WAKE.match(clean(text)):return text
+        expected="привет астра "+m[1]
+        try:
+            with closing(Decoder(self.listener,False)) as other:
+                for chunk in frames+[b"\0"*FRAME]*16:
+                    heard=other.feed(array("h",(round(n*.03) for n in array("h",chunk))).tobytes())
+                    if heard:return expected if clean(heard)==expected else text
+        except (RuntimeError,ValueError,OSError):pass
+        return text
     def feed(self,data,priority=False):
         if not data:return ""
+        if self.recheck and self.listener.mode=="patrol":
+            self.frames.append(data)
+            if len(self.frames)>220:self.frames.pop(0)
+        else:self.frames.clear()
         pcm=array("h",data)
         dt=len(pcm)/RATE
         rms=math.sqrt(sum(map(mul,pcm,pcm))/len(pcm))
@@ -145,7 +168,7 @@ class Decoder:
             self.elapsed=self.silence=0.
             self.live=False
             self.hit=""
-            return text
+            return self.confirm(text)
         if priority and self.live and self.elapsed>.18:
             partial=clean(json.loads(self.lib.vosk_recognizer_partial_result(self.rec)).get("partial",""))
             if STOP.fullmatch(partial) or OFF.fullmatch(partial):
@@ -155,7 +178,7 @@ class Decoder:
                 self.hit=partial
             else:self.hit=""
         if self.live and (self.silence>=.72 or self.elapsed>=16):
-            text=json.loads(self.lib.vosk_recognizer_final_result(self.rec)).get("text","")
+            text=self.confirm(json.loads(self.lib.vosk_recognizer_final_result(self.rec)).get("text",""))
             self.reset()
             return text
         if not self.live and self.elapsed>=8:self.reset()
