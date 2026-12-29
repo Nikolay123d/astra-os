@@ -1,0 +1,15 @@
+# Maintainer instructions: official independent project
+
+The official public project is now hosted at https://github.com/Nikolay123d/astra-os. These steps document how it was established and how to continue release maintenance.
+
+1. Maintain the repository using **Nikolay123d** (not another account).
+2. Preserve the existing repository; its original application does not carry a blanket open-source license. Do not select one without the owner's decision.
+3. Keep the root documentation, hidden `.github` folder and `.gitignore` together. The original verified prerelease links remain in the README until mirrored assets are checked.
+4. In repository About set website to https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/ and topics such as `local-ai`, `desktop-app`, `llama-cpp`, `voice-assistant`, `gguf`, `gtk`, `ai-assistant`. Enable Issues; optionally enable private vulnerability reporting.
+5. The included workflow **Import verified historical releases** can be manually run only under `Nikolay123d/astra-os`. It validates original assets against pinned SHA-256 before making immutable prereleases. It does not publish to the old website, make a release stable, or alter the original project.
+6. Confirm the new release pages, tags, assets, sizes, digests and downloads. Only then change README links from original releases to the new repository and link the official site to the new project.
+7. For RC6 or newer builds, import separately after actual release acceptance. Never represent RC4 or RC5 as stable. Do not publish private profile data or API tokens; do not copy private source from other machines. Attach accepted artifacts and relevant third-party notices.
+
+No paid services are required. If Actions permissions prohibit creating releases, download verified files from the original release pages, compare SHA-256, manually create prerelease tags and attach the files. Do not disable branch security or broad account protections. GitHub Releases allow binaries larger than the normal Git object limit.
+
+The owner may later decide the license for original source. Public documentation and releases do not automatically make all original code open source.
