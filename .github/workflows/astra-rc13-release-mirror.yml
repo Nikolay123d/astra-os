@@ -1,0 +1,38 @@
+name: Mirror verified Astra RC13 release
+on:
+  push:
+    branches: [astra-rc13-release-mirror]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Fetch and verify exact original public release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/rc13-mirror
+          gh release download v1.1.0-linux-rc13 --repo Nikolay123d/nikolaj-dev-landing --dir /tmp/rc13-mirror
+          cd /tmp/rc13-mirror
+          sha256sum -c *.sha256
+          echo '170cf0fa8a5cc3b4fd8409978f3802c9a56d48b3ea9cdbef6e1c08478574d9d9  astra-os_1.1.0.rc13_amd64.deb' | sha256sum -c
+          echo '4891267d128bc04868093412b889f57d0faa60cea4977b352a479dcbbc2c36d9  AstraOS-Dot-Linux-1.1.0-rc13.zip' | sha256sum -c
+          test "$(ls -1 | wc -l)" = 24
+          gh release view v1.1.0-linux-rc13 --repo Nikolay123d/nikolaj-dev-landing --json isDraft,isPrerelease --jq '.isDraft == false and .isPrerelease == true' | grep -Fx true
+      - name: Publish identical prerelease to official Astra repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd /tmp/rc13-mirror
+          gh release view v1.1.0-linux-rc13 --repo Nikolay123d/nikolaj-dev-landing --json body --jq .body > /tmp/rc13-notes.md
+          gh release create v1.1.0-linux-rc13 --repo "$GITHUB_REPOSITORY" --target "${{ github.sha }}" --prerelease --title 'Astra OS 1.1.0 RC13 · public sources and local catalogue' --notes-file /tmp/rc13-notes.md /tmp/rc13-mirror/*
+          mkdir -p /tmp/mirror-check
+          gh release download v1.1.0-linux-rc13 --repo "$GITHUB_REPOSITORY" --dir /tmp/mirror-check
+          cd /tmp/mirror-check
+          sha256sum -c *.sha256
+          for f in /tmp/rc13-mirror/*;do cmp "$f" "$(basename "$f")";done
