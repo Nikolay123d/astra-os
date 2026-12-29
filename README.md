@@ -4,7 +4,7 @@
 
 **A desktop AI companion: local models, voice, persistent personality and deterministic computer actions.**
 
-[![Linux](https://img.shields.io/badge/Linux-1.1.0%20RC8-2ea44f)](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc8) [![Windows](https://img.shields.io/badge/Windows-1.1.0%20beta-0078D4)](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-windows-beta) [![Status](https://img.shields.io/badge/status-experimental-orange)](docs/testing.md)
+[![Linux](https://img.shields.io/badge/Linux-1.1.0%20RC13-2ea44f)](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc13) [![Windows](https://img.shields.io/badge/Windows-1.1.0%20beta-0078D4)](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-windows-beta) [![Status](https://img.shields.io/badge/status-experimental-orange)](docs/testing.md)
 
 [Official website](https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/) · [Downloads and setup](https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/#help) · [Русский](README.ru.md) · [Terms and privacy](https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/terms.html)
 
@@ -29,10 +29,10 @@ The official [GitHub Releases](https://github.com/Nikolay123d/astra-os/releases)
 
 | Platform | Channel | Download |
 | --- | --- | --- |
-| Ubuntu 24.04 amd64 | 1.1.0 RC8, experimental | [Linux release](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc8) · [Official website](https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/) |
+| Ubuntu 24.04 amd64 | 1.1.0 RC13, experimental | [Linux release](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc13) · [Official website](https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/) |
 | Windows x64 | 1.1.0 beta, experimental | [Windows release](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-windows-beta) · [Official website](https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/) |
 
-The release pages contain checksums; see [installation](docs/installation.md) for verification. Linux model weights are downloaded separately on request. The Windows installer is approximately 102.6 MB. The Linux model is downloaded separately; RC8 package is approximately 64.4 MB. [Previous RC6](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc6) remains available.
+The release pages contain checksums; see [installation](docs/installation.md) for verification. Linux model weights are downloaded separately on request. The Windows installer is approximately 102.6 MB. The Linux model is downloaded separately; RC13 package is approximately 64.4 MB. [Previous RC8](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc8) remains available. [Previous RC6](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc6) remains available.
 
 ## Inside Astra
 
@@ -59,7 +59,9 @@ Use a modern 64-bit CPU; four or more CPU threads are a reasonable starting poin
 
 ## Evidence, not promises
 
-**RC8:** 48/48 expected native WebKit outcomes (42 actions, six refusals) on real Qwen3 1.7B/8B; zero LLM calls for browser actions. 31 safe handoff checks on a synthetic account; local session only, manual resume. A direct, explicitly approved official Python index read matched an independent live read, and a real city-based Open-Meteo forecast succeeded. Actual five UI sections and five window sizes, real 3D model, voice synthesis and opt-in X11 cursor movement were checked. Voice: 42/42 synthetic virtual-microphone outcomes, 3/3 wakes, median 3821 ms. Physical microphone, arbitrary external browsers and sites, actual accounts, Wayland and Windows 11 have not been independently certified by RC8. [Release evidence](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc8) · [CI](https://github.com/Nikolay123d/nikolaj-dev-landing/actions/runs/52504713266) · [Verified import](https://github.com/Nikolay123d/astra-os/actions/runs/52507641183).
+**RC13 (current Linux prerelease):** 48/48 expected native WebKit outcomes (42 actions, six safe refusals), 42/42 synthetic voice cases (median 3799 ms), 31 local manual-handoff checks. Verified public Python, ECB and NASA/MediaWiki source paths; five opt-in display-only catalog checks. Separate narrow dialogue/memory retest 7/7 per model. The wider dialogue suite was 16/17 objective passes for 1.7B; the 8B run ended after 7/17 cases (4 passes, 3 fails, 10 untested). Subjective persona quality remains limited; physical microphones, ordinary Chrome/Opera, desktop window automation, and Windows are not certified by RC13. [Release](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc13) · [Native CI](https://github.com/Nikolay123d/nikolaj-dev-landing/actions/runs/52515021173) · [Targeted test](https://github.com/Nikolay123d/nikolaj-dev-landing/actions/runs/52519448340) · [Verified mirror](https://github.com/Nikolay123d/astra-os/actions/runs/52521103071).
+
+**RC8 (historical):** 48/48 expected native WebKit outcomes (42 actions, six refusals) on real Qwen3 1.7B/8B; zero LLM calls for browser actions. 31 safe handoff checks on a synthetic account; local session only, manual resume. A direct, explicitly approved official Python index read matched an independent live read, and a real city-based Open-Meteo forecast succeeded. Actual five UI sections and five window sizes, real 3D model, voice synthesis and opt-in X11 cursor movement were checked. Voice: 42/42 synthetic virtual-microphone outcomes, 3/3 wakes, median 3821 ms. Physical microphone, arbitrary external browsers and sites, actual accounts, Wayland and Windows 11 have not been independently certified by RC8. [Release evidence](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc8) · [CI](https://github.com/Nikolay123d/nikolaj-dev-landing/actions/runs/52504713266) · [Verified import](https://github.com/Nikolay123d/astra-os/actions/runs/52507641183).
 
 
 RC6 passed **46/46 expected native WebKit outcomes** (42 successful actions and four safe refusals), using real Qwen3 1.7B / 8B configurations. Browser actions invoked the language model **zero times**. Median core command time was **5 ms** and median complete command time **82 ms** in the fixture.

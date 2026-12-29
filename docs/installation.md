@@ -4,16 +4,16 @@ Astra OS is experimental. Use a test profile and keep a backup. Obtain packages 
 
 ## Ubuntu 24.04 amd64
 
-1. Download the RC8 .deb and its SHA-256 file from the [release](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc8).
+1. Download the RC13 .deb and its SHA-256 file from the [release](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc13).
 2. In your downloads folder, verify the package. The GitHub filename is sanitized to include dots; the website filename contains a tilde. Both have this SHA-256:
 
 ```bash
-sha256sum 'astra-os_1.1.0.rc8_amd64.deb'
-# expected: cd164de4d6cf9551b66632b03d7c3dd199e4a98a0f7a11c3265455708e568e06
-sudo apt install './astra-os_1.1.0.rc8_amd64.deb'
+sha256sum 'astra-os_1.1.0.rc13_amd64.deb'
+# expected: 170cf0fa8a5cc3b4fd8409978f3802c9a56d48b3ea9cdbef6e1c08478574d9d9
+sudo apt install './astra-os_1.1.0.rc13_amd64.deb'
 ```
 
-If you downloaded from the website instead, substitute `astra-os_1.1.0~rc8_amd64.deb` in both commands. Ubuntu Universe and a functioning system keyring may be needed. The test target was Ubuntu 24.04 amd64. Other distributions are not certified.
+If you downloaded from the website instead, substitute `astra-os_1.1.0~rc13_amd64.deb` in both commands. Ubuntu Universe and a functioning system keyring may be needed. The test target was Ubuntu 24.04 amd64. Other distributions are not certified.
 
 Open Astra OS from the applications menu. Choose the local model download (Qwen3 1.7B Q8, about 1.83 GB), select an existing compatible GGUF model, or explicitly select an optional API provider. Local inference needs no cloud key. Internet access is needed for downloads, websites and cloud services.
 
@@ -37,4 +37,4 @@ Only run a matching file from the official source. Review installer prompts and 
 
 ## Source and reproducibility
 
-The public Linux RC8 source archive is in the release assets. Its SHA-256 is `ea8119b4c8f0224d8723afae32f6191cbcf1d92f9b6baadde7c933e361d265fe`. Keep this exact archive, package and their sidecars for a reproducibility check. The prior [RC4 release](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc4) included a source archive from which a prior package rebuild matched the published RC4 package hash exactly; that fact is not itself proof of RC8 reproducibility.
+The public Linux RC13 source archive is in the release assets. Its SHA-256 is `4891267d128bc04868093412b889f57d0faa60cea4977b352a479dcbbc2c36d9`. Keep this exact archive, package and their sidecars for a reproducibility check. The prior [RC4 release](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc4) included a source archive from which a prior package rebuild matched the published RC4 package hash exactly; that fact is not itself proof of RC13 reproducibility.

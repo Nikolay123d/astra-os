@@ -10,7 +10,7 @@ Astra OS — экспериментальное настольное прило�
 
 [Все официальные релизы GitHub](https://github.com/Nikolay123d/astra-os/releases). Перенесённые сборки проверены по исходным SHA-256 и размеру.
 
-- [Linux Ubuntu 24.04 amd64 — 1.1.0 RC8](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc8) · [архив RC6](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc6)
+- [Linux Ubuntu 24.04 amd64 — 1.1.0 RC13](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc13) · [архив RC8](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc8) · [архив RC6](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc6)
 - [Windows x64 — 1.1.0 beta](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-windows-beta)
 - [Установка и принятие условий на сайте](https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/#help)
 
@@ -18,7 +18,9 @@ Astra OS — экспериментальное настольное прило�
 
 ## Что уже подтверждено
 
-**RC8:** 48/48 ожидаемых исходов на реальных Qwen3 1.7B и 8B, 42 действия, 6 безопасных отказов, 0 вызовов LLM для WebKit. 31 проверка ручного входа на синтетическом HTTPS-аккаунте; управление возвращается вручную в том же локальном сеансе. Реальный источник Python.org сверён независимой проверкой, настоящий прогноз Open-Meteo получен по явно указанному городу. Пять разделов и пять размеров окна, настоящее 3D, синтез речи, добровольный режим охоты X11. 42/42 синтетических голосовых исхода, 3/3 активаций; физический микрофон не проверялся. [Отчёт RC8](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc8) · [CI](https://github.com/Nikolay123d/nikolaj-dev-landing/actions/runs/52504713266).
+**RC13 (текущая Linux RC):** 48/48 ожидаемых исходов WebKit (42 действия, шесть безопасных отказов), 42/42 синтетических голосовых исхода (медиана 3799 мс), 31 проверка локального ручного входа. Проверены публичные источники Python, ЕЦБ, NASA/MediaWiki и пять проверок каталога только для просмотра после согласия. Узкий аудит диалога и памяти 7/7 на каждой модели. Широкая серия: 1.7B — 16/17 объективных PASS; 8B — 4 PASS, 3 FAIL, 10 не проверены (тайм-аут после 7 из 17). Реальный внешний Chrome/Opera, управление окнами, физический микрофон и Windows RC13 не сертифицированы. [Релиз](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc13) · [Нативный CI](https://github.com/Nikolay123d/nikolaj-dev-landing/actions/runs/52515021173) · [Целевой тест](https://github.com/Nikolay123d/nikolaj-dev-landing/actions/runs/52519448340) · [Проверка зеркала](https://github.com/Nikolay123d/astra-os/actions/runs/52521103071).
+
+**RC8 (архив):** 48/48 ожидаемых исходов на реальных Qwen3 1.7B и 8B, 42 действия, 6 безопасных отказов, 0 вызовов LLM для WebKit. 31 проверка ручного входа на синтетическом HTTPS-аккаунте; управление возвращается вручную в том же локальном сеансе. Реальный источник Python.org сверён независимой проверкой, настоящий прогноз Open-Meteo получен по явно указанному городу. Пять разделов и пять размеров окна, настоящее 3D, синтез речи, добровольный режим охоты X11. 42/42 синтетических голосовых исхода, 3/3 активаций; физический микрофон не проверялся. [Отчёт RC8](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc8) · [CI](https://github.com/Nikolay123d/nikolaj-dev-landing/actions/runs/52504713266).
 
 
 RC6: **46/46 ожидаемых результатов** в реальном WebKit (42 успешных действия и 4 безопасных отказа), на реальных Qwen3 1.7B и 8B. Для браузерных команд использовано **0 вызовов LLM**, медиана ядра 5 мс, всей команды 82 мс.

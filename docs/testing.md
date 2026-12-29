@@ -2,13 +2,18 @@
 
 | Version | Status | Evidence |
 | --- | --- | --- |
+| Linux 1.1.0 RC13 | Current experimental release candidate | [GitHub assets](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc13), [native acceptance CI](https://github.com/Nikolay123d/nikolaj-dev-landing/actions/runs/52515021173) |
 | Linux 1.1.0 RC8 | Experimental release candidate | [GitHub assets](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc8), [native acceptance CI](https://github.com/Nikolay123d/nikolaj-dev-landing/actions/runs/52504713266) |
 | Linux 1.1.0 RC6 | Experimental release candidate | [GitHub assets and test report](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc6), [native acceptance CI](https://github.com/Nikolay123d/nikolaj-dev-landing/actions/runs/52436342304) |
 | Linux 1.1.0 RC5 | Experimental release candidate | [GitHub assets and test report](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc5) |
 | Linux 1.1.0 RC4 | Experimental release candidate | [GitHub assets](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc4), [CI log](https://github.com/Nikolay123d/nikolaj-dev-landing/actions/runs/52426641089), [report](https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/qa-rc4.json) |
 | Windows x64 1.1.0 beta | Experimental release | [GitHub assets](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-windows-beta) |
 
-All five prereleases were mirrored into this standalone repository with the original payload hashes and exact binary content. [Initial verified import](https://github.com/Nikolay123d/astra-os/actions/runs/52436235269) · [RC6 verified import](https://github.com/Nikolay123d/astra-os/actions/runs/52437233503). [RC8 verified import](https://github.com/Nikolay123d/astra-os/actions/runs/52507641183). The historical [source publication](https://github.com/Nikolay123d/nikolaj-dev-landing/releases) remains unchanged.
+The earlier prereleases were mirrored into this standalone repository with the original payload hashes and exact binary content. [Initial verified import](https://github.com/Nikolay123d/astra-os/actions/runs/52436235269) · [RC6 verified import](https://github.com/Nikolay123d/astra-os/actions/runs/52437233503). [RC8 verified import](https://github.com/Nikolay123d/astra-os/actions/runs/52507641183). The historical [source publication](https://github.com/Nikolay123d/nikolaj-dev-landing/releases) remains unchanged.
+
+## RC13 native acceptance
+
+**RC13 (current Linux prerelease):** 48/48 expected native WebKit outcomes (42 actions, six safe refusals), 42/42 synthetic voice cases (median 3799 ms), 31 local manual-handoff checks. Verified public Python, ECB and NASA/MediaWiki source paths; five opt-in display-only catalog checks. Separate narrow dialogue/memory retest 7/7 per model. The wider dialogue suite was 16/17 objective passes for 1.7B; the 8B run ended after 7/17 cases (4 passes, 3 fails, 10 untested). Subjective persona quality remains limited; physical microphones, ordinary Chrome/Opera, desktop window automation, and Windows are not certified by RC13. [Release](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc13) · [Native CI](https://github.com/Nikolay123d/nikolaj-dev-landing/actions/runs/52515021173) · [Targeted test](https://github.com/Nikolay123d/nikolaj-dev-landing/actions/runs/52519448340) · [Verified mirror](https://github.com/Nikolay123d/astra-os/actions/runs/52521103071).
 
 ## RC8 native acceptance
 
