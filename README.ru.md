@@ -8,8 +8,10 @@ Astra OS — экспериментальное настольное прило�
 
 ## Скачать
 
-- [Linux Ubuntu 24.04 amd64 — 1.1.0 RC5](https://github.com/Nikolay123d/nikolaj-dev-landing/releases/tag/v1.1.0-linux-rc5)
-- [Windows x64 — 1.1.0 beta](https://github.com/Nikolay123d/nikolaj-dev-landing/releases/tag/v1.1.0-windows-beta)
+[Все официальные релизы GitHub](https://github.com/Nikolay123d/astra-os/releases). Перенесённые сборки проверены по исходным SHA-256 и размеру.
+
+- [Linux Ubuntu 24.04 amd64 — 1.1.0 RC5](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc5)
+- [Windows x64 — 1.1.0 beta](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-windows-beta)
 - [Установка и принятие условий на сайте](https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/#help)
 
 У Linux вес модели загружается отдельно по выбору пользователя. Локальный режим не требует API-ключа. Для облачных поставщиков действуют отдельные условия. Перед обновлением сохраните профиль и системную связку ключей; проверяйте SHA-256 по странице релиза.
@@ -22,7 +24,7 @@ RC5: **46/46 ожидаемых результатов** в реальном Web
 
 Ориентиры памяти: 1.7B минимум 8 ГБ, комфортно 12–16 ГБ; 8B минимум 16 ГБ, комфортно 24–32 ГБ. Современный x64-процессор, ориентировочно от 4 и 8 потоков соответственно. Измеренный RSS 4209,7 и 9477,0 МиБ; запас нужен для ОС и других программ. Это не сертифицированные минимумы.
 
-[Детали испытаний](docs/testing.md) · [Результаты RC5](https://github.com/Nikolay123d/nikolaj-dev-landing/releases/tag/v1.1.0-linux-rc5) · [Исторический отчёт RC4](https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/qa-rc4.json).
+[Детали испытаний](docs/testing.md) · [Результаты RC5](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc5) · [Исторический отчёт RC4](https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/qa-rc4.json).
 
 Физический микрофон, Wayland, реальный GPU, произвольные сайты, внешняя шахматная доска Linux и Groq API не подтверждены этим тестом. Не используйте бета-версию для критичных действий без проверки.
 

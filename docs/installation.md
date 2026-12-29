@@ -4,7 +4,7 @@ Astra OS is experimental. Use a test profile and keep a backup. Obtain packages 
 
 ## Ubuntu 24.04 amd64
 
-1. Download the RC5 .deb and its SHA-256 file from the [release](https://github.com/Nikolay123d/nikolaj-dev-landing/releases/tag/v1.1.0-linux-rc5).
+1. Download the RC5 .deb and its SHA-256 file from the [release](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc5).
 2. In your downloads folder, verify the package. The GitHub filename is sanitized to include dots; the website filename contains a tilde. Both have this SHA-256:
 
 ```bash
@@ -19,7 +19,7 @@ Open Astra OS from the applications menu. Choose the local model download (Qwen3
 
 ## Windows x64
 
-Download the beta EXE and checksum from the [release](https://github.com/Nikolay123d/nikolaj-dev-landing/releases/tag/v1.1.0-windows-beta).
+Download the beta EXE and checksum from the [release](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-windows-beta).
 
 ```powershell
 Get-FileHash -Algorithm SHA256 .\AstraOS-1.1.0-Windows-x64.exe
@@ -37,4 +37,4 @@ Only run a matching file from the official source. Review installer prompts and 
 
 ## Source and reproducibility
 
-The public Linux RC5 source archive is in the release assets. Its SHA-256 is `51836a53fc77c7429657f7095ee9b68e33e13c76533c9cf80485f40037b530b9`. Keep this exact archive, package and their sidecars for a reproducibility check. The prior [RC4 release](https://github.com/Nikolay123d/nikolaj-dev-landing/releases/tag/v1.1.0-linux-rc4) included a source archive from which a prior package rebuild matched the published RC4 package hash exactly; that fact is not itself proof of RC5 reproducibility.
+The public Linux RC5 source archive is in the release assets. Its SHA-256 is `51836a53fc77c7429657f7095ee9b68e33e13c76533c9cf80485f40037b530b9`. Keep this exact archive, package and their sidecars for a reproducibility check. The prior [RC4 release](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc4) included a source archive from which a prior package rebuild matched the published RC4 package hash exactly; that fact is not itself proof of RC5 reproducibility.

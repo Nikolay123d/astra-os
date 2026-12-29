@@ -2,9 +2,11 @@
 
 | Version | Status | Evidence |
 | --- | --- | --- |
-| Linux 1.1.0 RC5 | Experimental release candidate | [GitHub assets and test report](https://github.com/Nikolay123d/nikolaj-dev-landing/releases/tag/v1.1.0-linux-rc5) |
-| Linux 1.1.0 RC4 | Experimental release candidate | [GitHub assets](https://github.com/Nikolay123d/nikolaj-dev-landing/releases/tag/v1.1.0-linux-rc4), [CI log](https://github.com/Nikolay123d/nikolaj-dev-landing/actions/runs/52426641089), [report](https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/qa-rc4.json) |
-| Windows x64 1.1.0 beta | Experimental release | [GitHub assets](https://github.com/Nikolay123d/nikolaj-dev-landing/releases/tag/v1.1.0-windows-beta) |
+| Linux 1.1.0 RC5 | Experimental release candidate | [GitHub assets and test report](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc5) |
+| Linux 1.1.0 RC4 | Experimental release candidate | [GitHub assets](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc4), [CI log](https://github.com/Nikolay123d/nikolaj-dev-landing/actions/runs/52426641089), [report](https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/qa-rc4.json) |
+| Windows x64 1.1.0 beta | Experimental release | [GitHub assets](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-windows-beta) |
+
+All three prereleases were mirrored into this standalone repository with the original payload hashes and exact binary content. [Verified import run](https://github.com/Nikolay123d/astra-os/actions/runs/52436235269). The historical [source publication](https://github.com/Nikolay123d/nikolaj-dev-landing/releases) remains unchanged.
 
 ## RC5 browser command verification
 
@@ -18,7 +20,7 @@ Real Qwen3 1.7B Q8 and 8B Q4_K_M model configurations, native WebKit browser fix
 - One ordinary model-response probe per configuration: 875 ms / 3118 ms. Do not extrapolate this to all requests.
 - Verify the observed page state; safe refusal is a successful test outcome when the expected behavior is refusal.
 
-See `browser-qa.json`, `parser.json` and the real browser/fullscreen screenshots in the [RC5 release assets](https://github.com/Nikolay123d/nikolaj-dev-landing/releases/tag/v1.1.0-linux-rc5). Results concern the controlled fixture; actual websites may use other DOMs, access controls, or players. Physical audio hardware and real Groq calls are not covered by this suite.
+See `browser-qa.json`, `parser.json` and the real browser/fullscreen screenshots in the [RC5 release assets](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc5). Results concern the controlled fixture; actual websites may use other DOMs, access controls, or players. Physical audio hardware and real Groq calls are not covered by this suite.
 
 ## RC4 historical local benchmark
 
