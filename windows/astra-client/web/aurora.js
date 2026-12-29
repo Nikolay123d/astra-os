@@ -144,3 +144,93 @@ window.Aurora113=(()=>{
  }
  return {format,go,level,scene,route,requiresSources:t=>/погод|курс (чешск|крон|евро|доллар)|в интернете|исследуй|источник|новост|актуальн|что нового|сравни /i.test(t)};
 })();
+
+// Recognition uses the existing microphone. Opening this panel never starts capture.
+(function recognition114(){
+ const models=[
+  ['vosk','Vosk RU','Встроен · русский'],
+  ['giga','GigaAM v3 int8','Для русского · ≈ 240 МБ плюс зависимости'],
+  ['base','Whisper Base Q5_1','59,7 МБ · ниже нагрузка на процессор'],
+  ['small','Whisper Small Q5_1','190,1 МБ · выше нагрузка на процессор']
+ ];
+ const dialog=node('dialog','');dialog.id='asrDialog114';
+ dialog.setAttribute('aria-labelledby','asrTitle114');
+ const trigger=node('button','Распознавание',()=>{
+  if(dialog.open)return;
+  state=null;draft=false;error.textContent='';status.textContent='Проверяю установленные модели…';
+  dialog.showModal();request('status');
+ });
+ trigger.id='asr114';trigger.setAttribute('aria-haspopup','dialog');
+ const test=$('test112'),actions=node('div','');actions.id='asrActions114';
+ test.replaceWith(actions);actions.append(test,trigger);
+ const header=node('div',''),title=node('h2','Распознавание речи');
+ title.id='asrTitle114';header.append(title,node('button','Готово',()=>dialog.close()));
+ const hint=node('p','Vosk слушает «Привет, Астра» и «Стоп». Для русской речи рекомендую GigaAM. Для трёх языков можно выбрать Whisper, который также перепроверяет пропущенные приветствия.');
+ const langLabel=node('label','Язык Whisper'),lang=node('select','');lang.id='asrLang114';
+ for(const [code,label] of [['ru','Русский'],['uk','Українська'],['en','English']])lang.add(new Option(label,code));
+ langLabel.append(lang);dialog.append(header,hint,langLabel);
+ const cards=models.map(([key,name,detail])=>{
+  const row=node('section',''),info=node('div',''),btn=node('button','');
+  info.append(node('strong',name),node('small',detail));btn.id='asr-'+key;
+  btn.onclick=()=>{
+   if(!state||busy||state.busy)return;
+   request(installed(key)?'select':'download',key);
+  };
+  row.append(info,btn);dialog.append(row);return {row,btn,key,name};
+ });
+ const status=node('div',''),error=node('div',''),progress=node('progress','');
+ status.id='asrStatus114';status.setAttribute('role','status');
+ error.setAttribute('role','alert');progress.setAttribute('aria-label','Загрузка модели');
+ const cancel=node('button','Отменить загрузку',()=>request('cancel',state.downloading));
+ cancel.id='asrCancel114';
+ dialog.append(status,progress,cancel,error,node('small','Бесплатная загрузка по кнопке. При первом выборе Whisper скачается и движок whisper.cpp (ещё 9,2 МБ). Модель включится автоматически. Звук остаётся на ПК. В облачном и гибридном режимах текст может передаваться API.'));
+ document.body.append(dialog);
+ const mb=n=>(n/1e6).toLocaleString('ru-RU',{maximumFractionDigits:1})+' МБ';
+ let state=null,timer=0,epoch=0,busy=false,draft=false;
+ const installed=k=>k==='vosk'||state?.installed?.includes(k);
+ lang.onchange=()=>{draft=true;render()};
+ function render(){
+  const loading=!!state?.busy,model=state?.engine;
+  for(const {row,btn,key} of cards){
+   const current=key===model,ready=installed(key);
+   const selected=current&&(key==='vosk'||key==='giga'||lang.value===state.language);
+   row.classList.toggle('asrActive114',current);
+   btn.disabled=busy||!state||loading||selected;
+   btn.textContent=state?.downloading===key?'Загрузка…':selected?'Активно':current?'Сменить язык':ready?'Выбрать':'Скачать';
+  }
+  lang.disabled=busy||!state||loading;
+  progress.hidden=!loading;cancel.hidden=!loading||!state.downloading;cancel.disabled=busy;
+  if(!state)return;
+  const name=k=>cards.find(c=>c.key===k)?.name||'';
+  if(loading){
+   const done=Math.max(0,state.done||0),total=state.total||0;
+   if(total>0){progress.max=total;progress.value=done}else progress.removeAttribute('value');
+   status.textContent=state.downloading?name(state.downloading)+' · '+mb(done)+(total>0?' из '+mb(total)+' · '+Math.min(100,Math.floor(done*100/total))+'%':''):'Подготавливаю модель…';
+  }else{
+   status.textContent='Сейчас используется '+name(model)+(model==='vosk'?'':' · '+(state.language||'ru').toUpperCase());
+   if(draft&&(model==='vosk'||model==='giga'||state.language!==lang.value))status.textContent+=' · Подтверди язык кнопкой модели Whisper.';
+  }
+ }
+ async function request(action,engine){
+  if(!dialog.open)return;
+  const seq=++epoch;
+  clearTimeout(timer);
+  busy=action!=='status';render();
+  const data={action};
+  if(engine)Object.assign(data,{engine,language:(engine==='vosk'||engine==='giga')?'ru':lang.value});
+  let r;
+  try{r=await rpc('asr114',data)}catch{r={error:'Нет ответа службы распознавания.'}}
+  if(seq!==epoch||!dialog.open)return;
+  busy=false;
+  if(r?.engine&&Array.isArray(r.installed)){
+   const finished=state?.busy&&!r.busy;
+   state=r;
+   if((action==='select'||action==='cancel'||finished||action==='download'&&!r.busy)&&!r.error)draft=false;
+   if(!draft)lang.value=r.language||'ru';
+   if(!r.error)error.textContent='';
+  }else if(!state)status.textContent='Не удалось проверить модели. Повторяю попытку…';
+  if(r?.error)error.textContent=r.error;
+  render();timer=setTimeout(()=>request('status'),state?.busy?600:3000);
+ }
+ dialog.onclose=()=>{clearTimeout(timer);epoch++};
+})();

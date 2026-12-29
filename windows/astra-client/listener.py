@@ -222,6 +222,10 @@ class Decoder:
         return text
     def feed(self,data,priority=False):
         if not data:return ""
+        if self.recheck and self.listener.asr and self.listener.asr.engine!="vosk" and not self.listener.speaking and not priority:
+            if not self.live:del self.segment[:-6]
+            if len(self.segment)<340:self.segment.append(data)
+        else:self.segment.clear()
         if self.greeting and (self.listener.mode!="patrol" or self.listener.prefix_until<time.monotonic()):
             self.greeting=[]
         if self.recheck and self.listener.mode=="patrol":
@@ -262,9 +266,11 @@ class Decoder:
             self.live=False
             self.hit=""
             if not heard:
+                self.segment.clear()
                 self.frames.clear()
                 return ""
-            return self.confirm(text)
+            finished,self.segment=self.segment,[]
+            return self.listener.refine(self.confirm(text),finished)
         if priority and self.live and self.elapsed>.18:
             partial=clean(json.loads(self.lib.vosk_recognizer_partial_result(self.rec)).get("partial",""))
             if STOP.fullmatch(partial) or OFF.fullmatch(partial):
@@ -275,6 +281,7 @@ class Decoder:
             else:self.hit=""
         if self.live and (self.silence>=(1.1 if self.listener.mode=="patrol" else .72) or self.elapsed>=16):
             text=self.confirm(json.loads(self.lib.vosk_recognizer_final_result(self.rec)).get("text",""))
+            text=self.listener.refine(text,self.segment)
             saved=self.greeting
             self.reset()
             self.greeting=saved
@@ -285,6 +292,9 @@ class Decoder:
 class Listener:
     def __init__(self):
         self.lock=threading.RLock()
+        self.asr=None
+        self.alternate=None
+        self.serial114=0
         self.process=None
         self.mode="off"
         self.model=None
@@ -318,6 +328,54 @@ class Listener:
         self.lib=lib
         self.model=lib.vosk_model_new(str(ROOT/"vosk-model-small-ru-0.22").encode())
         if not self.model:raise OSError()
+    def refine(self,raw,frames):
+        # The fast Vosk path always handles stop, the wake phrase and tour.
+        # Only one local retry may run, never stall the device capture thread.
+        if not frames or not self.asr or self.asr.engine=="vosk":return raw
+        text=clean(raw)
+        now=time.monotonic()
+        with self.lock:
+            if self.mode=="off" or self.tour or self.speaking or self.processing or self.muted:return raw
+            if STOP.fullmatch(text) or OFF.fullmatch(text) or PATROL.fullmatch(text) or WAKE.match(text):
+                self.serial114+=1
+                return raw
+            waiting=self.mode=="patrol"
+            if not waiting and re.fullmatch(
+                r"(?:астра )?(?:(?:открой|запусти) (?:браузер|хром|оперу|новую вкладку)|"
+                r"останови обучение|обнови страницу|вернись в чат|закрой вкладку|"
+                r"поставь на паузу|сделай погромче|на весь экран|выключи звук|верни звук)",text):
+                # Don't turn a reliable, locally recognised control into
+                # approximate dictation, or add a second model's latency.
+                self.serial114+=1
+                return raw
+            if waiting:
+                if self.prefix_until>now or re.fullmatch(HI,text):return raw
+                # A weak model must not trigger on an arbitrary TV sentence.
+                if not re.match(r"^(?:(?:ну|а|эй) )?(?:прив[еи]т|привед|ривет|при вет|приве|прывет)\b",text):return raw
+            if not text or len(frames)<7:return raw
+            if self.alternate and self.alternate.is_alive():
+                self.serial114+=1
+                return raw
+            self.serial114+=1
+            state=(self.generation,self.mode,self.asr.epoch,self.serial114)
+            pcm=b"".join(frames)
+            def process():
+                try:line=self.asr.transcribe(pcm,"ru" if waiting else None)
+                except Exception:line=""
+                with self.lock:
+                    if state!=(self.generation,self.mode,self.asr.epoch,self.serial114) or self.stop.is_set():return
+                    if self.muted or self.pending or self.speaking or self.processing or self.tour or time.monotonic()-self.last>18:return
+                    if waiting:
+                        # Two independent greetings are required. On an uncertain
+                        # name activate only, never dispatch an inferred command.
+                        if not OTHER.match(text) and re.match(HI+r" (?:астра|астро|аста|острая|остра|astra)(?= |$)",clean(line)):
+                            self._hear("привет астра",time.monotonic())
+                    else:
+                        self._hear(line or raw,time.monotonic())
+            self.alternate=threading.Thread(target=process,daemon=True)
+            self.alternate.start()
+        return ""
+
     def _hear(self,raw,now):
         text=clean(raw)
         if not text:return

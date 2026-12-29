@@ -35,7 +35,10 @@ class Client:
     def __init__(self,home):
         self.home=home
         from listener import Listener
+        from asr114 import Manager
+        self.asr=Manager(home)
         self.listener=Listener()
+        self.listener.asr=self.asr
         home.mkdir(parents=True,exist_ok=True)
         def guard(path):
             if path.parent!=home or home.is_symlink() or home.is_junction() or path.is_symlink():raise ValueError()
@@ -294,6 +297,7 @@ class Client:
                 self.s.monitoring=False
                 self.unlocked=True
                 return dict(self.describe(),sessions=self.settings["sessions"])
+        if op=="asr114":return self.asr.request(a)
         if op=="listen":return self.listener.request(a,self)
         if op=="browser111-revoke":
             import browser111
@@ -426,4 +430,5 @@ if __name__=="__main__":
     if "browser111" in sys.modules:sys.modules["browser111"].revoke()
     if "voice" in sys.modules:sys.modules["voice"].close()
     client.listener.control("off")
+    client.asr.close()
     pool.shutdown(wait=False,cancel_futures=True)
