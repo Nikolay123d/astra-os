@@ -1,0 +1,7 @@
+Silero Team, Silero Models, Russian TTS v5_5_ru. Weights unmodified.
+https://github.com/snakers4/silero-models
+https://models.silero.ai/models/tts/ru/v5_5_ru.pt
+Creative Commons Attribution-NonCommercial 4.0 International
+https://creativecommons.org/licenses/by-nc/4.0/
+Use the Silero component for non-commercial purposes only.
+CPU inference via PyTorch. See individual dependency license files in *.dist-info.

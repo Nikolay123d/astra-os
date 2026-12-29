@@ -1,0 +1,5 @@
+Cat-Eared Maid Gunner - PNG to STL - Snapshapy
+Ben Vidal (https://sketchfab.com/benvidal18)
+https://sketchfab.com/3d-models/cat-eared-maid-gunner-png-to-stl-snapshapy-f5ef3c1dab814f798a510010f5b2022e
+CC BY 4.0 · https://creativecommons.org/licenses/by/4.0/
+Astra OS · сетка упрощена, исходная текстура сохранена. Добавлены анимация и рабочее место на Three.js. Автор исходной модели не связан с приложением.

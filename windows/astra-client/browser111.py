@@ -1,0 +1,263 @@
+"""Installed Chrome/Opera, separate Astra profiles, private inherited CDP pipes.
+No network listener, arbitrary script, shell command or debugging of existing profiles.
+"""
+import atexit
+import json
+import msvcrt
+import os
+from pathlib import Path
+import queue
+import re
+import subprocess
+import threading
+import time
+from urllib.parse import urlsplit, parse_qs, quote_plus
+
+DOM=(Path(__file__).parent/"web/intent_dom.js").read_text("utf8")
+ACTIONS=set("open new next prev tab close refresh back forward video search searchNew navigate find result resultNew click color focus type top bottom up down play pause volume louder softer mute unmute fullscreen exitfull".split())
+clients={}
+registry=threading.RLock()
+operation=threading.Lock()
+
+class Stop(Exception):
+    def __init__(self,message,state="FAILED"):
+        self.state=state
+        super().__init__(message)
+
+def revoke():
+    with registry:
+        for c in clients.values():c.close()
+        clients.clear()
+
+atexit.register(revoke)
+
+def executable(name):
+    for base in ("LOCALAPPDATA","ProgramFiles","ProgramFiles(x86)"):
+        root=os.environ.get(base)
+        if not root:continue
+        rel="Google/Chrome/Application/chrome.exe" if name=="chrome" else ("Programs/Opera/opera.exe" if base=="LOCALAPPDATA" else "Opera/opera.exe")
+        binary=Path(root)/rel
+        if binary.is_file():return binary
+    raise Stop("Не нашла установленный "+("Chrome" if name=="chrome" else "Opera")+".","UNSUPPORTED")
+
+def safe_url(url):
+    from ipaddress import ip_address
+    u=urlsplit(url)
+    if not u.hostname or u.scheme not in ("http","https") or u.username or u.password or "\\" in url or any(ord(x)<32 for x in url):return False
+    if "." not in u.hostname or u.hostname.endswith((".local",".internal",".localhost")):return False
+    try:return ip_address(u.hostname).is_global
+    except ValueError:return not re.fullmatch(r"[0-9.]+",u.hostname)
+
+def search_url(query):
+    return "https://www.google.com/search?q="+quote_plus(query)
+
+def receive(fd,out):
+    saved=b""
+    try:
+        while True:
+            data=os.read(fd,65536)
+            if not data:break
+            saved+=data
+            if len(saved)>4*1024*1024:break
+            while b"\0" in saved:
+                msg,saved=saved.split(b"\0",1)
+                item=json.loads(msg)
+                if "id" in item:out.put(item)
+    except (OSError,ValueError):pass
+    finally:
+        out.put(None)
+        os.close(fd)
+
+class Browser:
+    def __init__(self,home,name):
+        exe=executable(name)
+        profile=Path(home)/("browser-"+name)
+        if profile.is_symlink() or profile.is_junction():raise Stop("Нужен отдельный локальный профиль.")
+        profile.mkdir(exist_ok=True)
+        self.seq=0
+        self.owned=[]
+        self.sessions={}
+        self.video=""
+        self.answers=queue.Queue()
+        self.closed=False
+        r,self.send=os.pipe()
+        recv,w=os.pipe()
+        try:
+            for fd in (r,w):os.set_inheritable(fd,True)
+            handles=[msvcrt.get_osfhandle(fd) for fd in (r,w)]
+            st=subprocess.STARTUPINFO()
+            st.lpAttributeList={"handle_list":handles}
+            args=[str(exe),"--user-data-dir="+str(profile),"--no-first-run","--no-default-browser-check",
+                  "--remote-debugging-pipe","--remote-debugging-io-pipes="+",".join(map(str,handles)),"about:blank"]
+            self.p=subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+                  startupinfo=st,creationflags=subprocess.CREATE_NO_WINDOW)
+        except Exception:
+            os.close(self.send)
+            os.close(recv)
+            raise
+        finally:
+            os.close(r)
+            os.close(w)
+        threading.Thread(target=receive,args=(recv,self.answers),daemon=True).start()
+
+    def close(self):
+        if not self.closed:
+            self.closed=True
+            try:os.close(self.send)
+            except OSError:pass
+
+    def rpc(self,method,session="",**params):
+        self.seq+=1
+        req={"id":self.seq,"method":method,"params":params}
+        if session:req["sessionId"]=session
+        with registry:
+            if self.closed:raise Stop("Управление остановлено.","CANCELLED")
+            os.write(self.send,json.dumps(req).encode()+b"\0")
+        while True:
+            item=self.answers.get(timeout=max(.01,self.deadline-time.monotonic()))
+            if item is None:raise EOFError
+            if item["id"]==self.seq:break
+        if "error" in item:raise Stop("Браузер отклонил действие. Проверь вкладку.")
+        return item["result"]
+
+    def tabs(self):
+        data={r["targetId"]:r for r in self.rpc("Target.getTargets")["targetInfos"] if r["type"]=="page" and
+            r["url"].startswith(("http://","https://","about:blank")) and not r.get("subtype")}
+        return [data[key] for key in self.owned if key in data]
+
+    def attach(self,target):
+        if target not in self.sessions:
+            self.sessions[target]=self.rpc("Target.attachToTarget",targetId=target,flatten=True)["sessionId"]
+        return self.sessions[target]
+
+    def evaluate(self,sid,action,arg=""):
+        frame=self.rpc("Page.getFrameTree",sid)["frameTree"]["frame"]["id"]
+        world=self.rpc("Page.createIsolatedWorld",sid,frameId=frame,worldName="AstraAction")["executionContextId"]
+        call=DOM+"("+json.dumps(dict(action=action,arg=arg))+")"
+        data=self.rpc("Runtime.evaluate",sid,expression=call,contextId=world,returnByValue=True,userGesture=action in ("play","fullscreen"))
+        result=data.get("result",{}).get("value")
+        if not isinstance(result,dict):raise Stop("Страница изменилась или недоступна.")
+        if result.get("state")!="VERIFIED":raise Stop(result["message"],result["state"])
+        return result
+
+    def visible(self,tabs):
+        for t in tabs:
+            sid=self.attach(t["targetId"])
+            visibility=self.rpc("Runtime.evaluate",sid,expression="document.visibilityState",returnByValue=True)
+            if visibility["result"].get("value")=="visible":return t
+        raise Stop("Покажи нужную вкладку в окне Астры.","NEEDS_CLARIFICATION")
+
+    def activate(self,tid):
+        self.rpc("Target.activateTarget",targetId=tid)
+        sid=self.attach(tid)
+        for _ in range(16):
+            visibility=self.rpc("Runtime.evaluate",sid,expression="document.visibilityState",returnByValue=True)
+            if visibility["result"].get("value")=="visible":return
+            time.sleep(.06)
+        raise Stop("Не удалось подтвердить переключение вкладки.")
+
+    def create(self):
+        before=len(self.tabs())
+        tid=self.rpc("Target.createTarget",url="about:blank")["targetId"]
+        self.owned.append(tid)
+        self.activate(tid)
+        if len(self.tabs())!=before+1:raise Stop("Не подтвердила новую вкладку.")
+        return tid
+
+    def run(self,action,arg):
+        self.deadline=time.monotonic()+(35 if self.seq==0 else 13)
+        tabs=self.tabs()
+        if action in ("new","open","searchNew") or (action in ("navigate","search") and not tabs):
+            if action=="open" and tabs:
+                self.activate(tabs[0]["targetId"])
+                return "Открыла выделенное окно браузера."
+            tid=self.create()
+            if action in ("new","open"):return "Открыла вкладку в выделенном окне."
+        else:
+            if not tabs:raise Stop("Открой вкладку в выделенном окне Астры.")
+            t=self.visible(tabs)
+            tid=t["targetId"]
+            if action in ("next","prev","video","tab"):
+                if action=="video":
+                    dest=self.video
+                    if not dest or not any(r["targetId"]==dest for r in tabs):raise Stop("Не нашла вкладку с видео.")
+                elif action=="tab":
+                    matches=[r["targetId"] for r in tabs if arg.casefold() in r["title"].casefold()]
+                    if len(matches)!=1:raise Stop("Уточни название открытой вкладки.","NEEDS_CLARIFICATION")
+                    dest=matches[0]
+                else:
+                    if len(tabs)<2:raise Stop("Здесь одна вкладка.")
+                    dest=tabs[(tabs.index(t)+(1 if action=="next" else -1))%len(tabs)]["targetId"]
+                self.activate(dest)
+                return "Выбрала вкладку и проверила её активность."
+            if action=="close":
+                if len(tabs)<2:raise Stop("Последнюю вкладку оставляю открытой.")
+                self.rpc("Target.closeTarget",targetId=tid)
+                for _ in range(20):
+                    remaining=self.tabs()
+                    if len(remaining)==len(tabs)-1 and not any(r["targetId"]==tid for r in remaining):return "Закрыла вкладку."
+                    time.sleep(.08)
+                raise Stop("Не удалось подтвердить закрытие.")
+        sid=self.attach(tid)
+        try:
+            if action=="resultNew":
+                url=self.evaluate(sid,action,arg)["link"]
+                if not safe_url(url):raise Stop("Ссылка недоступна.")
+                tid=self.create()
+                sid=self.attach(tid)
+                action,arg="navigate",url
+            if action in ("navigate","search","searchNew","result","refresh","back","forward"):
+                target=""
+                if action=="result":target=self.evaluate(sid,action,arg)["link"]
+                elif action=="navigate":target=arg
+                elif action.startswith("search"):target=search_url(arg)
+                before=self.rpc("Page.getFrameTree",sid)["frameTree"]["frame"]
+                if target:
+                    if not safe_url(target):raise Stop("Разрешены только общедоступные адреса HTTP и HTTPS.")
+                    reply=self.rpc("Page.navigate",sid,url=target)
+                    if reply.get("errorText"):raise Stop("Не удалось загрузить страницу. Проверь интернет.")
+                elif action=="refresh":self.rpc("Page.reload",sid)
+                else:
+                    hist=self.rpc("Page.getNavigationHistory",sid)
+                    idx=hist["currentIndex"]+(1 if action=="forward" else -1)
+                    if idx<0 or idx>=len(hist["entries"]):raise Stop("В этом направлении нет страниц.")
+                    entry=hist["entries"][idx]
+                    self.rpc("Page.navigateToHistoryEntry",sid,entryId=entry["id"])
+                for _ in range(60):
+                    time.sleep(.1)
+                    frame=self.rpc("Page.getFrameTree",sid)["frameTree"]["frame"]
+                    if frame.get("unreachableUrl"):raise Stop("Страница недоступна. Проверь соединение.")
+                    if before.get("loaderId")==frame.get("loaderId") and before["url"]==frame["url"]:continue
+                    if action.startswith("search") and parse_qs(urlsplit(frame["url"]).query).get("q")!=[arg]:continue
+                    if self.evaluate(sid,"inspect")["ready"]:return "Отправила запрос в поиск." if action.startswith("search") else "Проверила переход на страницу."
+                raise Stop("Не получила подтверждение загрузки.")
+            result=self.evaluate(sid,action,arg)
+            if action in ("play","fullscreen","exitfull"):
+                time.sleep(.55)
+                result=self.evaluate(sid,{"play":"checkplay","fullscreen":"checkfull","exitfull":"checkexit"}[action],result.get("time",""))
+            if action in ("play","pause","fullscreen","volume"):self.video=tid
+            return result["message"]
+        finally:
+            if self.closed:raise Stop("Управление остановлено.","CANCELLED")
+
+def action(home,a):
+    name,op,arg=a.get("browser"),a.get("action"),a.get("arg","")
+    if name not in ("chrome","opera") or op not in ACTIONS or not isinstance(arg,str) or len(arg)>240:
+        return dict(state="UNSUPPORTED",message="Недоступная команда браузера.")
+    if not operation.acquire(False):return dict(state="FAILED",message="Ещё выполняю предыдущее действие.")
+    try:
+        with registry:
+            if name not in clients:
+                if op not in ("open","new","search","searchNew","navigate"):raise Stop("Сначала открой браузер через Астру.")
+                clients[name]=Browser(home,name)
+            engine=clients[name]
+        text=engine.run(op,arg)
+        return dict(state="VERIFIED",message=text)
+    except Stop as e:return dict(state=e.state,message=str(e))
+    except queue.Empty:
+        return dict(state="FAILED",message="Браузер ещё не ответил. Проверь окно. Команду не повторяю.")
+    except (EOFError,OSError,ValueError,KeyError):
+        with registry:
+            if name in clients:clients.pop(name).close()
+        return dict(state="FAILED",message="Соединение с браузером прервано. Открой его заново через Астру.")
+    finally:operation.release()

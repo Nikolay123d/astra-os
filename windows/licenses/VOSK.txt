@@ -1,0 +1,1 @@
+Vosk API 0.3.45 and vosk-model-small-ru-0.22, Alpha Cephei. Apache License 2.0. https://alphacephei.com/vosk/models https://github.com/alphacep/vosk-api

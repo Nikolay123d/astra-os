@@ -1,0 +1,173 @@
+// Trusted chat requests only. Page contents never supply a command or a script.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+internal sealed partial class ChatWindow {
+    int browserGeneration;
+    bool browserRunning;
+    WebView2 media111;
+    string dom111;
+    void RevokeBrowsers(){
+        browserGeneration++;
+        if(service!=null&&!service.HasExited)service.StandardInput.WriteLine("{\"op\":\"browser111-revoke\",\"i\":-3}");
+    }
+
+    sealed class BrowserError : Exception {
+        public string State;
+        public BrowserError(string message,string state="FAILED"):base(message){State=state;}
+    }
+    void Guard111(int epoch){
+        if(!entered||!full||userControl||epoch!=browserGeneration||IsDisposed)
+            throw new BrowserError("Управление остановлено. Верни управление Астре.","CANCELLED");
+    }
+    async void Browser111(Dictionary<string,object> req){
+        object id=req["i"];
+        if(browserRunning){Notify("reply",wire.Serialize(new{i=id,state="FAILED",message="Дождись завершения первого действия."}));return;}
+        browserRunning=true;
+        string state="VERIFIED",message="";
+        int epoch=browserGeneration;
+        try{
+            Guard111(epoch);
+            message=await Execute111(Convert.ToString(req["action"]),req.ContainsKey("arg")?Convert.ToString(req["arg"]):"",epoch);
+            Guard111(epoch);
+        }catch(BrowserError e){state=e.State;message=e.Message;}
+        catch(Exception){state="FAILED";message="Не удалось подтвердить действие. Проверь вкладку и повтори команду.";}
+        finally{browserRunning=false;}
+        Notify("reply",wire.Serialize(new{i=id,state=state,message=message,count=tabs.Count}));
+    }
+
+    async Task<Dictionary<string,object>> Dev111(CoreWebView2 core,string method,object args,int epoch){
+        Guard111(epoch);
+        if(page.CoreWebView2!=core||!requested||!page.Visible)throw new BrowserError("Вкладка изменилась.");
+        var call=core.CallDevToolsProtocolMethodAsync(method,wire.Serialize(args));
+        if(await Task.WhenAny(call,Task.Delay(3000))!=call)throw new BrowserError("Браузер не ответил вовремя.");
+        Guard111(epoch);
+        if(page.CoreWebView2!=core)throw new BrowserError("Вкладка изменилась.");
+        return wire.Deserialize<Dictionary<string,object>>(await call);
+    }
+    async Task<Dictionary<string,object>> Dom111(CoreWebView2 core,string action,object arg,int epoch){
+        if(dom111==null)dom111=File.ReadAllText(Path.Combine(Root,"web","intent_dom.js"));
+        var tree=await Dev111(core,"Page.getFrameTree",new object(),epoch);
+        var frame=(Dictionary<string,object>)((Dictionary<string,object>)tree["frameTree"])["frame"];
+        var isolated=await Dev111(core,"Page.createIsolatedWorld",new{frameId=frame["id"],worldName="AstraAction"},epoch);
+        var answer=await Dev111(core,"Runtime.evaluate",new{
+            expression=dom111+"("+wire.Serialize(new{action=action,arg=arg})+")",
+            contextId=isolated["executionContextId"],returnByValue=true,userGesture=action=="play"||action=="fullscreen"
+        },epoch);
+        var result=(Dictionary<string,object>)((Dictionary<string,object>)answer["result"])["value"];
+        if((string)result["state"]!="VERIFIED")throw new BrowserError((string)result["message"],(string)result["state"]);
+        return result;
+    }
+
+    async Task Switch111(string action,string arg,int epoch){
+        Guard111(epoch);
+        InvalidatePlan();
+        if(switching||confirming)throw new BrowserError("Сначала заверши выбор вкладки.");
+        switching=true;
+        var old=page;
+        try{
+            int current=tabs.IndexOf(page),index=current;
+            if(action=="new"){
+                if(tabs.Count>=12)throw new BrowserError("Открыто 12 вкладок. Закрой одну из них.");
+                var next=new WebView2{Visible=false,DefaultBackgroundColor=BackColor};
+                Controls.Add(next);
+                try{await CreatePage(next);Guard111(epoch);}catch{next.Dispose();throw;}
+                index=tabs.Count;tabs.Add(next);
+            }else if(action=="tab"){
+                var matched=tabs.Where(t=>t.CoreWebView2.DocumentTitle.IndexOf(arg,StringComparison.CurrentCultureIgnoreCase)>=0).ToArray();
+                if(matched.Length!=1)throw new BrowserError("Уточни название открытой вкладки.","NEEDS_CLARIFICATION");
+                index=tabs.IndexOf(matched[0]);
+            }else if(action=="video"){
+                index=tabs.IndexOf(media111);
+                if(index<0)throw new BrowserError("Не нашла вкладку с видео.");
+            }else{
+                if(tabs.Count<2)throw new BrowserError("Это единственная вкладка.");
+                if(action=="close"){
+                    tabs.Remove(old);navigating.Remove(old);
+                    index=Math.Min(current,tabs.Count-1);
+                }else index=(current+(action=="next"?1:tabs.Count-1))%tabs.Count;
+            }
+            old.CoreWebView2.IsMuted=true;
+            old.Visible=false;
+            requestedFilm=null;
+            page=tabs[index];
+            if(action=="close")old.Dispose();
+            busy=navigating.Contains(page);
+            LayoutPage();page.Visible=true;page.BringToFront();
+            page.CoreWebView2.IsMuted=false;
+            if(LoginSite(page.CoreWebView2.Source))Handoff();
+            Guard111(epoch);
+            State();
+            if(tabs.IndexOf(page)!=index||!page.Visible)throw new BrowserError("Не удалось подтвердить выбор вкладки.");
+        }finally{switching=false;}
+    }
+
+    async Task<string> Execute111(string action,string arg,int epoch){
+        if(arg.Length>240)throw new BrowserError("Сократи запрос.");
+        if(WindowState==FormWindowState.Minimized){WindowState=FormWindowState.Normal;Activate();}
+        if(loading==null)loading=CreatePage();
+        if(await Task.WhenAny(loading,Task.Delay(6000))!=loading)throw new BrowserError("WebView2 ещё запускается.");
+        await loading;Guard111(epoch);
+        requested=true;LayoutPage();page.Visible=true;page.BringToFront();
+        if(!page.Visible||page.CoreWebView2==null)throw new BrowserError("Не получилось показать браузер.");
+        State();
+        if(action=="open")return "Открыла встроенный браузер.";
+        if(action=="new"||action=="next"||action=="prev"||action=="tab"||action=="close"||action=="video"){
+            await Switch111(action,arg,epoch);
+            return action=="new"?"Открыла новую вкладку.":action=="close"?"Закрыла вкладку.":"Перешла на вкладку.";
+        }
+        var core=page.CoreWebView2;
+        if(LoginSite(core.Source)){Handoff();throw new BrowserError("Вход в аккаунт выполняешь ты.","PERMISSION_REQUIRED");}
+        string url=null;
+        if(action=="search"||action=="searchNew")url="https://www.google.com/search?q="+Uri.EscapeDataString(arg);
+        else if(action=="navigate")url=arg;
+        else if(action=="result"||action=="resultNew")url=(string)(await Dom111(core,action,arg,epoch))["link"];
+        if(url!=null&&!Allowed(url))throw new BrowserError("Этот адрес не разрешён.");
+        if(action=="searchNew"||action=="resultNew"){await Switch111("new","",epoch);core=page.CoreWebView2;}
+        if(url!=null||action=="back"||action=="forward"||action=="refresh"){
+            if((action=="back"&&!core.CanGoBack)||(action=="forward"&&!core.CanGoForward))throw new BrowserError("В этом направлении нет страниц.");
+            var finish=new TaskCompletionSource<bool>();
+            EventHandler<CoreWebView2NavigationCompletedEventArgs> done=(s,e)=>finish.TrySetResult(e.IsSuccess);
+            core.NavigationCompleted+=done;
+            try{
+                Guard111(epoch);
+                if(url!=null)core.Navigate(url);
+                else if(action=="refresh")core.Reload();
+                else if(action=="back")core.GoBack();
+                else core.GoForward();
+                if(await Task.WhenAny(finish.Task,Task.Delay(9000))!=finish.Task)throw new BrowserError("Не дождалась загрузки страницы. Проверь соединение.");
+                Guard111(epoch);
+                if(!finish.Task.Result||page.CoreWebView2!=core||!Allowed(core.Source))throw new BrowserError("Загрузка страницы не подтверждена.");
+                if(action.StartsWith("search")){
+                    var query=new Uri(core.Source).Query;
+                    if(!query.TrimStart('?').Split('&').Any(s=>s.StartsWith("q=")&&Uri.UnescapeDataString(s.Substring(2).Replace("+"," "))==arg))
+                        throw new BrowserError("Не смогла подтвердить поиск. Проверь адрес страницы.");
+                    return "Отправила запрос в поиск.";
+                }
+                return "Проверила переход на страницу.";
+            }finally{core.NavigationCompleted-=done;}
+        }
+        if(action=="fullscreen"||action=="play"){Activate();page.Focus();}
+        var result=await Dom111(core,action,arg,epoch);
+        if(action=="play"||action=="fullscreen"||action=="exitfull"){
+            for(int i=0;i<4;i++){
+                await Task.Delay(i==0?380:280);
+                try{
+                    result=await Dom111(core,action=="play"?"checkplay":action=="fullscreen"?"checkfull":"checkexit",
+                                        action=="play"?result["time"]:"",epoch);
+                    break;
+                }catch(BrowserError e){if(e.State!="FAILED"||i==3)throw;}
+            }
+            if(action=="fullscreen"&&!insideFull)InsideScreen(true);
+            if(action=="exitfull"&&insideFull)InsideScreen(false);
+        }
+        if(action=="play"||action=="pause"||action=="volume"||action=="fullscreen")media111=page;
+        return (string)result["message"];
+    }
+}

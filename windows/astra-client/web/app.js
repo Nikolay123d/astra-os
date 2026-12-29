@@ -1,0 +1,1003 @@
+'use strict';
+const $=id=>document.getElementById(id),host=window.chrome.webview,post=x=>host.postMessage(x);
+const pending=new Map(),values={},testing=new Set(),pendingKeys=new Set();
+let number=0,config,order=[],selected="",sessions=[],sid="",active=false,full=false,working=false,phase="idle",talking=false,task=0,query="",web=false;
+const txt=(id,s)=>$(id).textContent=s;
+function node(type,text,action){
+ const el=document.createElement(type);el.textContent=text;if(action)el.onclick=action;return el;
+}
+function rpc(op,data={},onDelta){
+ const i=++number;
+ return new Promise(res=>{
+  const alarm=setTimeout(()=>{pending.delete(i);res({error:"Истекло время ожидания."});},op==="browser111"?38000:op==="test"?22000:op==="reminders-due"?10000:125000);
+  pending.set(i,{finish:r=>{clearTimeout(alarm);res(r)},onDelta});
+  post("rpc "+JSON.stringify({...data,i,op}).replace(/[^\x00-\x7f]/g,c=>"\\u"+c.charCodeAt(0).toString(16).padStart(4,"0")));
+ });
+}
+const frame=$("avatar").firstElementChild;
+function place(){
+ const box=$($("gate").hidden?"anchor":"intro").getBoundingClientRect();
+ Object.assign($("avatar").style,{left:box.left+"px",top:box.top+"px",height:box.height+"px",width:box.width+"px"});
+}
+new ResizeObserver(place).observe($("anchor"));new ResizeObserver(place).observe($("intro"));
+window.onresize=place;$("gate").onscroll=place;document.querySelector("aside").onscroll=place;
+let reactionTimer,restTimer,deferredMood="";
+function react(name,ms=1750){
+ if(working||talking)return;
+ mood(name);
+ reactionTimer=setTimeout(()=>{if(!working&&!talking&&phase===name)mood(listening==="talk"?"listening":"idle")},ms);
+}
+function restSoon(){
+ clearTimeout(restTimer);
+ if(phase==="sleeping"){mood("idle");return}
+ restTimer=setTimeout(()=>{
+   if(active&&!working&&!talking&&phase==="idle"&&listening==="off"&&!document.hidden&&!web&&$("gate").hidden&&!document.querySelector("dialog[open]"))mood("sleeping");
+ },120000);
+}
+for(const name of ["pointerdown","keydown","visibilitychange"])document.addEventListener(name,restSoon);
+function actor(s){frame.contentWindow.postMessage(s,location.origin)}
+function mood(name){
+ clearTimeout(reactionTimer);
+ phase=name==="speaking"?"talking":name==="acting"?"working":name;
+ txt("phase",({idle:"Готова",thinking:"Обдумываю",talking:"Говорю",working:"Выполняю",listening:"Слушаю",happy:"Рада помочь",surprised:"Удивлена",playful:"В игривом настроении",sleeping:"Отдыхаю"})[phase]);
+ if(phase==="idle")restSoon();
+ $("avatar").dataset.emotion=phase;
+ // Legacy desktop hosts still expect the speech and action channel names.
+ name=phase==="talking"?"speaking":phase==="working"?"acting":phase;
+ post("desk-state "+name+" 0");actor(name+" 0");
+}
+let sit;
+function work(on){
+ clearTimeout(sit);
+ if(on){
+  post("desk-work "+(++task));post("desk-badge think");actor("office alert");mood("thinking");
+  sit=setTimeout(()=>actor("office sit"),480);
+ }else{
+  post("desk-work 0");post("desk-badge none");actor("office dismiss");mood(listening==="talk"?"listening":"idle");
+  if(deferredMood&&!talking&&!working){react(deferredMood);deferredMood=""}
+ }
+}
+let voiceEpoch=0,player=null;
+function silent(){
+ ++voiceEpoch;talking=false;
+ if(player){player.pause();player=null}
+ post("speak ");
+ if(!working)work(false);
+}
+async function say(s,preview=false){
+ if(!$("voice").checked&&!preview)return;
+ silent();
+ globalThis.astraWake?.speech(s);
+ const voice=config.speech;
+ if(voice.speaker==="windows"){post("speak "+s);return}
+ const epoch=++voiceEpoch;
+ talking=true;txt("phase","Готовлю озвучку");
+ const chunks=AstraVoice.parts(s);
+ try{
+ let next=null;
+ for(const [index,{text:line,clear}] of chunks.entries()){
+  if(epoch!==voiceEpoch)return;
+  const r=await (next||rpc("voice",{line}));
+  if(epoch!==voiceEpoch)return;
+  if(!r.wav){AstraVoice.issue(r.error||"Проверь установку Silero.");return}
+  player=new Audio("data:audio/wav;base64,"+r.wav);
+  player.preservesPitch=true;
+  player.defaultPlaybackRate=player.playbackRate=AstraVoice.rate(line,clear,voice.rate);
+  mood("speaking");
+  const ended=new Promise(resolve=>{player.onended=player.onpause=resolve;player.onerror=()=>resolve(false)});
+  await player.play();
+  // Keep at most one future phrase in flight, never queue the rest of the answer.
+  if(epoch!==voiceEpoch)return;
+  next=index+1<chunks.length?rpc("voice",{line:chunks[index+1].text}):null;
+  if(await ended===false)throw Error();
+  if(epoch===voiceEpoch)txt("speechStatus","Готово");
+ }
+ }catch{if(epoch===voiceEpoch)AstraVoice.issue("Не удалось воспроизвести звук. Проверь устройство вывода.")}
+ finally{
+ if(epoch===voiceEpoch){player=null;talking=false;if(!working)work(false)}
+ }
+}
+function notice(s){txt("notice",s)}
+function permission(){
+ $("security").classList.toggle("full",full);
+ txt("permission",full?"●　Полный доступ до выхода":"◇　Только чат");
+ txt("access",full?"Отключить":"Полный доступ");
+}
+function browser(on){
+ web=on;$("bar").hidden=!web;$("avatar").hidden=web;
+ if(!web){post("hide");place();return}
+ post("bounds 0 "+(62/innerHeight));post("show https://www.google.com/");
+}
+host.addEventListener("message",async e=>{
+ const at=e.data.indexOf(" "),tag=e.data.slice(0,at),v=e.data.slice(at+1);
+ if(tag==="reply"){
+   const msg=JSON.parse(v),entry=pending.get(msg.i);
+   if(!entry)return;
+   if(typeof msg.delta==="string"){entry.onDelta?.(msg.delta,!!msg.restart);return}
+   pending.delete(msg.i);entry.finish(msg);return;
+ }
+ if(tag==="model-picked"&&$("modelDialog").open){
+  if(v==="1")refreshModels();
+  else txt("modelStatus",v==="0"?"Выбор отменён.":v);
+  return;
+ }
+ if(tag==="fatal"){txt("status",v);return}
+ if(tag==="access"){full=v==="on";permission();if(full)notice("");if(!full){resetBrowser111();if(web)browser(false)}return}
+ if(tag==="talking"){talking=v==="1";if(talking)mood("speaking");else if(!working)work(false);return}
+ if(tag==="desk-patrol-click"&&active)listen("patrol");
+ if(tag==="listen-tick"&&listening!=="off")listen("poll");
+ if(tag==="desk-render")window.spriteStatus=v;
+ if(tag==="desk-talk"&&active)listen("talk");
+ if(tag==="dictated"){
+   mood("idle");
+   if(full&&/^(?:астра[, ]+)?(?:бери|забери|верни|возьми) управление(?: астре)?[.!? ]*$/i.test(v)&&!$("resume").hidden){$("resume").click();return}
+   $("draft").value=v;
+   if(document.hidden&&v.trim()&&active&&!working)$("send").requestSubmit();else $("draft").focus()
+ }
+ if(["appstatus","error","launched","windowname"].includes(tag)){
+   notice(v);if(!working&&!talking)mood("idle");
+   if(tag==="appstatus")recordToolStatus(v);
+   if(listening==="talk"&&!working&&!talking&&v&&v.length<280&&!/голосовой пакет/.test(v))say(v);
+ }
+ if(tag==="url")$("url").value=v;
+ if(tag==="control"){
+   $("resume").hidden=v!=="HANDOFF_TO_USER";
+   $("give").hidden=!$("resume").hidden;
+ }
+ if(tag==="look"&&full){
+  const pic=v.slice(v.indexOf(" ")+1);
+  if(!pic){notice("Не удалось получить окно. Проверь, что оно видно.");return}
+  const r=await rpc("vision",{frame:pic,question:query});
+  notice(r.message||r.error);mood("idle");
+ }
+ if(full&&["state-plan","state-result","state-invalidate"].includes(tag)){
+  const obj=JSON.parse(v);
+  if(obj.rows)obj.elements=JSON.parse(obj.rows);
+  const a=await rpc(tag,obj);
+  if(tag==="state-plan"&&full)post("state-apply "+[obj.id,a.token||"",a.label||"",a.state_hash||""].join("|"));
+ }
+});
+setInterval(()=>{if(talking){const s="speaking "+(.48+.42*Math.sin(performance.now()/90));post("desk-state "+s);actor(s)}},90);
+function keep(){
+ if(selected)values[selected]={key:$("key").value};
+}
+function select(p){
+ keep();selected=p;$("provider").value=p;
+ $("key").value=values[p]?.key||"";
+ txt("tip",({groq:"Groq · Free Plan. Войдите и нажмите Create API Key.",gemini:"Google AI Studio · создайте ключ в проекте Free tier без биллинга.",openrouter:"OpenRouter · создайте ключ в разделе Keys. Астра запрашивает только модели :free.",nvidia:"NVIDIA Build · выберите модель и Generate API Key. Проверьте доступность бесплатной квоты."})[p]);
+ for(const b of $("signups").children)b.setAttribute("aria-current",String(b.dataset.slot===p));
+ txt("model",config.providers[p][1]);paint();
+}
+function paint(){
+ const valid=order.filter(n=>config.states[n]==="OK");
+ $("enter").disabled=!valid.length||!!testing.size;
+ $("count").classList.toggle("ok",valid.length>0);
+ txt("count",testing.size?"Проверяю ключи…":pendingKeys.size?"Ключ проверен. Нажми «"+$("enter").textContent+"» для сохранения.":valid.length?"Проверено · "+valid.length+"   /   Приоритет · "+config.providers[valid[0]][0]:"Активных ключей нет");
+ $("checks").replaceChildren(...order.filter(n=>config.states[n]!=="Не задан"||n===selected).map(n=>{
+  const b=node("button",config.providers[n][0]+" · "+(testing.has(n)?"Проверка…":config.states[n]),()=>select(n));
+  if(config.states[n]==="OK")b.className="ok";return b;
+ }));
+ $("test").disabled=testing.has(selected);$("remove").disabled=testing.has(selected)||config.states[selected]==="Не задан";
+ $("key").disabled=testing.has(selected);
+ $("back").hidden=!active||!config.entered;
+ $("returnHome").hidden=!$("back").hidden;
+ $("back").disabled=$("returnHome").disabled=!!testing.size;
+}
+async function test(n){
+ if(testing.has(n))return;
+ const value=values[n]||{};testing.add(n);paint();
+ const result=await rpc("test",{provider:n,...value});
+ testing.delete(n);
+ if(result.error){config.states[n]=result.error}else{
+  config.states[n]=result.status;
+  config.entered=result.entered;
+  if(result.status==="OK"&&value.key)pendingKeys.add(n);else pendingKeys.delete(n);
+  if(result.status==="OK"){
+   delete values[n];if(selected===n){$("key").value="";}
+  }
+ }
+ paint();
+}
+$("provider").onchange=e=>select(e.target.value);
+$("nextKey").onclick=()=>select(order.find(n=>n!==selected&&!values[n]?.key&&config.states[n]==="Не задан")||order[(order.indexOf(selected)+1)%order.length]);
+$("issue").onclick=()=>post("provider "+Object.keys(config.providers).indexOf(selected));
+$("priority").onclick=()=>{order=[selected,...order.filter(p=>p!==selected)];paint()};
+$("test").onclick=async()=>{keep();await test(selected)};
+$("remove").onclick=async()=>{
+ if(!confirm("Удалить ключ "+config.providers[selected][0]+" из этого профиля?"))return;
+ const r=await rpc("remove",{provider:selected});if(r.error)return txt("count",r.error);
+ config=r;delete values[selected];pendingKeys.delete(selected);$("key").value="";paint();
+};
+function reveal(){
+ if($("modelDialog").open)$("modelDialog").close();
+ $("gate").hidden=true;$("chat").hidden=false;active=true;place();render();
+ const localOnly=config.mode==="local"||config.mode==="commands";
+ $("active").replaceChildren(...(localOnly?[]:order.filter(n=>config.states[n]==="OK").map(n=>new Option(config.providers[n][0],n))));
+ if(!$("active").length)$("active").add(new Option(config.mode==="commands"?"Команды":config.localName||"Локальная модель",""));
+ $("active").disabled=localOnly;
+ $("active").title=localOnly?"Для смены модели открой «Модели ИИ»":"Основной облачный провайдер";
+ $("active").setAttribute("aria-label",$("active").title);
+ txt("status",modeText());
+ restSoon();
+ pollReminders();
+ $("draft").focus();
+ globalThis.astraWake?.ready();
+}
+function modeText(){
+ if(config.mode==="commands")return "Локальные команды доступны";
+ if(config.mode==="local")return "На этом ПК · "+(config.localName||"Локальная модель");
+ if(config.mode==="hybrid")return "Гибридный режим · "+(config.localName||"ПК и облако");
+ return config.mode==="cloud"?"Облачный режим":"Личный профиль Windows";
+}
+let enterHybrid=false;
+async function enter(){
+ keep();
+ const toTest=order.filter(n=>values[n]?.key);
+ if(toTest.length){await Promise.all(toTest.map(test));if(toTest.some(n=>config.states[n]!=="OK"))return txt("count","Сбой проверки. Исправь или очисти неподходящий ключ.")}
+ let r=await rpc("enter",{order});
+ if(r.error){if($("setup").hidden)notice(r.error);else txt("count",r.error);return}
+ pendingKeys.clear();
+ if(enterHybrid){
+  enterHybrid=false;
+  const hybrid=await rpc("mode",{mode:"hybrid"});
+  if(hybrid.error){
+   const restored=await rpc("mode",{mode:"local"});
+   if(restored.error){txt("count",hybrid.error);return}
+   useProfile(restored);notice(hybrid.error);return;
+  }
+  r=hybrid;
+ }
+ useProfile(r);
+}
+$("enter").onclick=enter;
+$("active").onchange=async e=>{
+ if(config.mode==="local")return;
+ const n=e.target.value;enterHybrid=config.mode==="hybrid";
+ order=[n,...order.filter(p=>p!==n)];await enter();
+};
+function showKeys(hybrid=false){
+ if(working||connecting)return;
+ enterHybrid=hybrid;
+ if(full)post("access off");
+ if($("modelDialog").open)$("modelDialog").close();
+ silent();$("chat").hidden=true;$("gate").hidden=false;$("home").hidden=true;$("setup").hidden=false;
+ txt("first",hybrid?"ОБЛАЧНЫЙ РЕЗЕРВ":active?"УПРАВЛЕНИЕ КЛЮЧАМИ":"ОБЛАЧНЫЙ РЕЖИМ");
+ txt("enter",hybrid?"Включить гибридный режим":active?"Включить облако":"Подключить и войти в чат");select(order[0]);$("gate").scrollTop=0;place();
+}
+$("keys").onclick=()=>showKeys(config.mode==="hybrid");
+function clearKeys(){enterHybrid=false;for(const n of Object.keys(values))delete values[n];$("key").value=""}
+$("back").onclick=()=>{clearKeys();reveal()};
+$("returnHome").onclick=()=>{clearKeys();$("setup").hidden=true;$("home").hidden=false;place()};
+$("chooseCloud").onclick=()=>showKeys();
+function render(){
+ const row=sessions.find(r=>r.id===sid);
+ $("history").replaceChildren(...sessions.map(r=>{
+   const b=node("button",r.title,()=>{if(!working){sid=r.id;render()}});b.title=r.title;if(sid===r.id)b.className="selected";return b;
+ }));
+ if(!sessions.length)$("history").append(node("small","Здесь появятся ваши чаты"));
+ const area=$("messages");area.replaceChildren();txt("latency","");
+ if(!row){
+   const empty=node("div","");empty.id="empty";
+   const icon=new Image();icon.src="logo.png";empty.append(icon,node("h2","Чем помочь?"),node("p","Напишите вопрос или выберите инструмент."));area.append(empty);
+ }
+ for(const m of row?.messages||[])message(m);
+ area.scrollTop=area.scrollHeight;
+}
+function message(m){
+ const el=node("section","");el.className=m.role;
+ m.text.split("\x60\x60\x60").forEach((part,i)=>el.append(i%2?node("pre",part):document.createTextNode(part)));
+ if(m.model){const label=m.model+" · "+(m.ms/1000).toFixed(2)+" с";el.append(node("small",label));txt("latency",label)}
+ const area=$("messages");area.append(el);area.scrollTop=area.scrollHeight;
+}
+$("new").onclick=()=>{if(!working){sid="";render();notice("");$("draft").focus()}};
+$("access").onclick=()=>post("access "+(full?"off":"on"));
+$("patrol").onclick=()=>post("minimize");
+$("voice").onchange=()=>{if(!$("voice").checked)silent();AstraVoice.save()};
+let listening="off",polling=false,consent=false,epoch=0;
+async function listen(mode){
+ if(globalThis.astraWake)return globalThis.astraWake.listen(mode);
+ // Old bundles without the new Windows setup wizard still use their original bridge.
+ if(mode==="poll"&&(polling||listening==="off"))return;
+ if(mode!=="off"&&mode!=="poll"&&!consent){
+   if(!confirm("Включить микрофон? В режиме охоты фраза «Привет, Астра» начинает разговор. Звук распознаётся на ПК. В облачном и гибридном режимах текст вопросов может передаваться выбранному API. Отключить микрофон можно кнопкой или голосом."))return;
+   consent=true;
+ }
+ if(mode!=="poll")epoch++;
+ const token=epoch;
+ polling=true;
+ const r=await rpc("listen",{mode,muted:talking||working||!$("gate").hidden||!$("resume").hidden||$("modelDialog").open||$("profileDialog").open||connecting});
+ if(token!==epoch)return;
+ polling=false;
+ const old=listening;
+ listening=r.mode||"off";
+ if(r.error)consent=false;
+ const label=r.info||r.error||({off:"Микрофон выключен",talk:"Слушаю команды",patrol:"Жду «Привет, Астра»"})[listening];
+ if($("ears").textContent!==label)txt("ears",label);
+ $("mute").hidden=listening==="off";
+ $("mic").title=listening==="off"?"Начать разговор":"Отключить микрофон";
+ $("mic").classList.toggle("accent",listening!=="off");
+ if(old!==listening){
+   if(!working&&!talking)mood(listening==="talk"?"listening":"idle");
+   post("desk-mode "+(listening==="talk"?"talk":"patrol"));
+   if(listening==="talk"&&!r.phrase&&!working&&!talking)say("Слушаю.");
+ }
+ if(listening==="patrol"&&(old!=="patrol"||mode==="patrol"))post("minimize");
+ if(r.phrase&&listening==="talk"&&!working&&!talking&&active&&$("gate").hidden&&!$("modelDialog").open&&!$("profileDialog").open&&!connecting){
+   const draft=$("draft").value;
+   $("draft").value=r.phrase;$("send").requestSubmit();$("draft").value=draft;
+ }
+}
+setInterval(()=>{if(listening!=="off")listen("poll")},190);
+$("mic").onclick=()=>listen(listening==="off"?"talk":"off");
+$("hunt").onclick=()=>listen("patrol");
+$("mute").onclick=()=>listen("off");
+$("web").onclick=()=>routeBrowser111("Открой браузер");
+$("closeweb").onclick=()=>browser(false);
+$("go").onclick=()=>{const v=$("url").value;post("show "+(/^https?:\/\//i.test(v)?v:"https://www.google.com/search?q="+encodeURIComponent(v)))};
+$("url").onkeydown=e=>{if(e.key==="Enter")$("go").click()};
+$("resume").onclick=()=>post("resume-control");
+$("give").onclick=()=>post("handoff");
+$("webmic").onclick=()=>$("mic").click();
+$("see").onclick=()=>{if(!full)return notice("Доступ к экрану отключён.");query="Что видно?";post("look 1 active")};
+const reminderQueue=[];
+let checkingReminders=false;
+function displayReminder(){
+ const line=reminderQueue[0]||"";
+ txt("reminderText",line);$("reminder").hidden=!line;
+ if(!line)return;
+ react("surprised");
+ if(!working&&!talking&&!web&&$("voice").checked&&$("gate").hidden&&!document.querySelector("dialog[open]"))say("Напоминаю. "+line);
+}
+$("reminderOk").onclick=()=>{reminderQueue.shift();displayReminder()};
+async function pollReminders(){
+ if(!config?.reminders||!active||!$("gate").hidden||checkingReminders||working||talking||web||document.querySelector("dialog[open]"))return;
+ checkingReminders=true;
+ try{
+   const r=await rpc("reminders-due");
+   if(!Array.isArray(r.items))return;
+   const wasEmpty=!reminderQueue.length;
+   for(const line of r.items)if(typeof line==="string"&&line.trim())reminderQueue.push(line.trim());
+   if(wasEmpty&&reminderQueue.length)displayReminder();
+ }finally{checkingReminders=false}
+}
+setInterval(pollReminders,15000);
+
+// Skill arguments are data, never shell commands or another parsed intent.
+const allowedSkills=Object.freeze({
+ open_browser:"Открой браузер",open_application:"Открой ",window_control:"Переключись на окно ",
+ search_web:"Поищи в интернете ",chess_control:"Оцени позицию в браузере",
+ patrol_mode:"Режим патрулирования",conversation_mode:"Включи разговорный режим"
+});
+function runSkill(skill){
+ const {name,argument=""}=skill;
+ if(typeof name!=="string"||!Object.hasOwn(allowedSkills,name)||typeof argument!=="string")return notice("Не узнала инструмент. Уточни действие.");
+ if(!active||!$("gate").hidden||document.querySelector("dialog[open]")||!$("resume").hidden)return notice("Верни управление Астре и повтори команду.");
+ const controls=!["patrol_mode","conversation_mode"].includes(name);
+ if(controls&&!full)return notice("Для этого действия включи «Полный доступ».");
+ const param=argument.trim(),prefix=allowedSkills[name];
+ if(!prefix.endsWith(" ")&&argument!=="")return notice("Уточни действие.");
+ if(/[\x00-\x1f\x7f|]/.test(argument))return notice("Уточни название или запрос.");
+ if(name==="open_application"&&!/^(блокнот|калькулятор|opera|chrome|edge|notepad|calculator)$/iu.test(param))return notice("Назови приложение из каталога.");
+ if(name==="window_control"&&!/^[\p{L}\p{N}_ .-]{2,60}$/u.test(param))return notice("Уточни заголовок окна.");
+ if(name==="search_web"&&!/^[\p{L}\p{N}_ ?!.,+-]{2,160}$/u.test(param))return notice("Уточни поисковый запрос.");
+ const command=prefix+(prefix.endsWith(" ")?param:"");
+ notice("");react("working",3200);
+ if(!local(command,name))notice("Не получилось определить действие. Уточни команду.");
+}
+function recordToolStatus(line){
+ // Only retain fixed labels for explicit, confirmed native results. No window titles or search terms.
+ const record=[
+   [/^Перешла в окно /,"window_control","Фокус окна подтверждён."],
+   [/^(?:Выбрала вкладку |Открыта вкладка )/,"window_control","Выбор вкладки подтверждён."],
+   [/^Появилось окно игры · /,"open_application","Подтверждено появление окна игры."],
+   [/^Прокрутила страницу\.$/,"window_control","Прокрутка страницы подтверждена."]
+ ].find(([pattern])=>pattern.test(line));
+ if(!record||!full||!active||!$("resume").hidden)return;
+ const [,name,detail]=record;
+ rpc("skill-result",{name,detail});react("happy");
+}
+let stopping=false;
+const adapters111={webview:"WebView2",chrome:"Chrome",opera:"Opera"};
+let target111="webview",epoch111=0,browserBusy111=false,last111="",lastTime111=0;
+const adapter111=node("button","WebView2 · отключён");
+adapter111.id="adapter111";
+adapter111.title="Встроенный WebView2 и выделенные окна Chrome и Opera. Расширение не требуется.";
+adapter111.onclick=()=>{
+ const details=document.createElement("dialog");
+ const label=node("h3","Выбери браузер");
+ details.append(label,node("p","Вкладки, поиск, история, поля и кнопки, прокрутка, видео и звук. Chrome и Opera откроются в отдельном профиле Астры. Расширение не требуется. Вход в аккаунт выполняешь ты."));
+ details.style.cssText="max-width:min(500px,90vw);padding:24px;color:inherit;background:#0d202d;border:1px solid #285761;border-radius:20px";
+ for(const [id,title] of Object.entries(adapters111))details.append(node("button",title,()=>{details.close();routeBrowser111("Открой "+(id==="webview"?"браузер":title))}));
+ details.append(node("button","Отмена",()=>details.close()));
+ details.onclose=()=>details.remove();document.body.append(details);details.showModal();
+};
+$("web").insertAdjacentElement("afterend",adapter111);
+const barStatus111=node("button","Стоп",()=>routeBrowser111("Стоп"));
+barStatus111.hidden=true;
+$("bar").append(barStatus111);
+function resetBrowser111(){
+ epoch111++;browserBusy111=false;barStatus111.hidden=true;
+ adapter111.textContent=adapters111[target111]+" · отключён";
+}
+function browserState111(state,line){
+ adapter111.dataset.state=state;
+ notice(line);
+ if(web){barStatus111.hidden=false;barStatus111.textContent=browserBusy111?"Стоп":line;barStatus111.title=line;
+   barStatus111.style.cssText="max-width:28vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
+   barStatus111.onclick=()=>browserBusy111?routeBrowser111("Стоп"):barStatus111.hidden=true;
+ }
+}
+function routeBrowser111(text){
+ const route=window.AstraIntent?.parse(text);
+ if(!route)return false;
+ if(route.state==="CANCELLED"){
+   if(browserBusy111){resetBrowser111();post("browser-cancel")}
+   else if(working)$("stop").click();
+   browserState111(route.state,route.message);return true;
+ }
+ if(!route.steps){browserState111(route.state,route.message);return true}
+ if(!active||!full||!$("resume").hidden){browserState111("PERMISSION_REQUIRED","Для управления браузером включи «Полный доступ» и верни управление Астре.");return true}
+ if(browserBusy111){notice("Ещё выполняю действие. Для отмены скажи «Стоп».");return true}
+ const signature=JSON.stringify(route.steps);
+ if(last111===signature&&performance.now()-lastTime111<850){notice("Повторную команду пропустила.");return true}
+ last111=signature;lastTime111=performance.now();
+ browserBusy111=true;
+ const token=++epoch111;
+ adapter111.dataset.state="RECOGNIZED";
+ react("working",3200);
+ if(!working)$("stop").hidden=false;
+ (async()=>{
+   let result;
+   for(const step of route.steps){
+     if(!full||!$("resume").hidden||token!==epoch111)break;
+     const browserId=step.browser||target111;
+     if(browserId==="webview"){
+        web=true;$("bar").hidden=false;$("avatar").hidden=true;
+        post("bounds 0 "+(62/innerHeight));
+     }else if(web)browser(false);
+     browserState111("EXECUTING",step.action.startsWith("search")?"Ищу информацию…":step.action==="open"?"Открываю браузер…":"Проверяю действие…");
+     result=await rpc("browser111",{browser:browserId,action:step.action,arg:step.arg||""});
+     if(token!==epoch111)return;
+     if(result.state!=="VERIFIED"){
+        if(result.error)post("browser-cancel");
+        adapter111.textContent=adapters111[browserId]+" · проверь окно";
+        break;
+     }
+     target111=browserId;
+     adapter111.textContent=adapters111[target111]+" · подключён";
+   }
+   if(token!==epoch111)return;
+   browserBusy111=false;
+   if(!working)$("stop").hidden=true;
+   const line=result?.message||result?.error||"Действие остановлено.";
+   browserState111(result?.state||"FAILED",line);
+   if(!working&&!talking&&listening==="talk")say(line);
+ })();
+ return true;
+}
+function local(text,skill=""){
+ if(!skill&&routeBrowser111(text))return true;
+ const p=text.toLowerCase().replace(/^астра[, ]+/,"").replace(/[.!?]+$/,"");
+ if(skill&&(!full||!$("resume").hidden)&&!["patrol_mode","conversation_mode"].includes(skill))return false;
+ if(skill==="open_application"){
+   const app=text.slice("Открой ".length);
+   if(/^(opera|chrome|edge)$/i.test(app))post("desk-navigate open "+app[0].toUpperCase()+app.slice(1).toLowerCase());
+   else post("program "+app);
+   return true
+ }
+ if(skill==="window_control"){post("desk-focus window|all|"+text.slice("Переключись на окно ".length));return true}
+ if(skill==="search_web"){browser(true);post("search-tab "+text.slice("Поищи в интернете ".length));return true}
+ if(/^(?:включи |начни )?(?:разговорный режим|голосовой (?:режим|чат)|разговор)$/.test(p)){listen("talk");return true}
+ if(/^(?:открой|покажи|выведи)(?: мне)?(?: на экран)?(?: свои| свои личные| твои| свой| твой)? (?:фото|фотографии|фотки|альбом|фотоальбом)(?: астры| на экране| на экран)?$/.test(p.replace(/\s+/g," ").trim())){
+   if(web)browser(false);
+   openProfile("galleryTab");return true;
+ }
+ if(/^(?:покажи|открой) (?:свою )?(?:память|характер и память)$/.test(p)){openProfile("memoryTab");return true}
+ if(/^(покажи |открой )?квоты$/.test(p)){$("quota").click();return true}
+ if(/^(?:(?:перейди|переходи|включи) (?:в )?)?(?:режим (?:охоты|патрулирования)|патруль)$/.test(p)){listen("patrol");return true}
+ if(p==="свернись"){post("minimize");return true}
+ const plan=window.browserIntent?.(text);
+ if(plan&&["operaRun","operaSync","operaAnalyse","operaStep","operaOpen","operaNew","move","hint"].includes(plan.mode)&&!plan.inside){
+   if(!config.modules.opera){notice("Добавь компонент «Шахматы» через установщик.");return true}
+   if(!full||!$("resume").hidden){notice("Включи «Полный доступ» и верни управление Астре.");return true}
+   plan.browser=plan.browser||(/опер[аеу]|opera/u.test(p)?"opera":"");
+   plan.explicit=/ч[её]рными|белыми|за ч[её]рных|за белых/u.test(p);
+   openChess(({operaRun:"run",operaSync:/свяжи|синхронизируй/u.test(p)?"sync":"snapshot",operaAnalyse:"hint",operaStep:"single",operaNew:"new",operaOpen:"open",move:"single",hint:"hint"})[plan.mode],plan);return true;
+ }
+ if(plan&&["internal","handoff","takeback","focusGemini","openGemini","search"].includes(plan.mode)){
+   if(!full){notice("Для управления браузером включи «Полный доступ».");return true}
+   if(plan.mode==="takeback")post("resume-control");
+   else if(plan.mode==="handoff"||plan.mode==="internal"){
+     web=true;$("bar").hidden=false;$("avatar").hidden=true;
+     post("bounds 0 "+(62/innerHeight));post("show "+($("url").value?"":"https://www.google.com/"));
+     if(plan.mode==="handoff")post("handoff");
+   }
+   else if(plan.mode==="search")post("desk-navigate new Opera|search|"+plan.text);
+   else if(plan.mode==="focusGemini")post("desk-focus open|Opera|Google Gemini");
+   else post("opera https://gemini.google.com/app");
+   return true;
+ }
+ const name=/опера|оперу|опере|opera/.test(p)?"Opera":/chrome|хром/.test(p)?"Chrome":/edge/.test(p)?"Edge":"auto";
+ let command="",m;
+ if(/^открой браузер$/.test(p)){$("web").click();return true}
+ if((m=p.match(/^(?:перейди на|покажи|переключись на|открой) вкладку (.{2,70})$/)))
+  command="desk-focus tab|"+(name==="auto"?"all":name)+"|"+m[1].replace(/джемини|джемни/,"gemini");
+ if((m=p.match(/^(?:перейди в|переключись на) окно (.{2,70})$/)))command="desk-focus window|all|"+m[1];
+ if(/^(покажи |какие )?вкладки( сейчас)?( открыты)?$/.test(p))command="view-tab all list";
+ if((m=p.match(/^(?:нажми|кликни)(?: на)? (красную|зел[её]ную|ж[её]лтую|синюю) кнопку/))){
+   if($("see").disabled){notice("Модуль зрения не установлен.");return true}
+   command="desk-button "+(name==="auto"?"Current":name)+" press color "+({красную:"red",зеленую:"green",желтую:"yellow",синюю:"blue"})[m[1].replace("ё","е")];
+ }
+ if(/^(открой|запусти) (браузер|оперу|opera|chrome|хром|edge)/.test(p))command="desk-navigate open "+name;
+ if(/^(?:листай|прокрути|пролистай)(?: страницу)? (?:вниз|вверх)$/.test(p)&&web)command="scroll "+(p.endsWith("вниз")?"down":"up");
+ if(/^(перейди на |открой |переключись на )?(следующую|другую|предыдущую) вкладку/.test(p))command="desk-navigate "+(p.includes("пред")?"prev":"next")+" "+name;
+ if((m=p.match(/^(?:открой новую вкладку и (?:напиши|пропиши)|найди в браузере|поищи в интернете) (.+)$/))){
+  if(name==="auto"){
+    if(!full)notice("Для управления браузером включи «Полный доступ».");
+    else{browser(true);post("search-tab "+m[1])}return true;
+  }
+  command="desk-navigate new "+name+"|search|"+m[1];
+ }
+ if(/^(покажи |прочитай )?(какая |текущая )?вкладка/.test(p))command="view-tab "+name+" one";
+ if((m=p.match(/^(?:нажми фильтр|нажми кнопку) ((?:19|20)\d\d)$/)))command="year-filter "+m[1];
+ if((m=p.match(/^(?:открой|запусти) (.+)$/))&&!command)command="program "+m[1];
+ if(/^(посмотри на экран|что на экране|видишь .*кнопк)/.test(p)){
+  if(!$("see").disabled){query=p;command="look 1 active"}else{notice("Модуль зрения не установлен.");return true}
+ }
+ if(!command)return false;
+ if(!full)notice("Чтобы выполнить эту команду, включи «Полный доступ».");
+ else{react("working",3200);post(command)}
+ return true;
+}
+$("stop").onclick=()=>{if(browserBusy111){routeBrowser111("Стоп");if(!working)$("stop").hidden=true;return}stopping=true;post("speak ");rpc("stop");notice("Останавливаю…")};
+$("draft").onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();$("send").requestSubmit()}};
+$("send").onsubmit=async e=>{
+ e.preventDefault();const text=$("draft").value.trim();if(!text||!active||!$("gate").hidden||$("profileDialog").open)return;
+ if(routeBrowser111(text)){$("draft").value="";return}
+ if(working||connecting||$("modelDialog").open)return;
+ $("draft").value="";notice("");if(local(text))return;
+ working=true;stopping=false;deferredMood="";silent();work(true);
+ $("submit").hidden=true;$("stop").hidden=false;$("active").disabled=true;
+ $("empty")?.remove();message({role:"user",text});notice("Готовлю ответ…");
+ const area=$("messages");
+ let partial=null;
+ const r=await rpc("chat",{text,sid},(delta,restart)=>{
+   if(stopping)return;
+   if(restart){partial?.remove();partial=null;notice("Проверяю другой вариант…")}
+   if(!delta)return;
+   const follow=area.scrollHeight-area.scrollTop-area.clientHeight<48;
+   if(!partial){
+      partial=node("section","");partial.className="assistant streaming";
+      area.append(partial);notice("");mood("working");post("desk-badge type");
+   }
+   partial.textContent+=delta;
+   if(follow)area.scrollTop=area.scrollHeight;
+ });
+ partial?.remove();
+ working=false;$("submit").hidden=false;$("stop").hidden=true;$("active").disabled=config.mode==="local";
+ if(stopping){work(false);notice("Остановила ответ.");if(!$("draft").value)$("draft").value=text;render();return}
+ if(r.skill&&!r.error){work(false);runSkill(r.skill);return}
+ if(r.error||!r.session?.messages?.length){work(false);react("surprised");notice(r.error||"Не получила ответ. Попробуй ещё раз.");if(!$("draft").value)$("draft").value=text;render();return}
+ sid=r.session.id;sessions=[r.session,...sessions.filter(s=>s.id!==sid)];render();notice("");
+ deferredMood=["playful","surprised","happy"].includes(r.emotion)?r.emotion:/шутк|анекдот|рассмеши|joke/i.test(text)?"playful":"happy";
+ if($("voice").checked)say(r.session.messages.at(-1).text);else work(false);
+};
+function modal(title){txt("modalTitle",title);$("inside").replaceChildren();$("modal").showModal();return $("inside")}
+$("closemodal").onclick=()=>$("modal").close();
+$("quota").onclick=async()=>{
+ const box=modal("Квоты и резерв");const r=await rpc("quotas");if(r.error)return box.append(r.error);
+ for(const x of r.quotas.rows)box.append(node("p",x.label+" · "+({OK:"Ответила",COOLDOWN:"Пауза",NO_KEY:"Нет проверки",NO_ACCESS:"Нет доступа",UNTESTED:"Нет замера"})[x.state]+(x.http?" · HTTP "+x.http:"")+" · осталось "+(x.requests??"—")+(x.until>r.quotas.now?" до "+new Date(x.until*1000).toLocaleTimeString():"")));
+ const cap=node("input","");cap.type="number";cap.min=0;cap.max=100000;cap.value=r.quotas.daily;
+ box.append(node("label","Вызовов на модель в день · 0 — только лимиты API"),cap,node("button","Сохранить",async()=>{const a=await rpc("quotas",{daily:cap.valueAsNumber});if(!a.error)$("modal").close()}));
+};
+$("backup").onclick=async()=>{const r=await rpc("export");notice(r.message||r.error)};
+function openChess(initial="",plan={}){
+ const box=modal("Шахматы · Stockfish");const img=new Image(),msg=node("p",""),fen=node("input",""),move=node("input","");
+ move.placeholder="Ход, например e2e4";
+ let linked=false,busy=false,stop=false,page="",app="",manualSide=!!plan.explicit,copy=false;
+ let preview=false,detached=false,browserBusy=false,botSnapshot=false;
+ const controls=node("div",""),actions=node("div",""),source=node("small","Локальная тренировка"),flip=node("input","");
+ flip.type="checkbox";flip.checked=!!plan.black;flip.onchange=()=>{manualSide=true};
+ const phaseLabel=node("label"," Чёрные внизу");phaseLabel.prepend(flip);
+ const turn=node("input",""),turnLabel=node("label"," Ход чёрных");
+ turn.type="checkbox";turnLabel.prepend(turn);turnLabel.hidden=true;
+ const takeCopy=node("button","Продолжить на копии",()=>{
+   if(busy||!preview||!fen.value)return;
+   preview=linked=false;detached=copy=true;page=app=move.value="";
+   msg.textContent="Локальная тренировка. Проверь очередь хода. На сайт ходы не передаются.";
+   sync();
+ });
+ takeCopy.hidden=true;takeCopy.className="primary";
+ fen.placeholder="Позиция FEN";
+ msg.setAttribute("role","status");
+ const cancel=node("button","Стоп · Esc",()=>{if(browserBusy){stop=true;rpc("opera-match",{mode:"stop"})}});
+ cancel.disabled=true;cancel.className="danger";
+ const draw=r=>{
+   msg.textContent=r.message||r.error;
+   if(r.svg&&fen.value!==r.fen){img.src="data:image/svg+xml;base64,"+r.svg;fen.value=r.fen}
+ };
+ async function play(mode){
+   if(busy||preview)return;
+   if(linked&&["play","manual","hint"].includes(mode))return opera(mode==="play"?"step":mode);
+   if(linked)return;
+   busy=true;sync();
+   try{
+     const fields=fen.value.split(" ");
+     if(detached)fields[1]=turn.checked?"b":"w";
+     const r=await rpc("chess",{mode,fen:fields.join(" "),move:move.value.trim()});
+     draw(r);
+     if(r.fen){
+       if(mode==="new"||mode==="puzzle")detached=copy=false;
+       turn.checked=r.fen.split(" ")[1]==="b";
+     }
+   }finally{busy=false;sync()}
+ }
+ function sync(){
+   source.textContent=preview?"Только просмотр · "+(app||"браузер"):linked?"Связано с ботом · "+app:copy?"Локальная копия · без ходов на сайте":"Локальная тренировка";
+   flip.disabled=linked||busy;fen.readOnly=linked||busy||preview;
+   move.disabled=preview||busy;
+   turnLabel.hidden=!detached&&!preview;turn.disabled=busy;
+   takeCopy.hidden=!preview;
+   connect.textContent=linked?"Отвязать доску":"Связать с браузером";
+   for(const b of box.querySelectorAll("button"))b.disabled=b===cancel?!browserBusy:busy||linked&&b.dataset.local==="true"||preview&&actions.contains(b);
+   connect.disabled=controls.children[1].disabled=busy||preview&&!botSnapshot||detached;
+ }
+ async function opera(mode){
+   if(busy)return;
+   if((preview&&!botSnapshot||detached)&&mode!=="snapshot")return;
+   if(!full||!$("resume").hidden){msg.textContent="Для игры в браузере включите полный доступ и верните управление Астре.";return}
+   busy=browserBusy=true;stop=false;sync();work(true);msg.textContent="Проверяю активную вкладку…";
+   const close=()=>cancel.click();
+   $("modal").addEventListener("close",close);
+   try{
+     const fresh=!!plan.fresh&&mode==="run";plan.fresh=false;
+     const bound=linked&&mode!=="snapshot"&&!fresh;
+     for(let next=mode;;){
+       const r=await rpc("opera-match",next!==mode?{mode:next}:{mode,active:!fresh&&!["open","new"].includes(mode),fresh,
+         black:flip.checked,autoSide:!bound&&!manualSide,expected:bound?fen.value:"",page:bound?page:"",
+         browser:bound?app:plan.browser||"",analyse:mode==="hint"||mode==="run",move:mode==="manual"?move.value.trim():""});
+       const bot=r.kind==="bot"&&r.copyOnly===false;
+       const review=!!r.fen&&!bot;
+       if(review){
+         const label=r.kind==="online"?"Игра с человеком.":r.kind==="bot"?"Снимок доски.":"Игра с ботом не подтверждена.";
+         draw({...r,message:label+" Проверь фигуры и очередь хода. Продолжить можно на локальной копии."});
+       }else draw(r);
+       if(!r.running){
+         preview=copy=review;detached=false;
+         botSnapshot=mode==="snapshot"&&r.kind==="bot"&&!!r.fen;
+         linked=!!r.fen&&bot&&!r.over&&!r.paused&&!r.error;
+         if(r.fen){flip.checked=!!r.black;app=r.app||"";page=linked?r.page||"":"";turn.checked=r.fen.split(" ")[1]==="b";move.value=""}
+         else{img.removeAttribute("src");fen.value=app=page=""}
+         if(r.result)source.textContent=r.message;
+         notice(msg.textContent);break
+       }
+       await new Promise(resolve=>setTimeout(resolve,480));
+       next=stop||!full||!$("modal").open?"stop":"status";
+     }
+   }finally{
+     $("modal").removeEventListener("close",close);
+     busy=browserBusy=false;sync();work(false)
+   }
+ }
+ const connect=node("button","Связать с браузером",()=>{if(linked){linked=false;copy=true;page="";sync()}else opera("sync")});
+ controls.append(connect,node("button","Продолжить в браузере",()=>opera("run")),node("button","Считать доску",()=>opera("snapshot")),cancel);
+ controls.children[1].className="primary";
+ box.append(source,img,msg,takeCopy,turnLabel,controls,phaseLabel,fen,move,actions);
+ for(const [k,v] of Object.entries({manual:"Мой ход",hint:"Подсказка",play:"Ход Астры",puzzle:"Задача",new:"Сначала"})){
+   const b=node("button",v,()=>play(k));b.dataset.local=String(k==="puzzle"||k==="new");actions.append(b);
+ }
+ if(!config.modules.opera){controls.hidden=phaseLabel.hidden=true}
+ else box.append(node("small","Покажите всю доску в активной вкладке. Ходы в браузере доступны только против подтверждённого бота. Для остановки нажмите Esc."));
+ if(initial)opera(initial);else play("new");
+};
+$("chess").onclick=()=>openChess();
+const profileTabs=["personaTab","memoryTab","galleryTab"];
+const bioFields=["name","persona","biography","scenario","speaking_style","personality","user_relationship","humor","friendliness","initiative","preferences"];
+let photos=[],photoIndex=0,profileBusy=false,profileDirty=false,profileEpoch=0;
+function selectProfileTab(id){
+ for(const key of profileTabs){
+  const b=$(key);
+  b.setAttribute("aria-pressed",String(key===id));
+  $(b.getAttribute("aria-controls")).hidden=key!==id;
+ }
+ $("profileBody").scrollTop=0;txt("profileStatus","");
+}
+for(const id of profileTabs)$(id).onclick=()=>selectProfileTab(id);
+function displayPhoto(n){
+ if(!photos.length)return;
+ photoIndex=(n+photos.length)%photos.length;
+ const photo=photos[photoIndex];
+ $("photoLarge").src=photo.src;$("photoLarge").alt=photo.name;
+ txt("photoLabel",(photoIndex+1)+" / "+photos.length+" · "+photo.name);
+ $("photoPrev").disabled=$("photoNext").disabled=photos.length===1;
+ if(!$("photoViewer").open)$("photoViewer").showModal();
+}
+function renderProfile(r,fields){
+ if(fields){
+  const legacy={biography:"story",speaking_style:"style"};
+  for(const key of bioFields)$(key).value=r[key]??r[legacy[key]]??r.defaults?.[key]??"";
+  profileDirty=false;
+ }
+ $("memoryEnabled").checked=!!r.enabled;
+ const items=r.items||[],activity=r.activity||[];
+ txt("factsCount","Записи · "+items.length);$("clearMemory").disabled=!(items.length+activity.length);
+ $("activityTitle").hidden=!activity.length;
+ for(const [id,list] of [["facts",items],["activity",activity]])$(id).replaceChildren(...list.map(item=>{
+  const row=node("div","");row.className="modelRow";
+  const info=node("div","");
+  const scope=item.private===false?"Доступно для облачного контекста":"Только на этом ПК";
+  const when=Date.parse(item.time);
+  const stamp=Number.isFinite(when)?new Date(when).toLocaleString("ru-RU",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}):"";
+  const label=[item.kind,stamp,scope].filter(Boolean).join(" · ");
+  info.append(node("small",label),node("p",item.text));
+  const remove=node("button","Удалить",()=>{if(confirm("Удалить эту запись из памяти?"))syncProfile({remove:item.id})});
+  row.append(info,remove);return row;
+ }));
+ if(!items.length)$("facts").append(node("p","Здесь появятся сохранённые сведения и предпочтения."));
+ photos=(r.photos||[]).filter(photo=>/^data:image\/(?:jpeg|png);base64,/.test(photo.src));
+ txt("photoCount","Фотографии · "+photos.length+" / 8");
+ $("addPhoto").disabled=photos.length>=8;
+ $("gallery").replaceChildren(...photos.map((photo,i)=>{
+  const b=node("button","",()=>displayPhoto(i)),image=new Image();
+  image.src=photo.src;image.alt=photo.name;
+  b.append(image,node("span",photo.name));return b;
+ }));
+ if(!photos.length)$("gallery").append(node("p","Альбом пока пуст. Добавь первую фотографию Астры."));
+}
+async function syncProfile(data={},fields=false){
+ if(profileBusy)return;
+ const epoch=profileEpoch;
+ profileBusy=true;$("profileBody").inert=true;
+ txt("profileStatus",Object.keys(data).length?"Сохраняю…":"Читаю профиль…");
+ const r=await rpc("memory",data);
+ if(epoch!==profileEpoch)return;
+ profileBusy=false;
+ if(r.error){
+  if("enabled" in data)$("memoryEnabled").checked=!data.enabled;
+  $("profileBody").inert=!Object.keys(data).length;
+  txt("profileStatus",r.error);
+  return;
+ }
+ renderProfile(r,fields);
+ $("profileBody").inert=false;
+ txt("profileStatus",Object.keys(data).length?"Сохранено в профиле.":"");
+}
+function openProfile(id="personaTab"){
+ if(!active||working||connecting||$("modal").open||$("modelDialog").open)return;
+ ++profileEpoch;profileBusy=profileDirty=false;
+ selectProfileTab(id);
+ $("profileDialog").showModal();
+ syncProfile({},true);
+}
+$("memory").onclick=()=>openProfile();
+function leaveProfile(){
+ if(!profileDirty||confirm("Закрыть без сохранения изменений характера?"))$("profileDialog").close();
+}
+$("profileDialog").oncancel=e=>{e.preventDefault();leaveProfile()};
+$("closeProfile").onclick=leaveProfile;
+$("profileDialog").onclose=()=>{
+ ++profileEpoch;photos=[];
+ $("gallery").replaceChildren();$("facts").replaceChildren();$("activity").replaceChildren();
+ for(const d of $("profileForm").querySelectorAll("details"))d.open=false;
+ for(const id of bioFields)$(id).value="";
+};
+$("profileForm").oninput=()=>{profileDirty=true;txt("profileStatus","Есть несохранённые изменения.")};
+$("profileForm").onsubmit=e=>{
+ e.preventDefault();
+ syncProfile(Object.fromEntries(bioFields.map(key=>[key,$(key).value.trim()])),true);
+};
+$("resetProfile").onclick=()=>{if(confirm("Вернуть все поля характера к исходным значениям? Альбом и записи памяти сохранятся."))syncProfile({reset:true},true)};
+$("clearMemory").onclick=()=>{if(confirm("Удалить все сохранённые записи памяти?"))syncProfile({clear:true})};
+$("memoryEnabled").onchange=e=>syncProfile({enabled:e.target.checked});
+$("addPhoto").onclick=()=>$("photoFile").click();
+$("photoFile").onchange=async e=>{
+ const file=e.target.files[0];e.target.value="";
+ if(!file)return;
+ if(!["image/jpeg","image/png"].includes(file.type)||file.size>5000000)return txt("profileStatus","Выбери JPG или PNG размером до 5 МБ.");
+ const epoch=profileEpoch;
+ try{
+  const image=await createImageBitmap(file);
+  const scale=Math.min(1,1152/Math.max(image.width,image.height));
+  const canvas=document.createElement("canvas");
+  canvas.width=Math.max(1,Math.round(image.width*scale));canvas.height=Math.max(1,Math.round(image.height*scale));
+  const ctx=canvas.getContext("2d");ctx.fillStyle="#091d2a";ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.drawImage(image,0,0,canvas.width,canvas.height);image.close();
+  let src=canvas.toDataURL("image/jpeg",.88);
+  if(src.length>750000)src=canvas.toDataURL("image/jpeg",.66);
+  if(epoch===profileEpoch)await syncProfile({photo:{name:file.name.split(/[\\/]/).pop().slice(0,96),src}});
+ }catch{if(epoch===profileEpoch)txt("profileStatus","Не удалось прочитать изображение. Выбери другой файл.")}
+};
+$("photoPrev").onclick=()=>displayPhoto(photoIndex-1);
+$("photoNext").onclick=()=>displayPhoto(photoIndex+1);
+$("photoClose").onclick=()=>$("photoViewer").close();
+$("photoViewer").onclose=()=>$("photoLarge").removeAttribute("src");
+$("photoViewer").onkeydown=e=>{
+ if(e.key==="ArrowLeft")displayPhoto(photoIndex-1);
+ if(e.key==="ArrowRight")displayPhoto(photoIndex+1);
+};
+$("deletePhoto").onclick=()=>{
+ if(!confirm("Удалить эту фотографию из альбома Астры?"))return;
+ $("photoViewer").close();
+ syncProfile({removePhoto:photos[photoIndex].id});
+};
+let connecting=false,progress={},listVersion=0,localReady=false;
+const modeButtons={local:"modeLocal",cloud:"modeCloud",hybrid:"modeHybrid"};
+const formatNumber=(n,k=1)=>Number(n).toLocaleString("ru-RU",{maximumFractionDigits:k});
+function bytes(n){
+ if(!Number.isFinite(n)||n<0)return "—";
+ if(n>=1e9)return formatNumber(n/1e9,2)+" ГБ";
+ if(n>=1e6)return formatNumber(n/1e6)+" МБ";
+ if(n>=1000)return formatNumber(n/1e3)+" КБ";
+ return n+" Б";
+}
+function remaining(seconds){
+ if(!Number.isFinite(seconds)||seconds<=0)return "";
+ const s=Math.ceil(seconds);
+ return s<60?s+" с":s<3600?Math.ceil(s/60)+" мин":Math.floor(s/3600)+" ч "+Math.floor(s%3600/60)+" мин";
+}
+function modeView(){
+ const mode=config.mode;
+ for(const [key,id] of Object.entries(modeButtons))$(id).setAttribute("aria-pressed",String(mode===key&&active));
+ txt("modeHint",active?({local:"Отвечаю на этом компьютере. Беседы не отправляются облачным моделям.",cloud:"Отвечаю через API. Вопрос и контекст беседы передаются провайдеру.",hybrid:"Разрешены облачные и локальные ответы. Вопрос и контекст могут уйти провайдеру."})[mode]||"Выбери режим ответа.":"Подключи локальную модель или выбери облачный API.");
+}
+function busyModels(busy){
+ connecting=busy;
+ $("continueCommands").hidden=!busy;
+ for(const id of ["startLocal","closeModels","refreshModels","pickFile","pickFolder","models","acceptHybrid","downloadLocal","chooseCloud","browseModels",...Object.values(modeButtons)])$(id).disabled=busy;
+ for(const b of $("modelList").querySelectorAll("button"))b.disabled=busy||b.dataset.available!=="true";
+ $("modelList").setAttribute("aria-busy",String(busy));
+}
+function transferView(p){
+ progress=p||{};
+ const {state,done,total,speed,eta,message}=progress;
+ const labels={checking:"Проверяю файлы",starting:"Запускаю модель",paused:"Загрузка приостановлена",downloading:"Загружаю модель"};
+ $("transfer").hidden=!labels[state];
+ $("pauseLocal").hidden=state!=="downloading";
+ txt("startLocal",state==="paused"||state==="error"&&done?"Продолжить":"Скачать");
+ $("startLocal").hidden=connecting;
+ txt("modelStatus",message||(state==="error"?"Не удалось запустить модель. Попробуй снова.":""));
+ $("modelStatus").classList.toggle("problem",state==="error");
+ if(!labels[state])return;
+ txt("transferName",labels[state]);
+ const measurable=Number.isFinite(done)&&total>0&&["downloading","paused"].includes(state);
+ const fraction=measurable?Math.min(1,Math.max(0,done/total)):0;
+ if(measurable)$("localProgress").value=fraction;
+ else $("localProgress").removeAttribute("value");
+ txt("percent",measurable?formatNumber(fraction*100)+" %":"");
+ const info=measurable?[bytes(done)+" из "+bytes(total)]:[];
+ if(state==="downloading"&&speed>0)info.push(bytes(speed)+"/с");
+ if(state==="downloading"&&remaining(eta))info.push("ещё "+remaining(eta));
+ txt("transferInfo",info.join(" · "));
+}
+async function refreshModels(){
+ const version=++listVersion;
+ const list=$("modelList");
+ list.replaceChildren(node("p","Проверяю папки и локальные сервисы…"));
+ const reply=await rpc("models");
+ if(version!==listVersion||!$("modelDialog").open)return;
+ if(reply.error){list.replaceChildren(node("p",reply.error));return}
+ if(!connecting&&reply.progress)transferView(reply.progress);
+ list.replaceChildren();
+ for(const model of reply.models||[]){
+  const row=node("div","");row.className="modelRow";
+  const info=node("div",""),name=node("strong",model.name);
+  name.title=model.name;
+  info.append(name,node("small",[model.kind,model.size>0?bytes(model.size):"",model.status].filter(Boolean).join(" · ")));
+  const enabled=!!model.compatible;
+  const b=node("button",enabled?"Подключить":"Несовместимо",()=>startModel(model.id));
+  b.dataset.available=String(enabled);b.disabled=connecting||!enabled;
+  row.append(info,b);list.append(row);
+ }
+ if(!list.children.length)list.append(node("p","Моделей пока нет. Укажи файл или папку, либо запусти локальный сервер."));
+}
+function showModels(scan=true){
+ if(working||connecting||testing.size)return;
+ consentView(false);
+ modeView();transferView(progress);
+ if(!$("modelDialog").open)$("modelDialog").showModal();
+ $("modelDialog").scrollTop=0;
+ if(scan)refreshModels();
+}
+function useProfile(r){
+ config=r;order=r.order.slice();sessions=r.sessions||sessions;
+ if(!active)sid=sessions[0]?.id||"";
+ reveal();
+}
+async function startModel(id){
+ if(connecting||working)return;
+ showModels(false);
+ ++listVersion;
+ busyModels(true);$("pauseLocal").disabled=false;
+ transferView({state:id===undefined?"checking":"starting"});
+ let r=await rpc(id===undefined?"download":"connect-model",id===undefined?{}:{id});
+ for(;;){
+  if(r.error){transferView({...progress,state:"error",message:r.error});break}
+  transferView(r.progress);
+  if(progress.state==="ready"&&r.entered&&r.sessions){
+   localReady=true;busyModels(false);useProfile(r);return;
+  }
+  if(!["ready","checking","starting","downloading"].includes(progress.state))break;
+  await new Promise(resolve=>setTimeout(resolve,progress.state==="ready"?150:540));
+  r=await rpc("local-status");
+ }
+ busyModels(false);$("startLocal").hidden=false;
+ if(progress.state==="paused")txt("downloadLocalLabel","Продолжить загрузку");
+ if(!$("modelList").children.length)refreshModels();
+}
+async function changeMode(mode){
+ if(connecting||working)return;
+ if(mode==="local"&&!localReady){
+  if(config.savedModel)return startModel("saved");
+  txt("modelStatus","Выбери модель ниже или скачай Qwen3.");return;
+ }
+ if(mode==="hybrid"&&!localReady){
+  txt("modelStatus","Сначала подключи локальную модель, затем добавь облачный ключ.");return;
+ }
+ if(mode!=="local"&&(pendingKeys.size||!order.some(p=>config.states[p]==="OK")))return showKeys(mode==="hybrid");
+ busyModels(true);
+ const r=await rpc("mode",{mode});
+ busyModels(false);
+ if(r.error){if($("modelDialog").open)txt("modelStatus",r.error);else notice(r.error);return}
+ useProfile(r);
+}
+$("downloadLocal").onclick=$("startLocal").onclick=()=>startModel();
+$("pauseLocal").onclick=async()=>{
+ $("pauseLocal").disabled=true;
+ const r=await rpc("pause-download");
+ if(r.error&&connecting){txt("modelStatus",r.error);$("pauseLocal").disabled=false}
+};
+$("models").onclick=$("browseModels").onclick=()=>showModels();
+async function commandsOnly(){
+ if(active&&$("chat").hidden===false){$("modelDialog").close();return}
+ const r=await rpc("commands");
+ if(r.error){notice(r.error);return}
+ useProfile(r);
+}
+$("onlyCommands").onclick=$("continueCommands").onclick=commandsOnly;
+$("closeModels").onclick=()=>$("modelDialog").close();
+$("modelDialog").oncancel=e=>{if(connecting)e.preventDefault()};
+$("modelDialog").onclose=()=>{++listVersion;consentView(false)};
+$("refreshModels").onclick=refreshModels;
+$("pickFile").onclick=()=>post("pick-model file");
+$("pickFolder").onclick=()=>post("pick-model folder");
+$("modeLocal").onclick=()=>changeMode("local");
+$("modeCloud").onclick=()=>changeMode("cloud");
+function consentView(visible){
+ $("consentHybrid").hidden=!visible;
+ for(const section of $("modelDialog").children)if(section.id!=="consentHybrid")section.inert=visible;
+}
+$("modeHybrid").onclick=()=>{consentView(true);$("acceptHybrid").focus()};
+$("rejectHybrid").onclick=()=>{consentView(false);$("modeHybrid").focus()};
+$("acceptHybrid").onclick=()=>{consentView(false);changeMode("hybrid")};
+(async()=>{
+ place();config=await rpc("init");
+ if(config.error)return txt("status",config.error);
+ AstraVoice.init();
+ $("onlyCommands").disabled=false;
+ order=config.order.slice();
+ for(const p of order)$("provider").add(new Option(config.providers[p][0]+" · "+config.providers[p][1],p));
+ for(const [index,n] of Object.keys(config.providers).entries()){
+   const b=node("button",config.providers[n][0]+" ↗",()=>{select(n);post("provider "+index)});
+   b.dataset.slot=n;b.title="Регистрация и создание API-ключа · "+config.providers[n][0];$("signups").append(b);
+ }
+ select(order[0]);post("ui-ready");txt("status","Личный профиль Windows");
+ for(const [id,module] of Object.entries({chess:"chess_lib",see:"vision",backup:"tools"})){
+  if(!config.modules[module]){$(id).disabled=true;$(id).title="Не установлено"}
+ }
+ progress=config.progress||{};
+ busyModels(false);
+ if(progress.state==="paused")txt("downloadLocalLabel","Продолжить загрузку");
+ if((config.mode==="local"||config.mode==="hybrid")&&config.savedModel){
+  const hybrid=config.mode==="hybrid";
+  await startModel("saved");
+  if(hybrid&&localReady)notice("Сейчас отвечаю локально. Чтобы использовать облачный резерв, выбери «Модели ИИ» → «Гибридный».");
+ }else if(config.mode==="cloud"){
+  const saved=order.filter(p=>config.states[p]==="Сохранён");
+  if(saved.length){
+   busyModels(true);txt("restoreMessage","Проверяю сохранённые ключи…");
+   await Promise.all(saved.map(test));busyModels(false);
+   if(saved.some(n=>config.states[n]==="OK"))await enter();
+   else txt("restoreMessage","Облако недоступно. Запусти локальную модель или проверь ключи.");
+  }
+ }
+})();

@@ -1,0 +1,9 @@
+#speechDialog {max-width:min(420px,92vw);color:#e0f7f9;padding:24px;border:1px solid #2e666a;border-radius:20px;background:linear-gradient(145deg,#102830,#0a151f 72%)}
+#speechDialog .row{justify-content:space-between}
+#speechDialog h2 {margin:0}
+#speechDialog label {display:block;margin:18px 0 6px;color:#bcd3db}
+#speechDialog select,#testSpeech {width:100%;min-height:42px}
+#speechDialog p,#speechStatus {font-size:13px;line-height:1.55}
+#speechStatus {min-height:25px;color:#8cead8;margin:8px 0}
+#onlyCommands{justify-content:center;color:#99eadd}
+#speechDialog::backdrop{background:#010810b8}

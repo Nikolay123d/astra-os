@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; media-src 'self' data:; object-src 'none'; form-action 'none'; base-uri 'none'">
+<title>Astra OS</title><link rel="stylesheet" href="app.css"><script defer src="browser_intent.js"></script><script defer src="app.js"></script>
+</head><body>
+<svg xmlns="http://www.w3.org/2000/svg" class="icons" aria-hidden="true">
+<symbol id="cube" viewBox="0 0 24 24"><path d="M12 2 21 7 12 12 3 7 12 2ZM3 7V17L12 22 21 17V7M12 12V22M7.5 4.5 16.5 9.5V14"/></symbol>
+<symbol id="cloud" viewBox="0 0 24 24"><path d="M7 18H17a4.5 4.5 0 1 0 0-9 6.3 6.3 0 0 0-12 1.2A4 4 0 0 0 7 18Z"/></symbol>
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+<symbol id="download" viewBox="0 0 24 24"><path d="M4 16v4h16v-4M7 10l5 5 5-5m-5 5V3"/></symbol>
+<symbol id="heart" viewBox="0 0 24 24"><path d="M12 21C9 18 2 14 2 8a5.5 5.5 0 0 1 10-3 5.5 5.5 0 0 1 10 3c0 6-7 10-10 13Z"/></symbol>
+</svg>
+<div class="brand"><img src="logo.png" alt=""> ASTRA OS <i></i><small id="status">Запускаю локальный модуль…</small></div>
+<main id="gate">
+<section id="card">
+<div id="home">
+<small class="eyebrow">ПЕРВЫЙ ЗАПУСК</small>
+<h1>Привет, я <em>Астра</em></h1>
+<p>Выбери, где я буду отвечать на вопросы.</p>
+<div id="choices">
+<button id="downloadLocal" class="option" disabled>
+<svg aria-hidden="true"><use href="#download"/></svg>
+<span><strong id="downloadLocalLabel">Скачать и запустить бесплатно</strong><small>Qwen3 1.7B · 1,83 ГБ · на этом ПК</small></span>
+<svg aria-hidden="true"><use href="#arrow"/></svg></button>
+<button id="chooseCloud" class="option" disabled>
+<svg aria-hidden="true"><use href="#cloud"/></svg>
+<span><strong>Подключить облачный API</strong><small>Groq · Gemini · NVIDIA · OpenRouter</small></span>
+<svg aria-hidden="true"><use href="#arrow"/></svg></button>
+<button id="browseModels" class="link modelLink" disabled><svg aria-hidden="true"><use href="#cube"/></svg>Выбрать установленную модель</button>
+</div>
+<p class="fine" id="privacy">Для локального чата не нужны ключ и регистрация. После загрузки модели можно работать без интернета.</p>
+<p id="restoreMessage" role="status"></p>
+</div>
+<div id="setup" hidden>
+<small id="first">ПЕРВЫЙ ЗАПУСК</small><h1>Подключите API-ключ</h1>
+<p>Начните с одного ключа. Остальные можно добавить для резерва.</p>
+<div id="signups" aria-label="Создать ключ у провайдера"></div>
+<small id="tip"></small>
+<div id="count" role="status">Ключи ещё не проверены</div>
+<label>Провайдер</label><div class="row"><select id="provider"></select><button title="Добавить ещё один ключ" id="nextKey">＋</button></div>
+<div class="row meta"><span id="model"></span><button class="link" id="issue">Создать ключ ↗</button></div>
+<label for="key">API-ключ</label>
+<div class="row"><input type="password" id="key" autocomplete="off" placeholder="Вставьте ключ" spellcheck="false"><button id="remove" title="Удалить ключ с этого компьютера">Удалить</button></div>
+<div id="checks"></div>
+<p class="fine">Выбирайте тариф Free без оплаты. Проверка расходует квоту. Условия зависят от сервиса. Ключи шифруются в профиле Windows.</p>
+<div class="row"><button id="test">Тест ключа</button><button id="enter" class="primary" disabled>Подключить и войти в чат</button></div>
+<div class="row meta"><button id="priority" class="link">Сделать основным ↑</button><button class="link" id="back" hidden>Вернуться в чат</button><button class="link" id="returnHome">← Выбор модели</button></div>
+</div>
+<div id="intro"><div class="orbit"></div></div>
+</section>
+</main>
+<div id="avatar"><iframe src="astra_gideon_3d_overlay.html" title="3D Астра"></iframe></div>
+<main id="chat" hidden>
+<nav><button class="accent" id="new">＋　Новый чат</button>
+<small>ИСТОРИЯ</small><div id="history"></div>
+<small>ИНСТРУМЕНТЫ</small>
+<button id="web">◎　Браузер</button><button id="chess">♞　Шахматы</button>
+<button id="models" class="modelLink"><svg aria-hidden="true"><use href="#cube"/></svg>Модели ИИ</button>
+<button id="memory" class="modelLink" title="Характер и память"><svg aria-hidden="true"><use href="#heart"/></svg>Характер и память</button>
+<button id="keys">⚿　Управление ключами</button>
+<button id="quota">◷　Квоты</button><button id="backup">↓　Копия профиля</button>
+</nav>
+<article>
+<div class="row"><h2>Astra OS</h2><span id="latency"></span></div>
+<div id="messages" role="log"></div>
+<div id="notice" role="status"></div>
+<div class="row" id="security"><strong id="permission">◇　Только чат</strong><button id="access">Полный доступ</button></div>
+<form id="send">
+<textarea id="draft" rows="2" placeholder="Введите сообщение или команду…" aria-label="Сообщение"></textarea>
+<div class="row"><button type="button" id="mic" title="Диктовка Windows">◉</button><select id="active" aria-label="Основной провайдер"></select>
+<button class="primary" id="submit">Отправить　➤</button><button type="button" id="stop" hidden>■ Стоп</button></div>
+</form>
+</article>
+<aside><h3>Астра</h3><div id="anchor"><div class="orbit"></div></div>
+<div class="row"><i></i><span id="phase">Готова</span></div>
+<label class="row"><input type="checkbox" id="voice" checked> Озвучивать ответы</label>
+<button id="patrol">На рабочий стол　↗</button>
+<button id="hunt">Режим охоты</button>
+<button id="mute" hidden>Отключить микрофон</button>
+<small id="ears" aria-live="polite">Микрофон выключен</small>
+<button id="see">◉　Посмотреть окно</button>
+</aside>
+</main>
+<div id="bar" hidden><button id="closeweb">← Чат</button><input id="url" aria-label="Поиск или адрес"><button id="go">Открыть</button><button id="webmic" title="Диктовка">◉</button><button id="give">Взять управление</button><button id="resume" hidden>Вернуть управление Астре</button></div>
+<dialog id="modal"><div class="row"><h2 id="modalTitle"></h2><button id="closemodal">Закрыть</button></div><div id="inside"></div></dialog>
+<dialog id="modelDialog" aria-labelledby="modelTitle">
+<div class="row"><div><small class="eyebrow">ASTRA OS</small><h2 id="modelTitle">Модели ИИ</h2></div><button id="closeModels" aria-label="Закрыть">✕</button></div>
+<div id="modes" role="group" aria-label="Где обрабатывать сообщения">
+<button id="modeLocal">Локальный</button><button id="modeCloud">Облачный</button><button id="modeHybrid">Гибридный</button>
+</div>
+<p id="modeHint"></p>
+<section id="localPackage">
+<div class="row"><svg aria-hidden="true"><use href="#cube"/></svg><div><h3>Qwen3 1.7B</h3><small>GGUF · Q8_0 · 1,83 ГБ</small></div>
+<button id="startLocal" class="primary">Скачать</button></div>
+<div id="transfer" hidden>
+<div class="row"><span id="transferName"></span><strong id="percent"></strong></div>
+<progress id="localProgress" max="1" value="0" aria-label="Загрузка локальной модели"></progress>
+<div class="row"><span id="transferInfo"></span><button id="pauseLocal" hidden>Пауза</button></div>
+</div>
+</section>
+<p id="modelStatus" role="status"></p>
+<section id="library">
+<div class="row"><h3>На этом компьютере</h3><button class="link" id="refreshModels">↻ Обновить</button></div>
+<p>GGUF, llama.cpp, Ollama и LM Studio. Подключай только свои локальные сервисы без пересылки запросов. В Ollama есть и облачные модели.</p>
+<div id="modelList"></div>
+<div class="row"><button id="pickFile">＋ Файл GGUF</button><button id="pickFolder">＋ Папка</button></div>
+</section>
+<div id="consentHybrid" hidden>
+<h3>Разрешить облачный резерв?</h3>
+<p>Сначала я отвечаю локально. Если модель недоступна, передам вопрос, облачный контекст и настройки характера провайдеру API. Для работы только на этом ПК выбери локальный режим.</p>
+<div class="row"><button id="acceptHybrid" class="primary">Разрешить</button><button id="rejectHybrid">Отмена</button></div>
+</div>
+</dialog>
+<dialog id="profileDialog" aria-labelledby="profileTitle">
+<div class="row"><div><small class="eyebrow">АСТРА</small><h2 id="profileTitle">Характер и память</h2></div><button id="closeProfile" aria-label="Закрыть">✕</button></div>
+<div class="profileNav" role="group" aria-label="Разделы профиля">
+<button id="personaTab" aria-controls="profileForm">Характер</button>
+<button id="memoryTab" aria-controls="memoryPanel">Память</button>
+<button id="galleryTab" aria-controls="galleryPanel">Альбом</button>
+</div>
+<p id="profileStatus" role="status"></p>
+<div id="profileBody">
+<form id="profileForm">
+<div class="bio">
+<label for="persona">Моя роль</label><textarea id="persona" rows="2" maxlength="400" placeholder="Например, помощница по программированию"></textarea>
+<label for="style">Стиль общения</label><textarea id="style" rows="2" maxlength="600" placeholder="Как мне обращаться к тебе и объяснять сложные вещи?"></textarea>
+<label for="story">Биография</label><textarea id="story" rows="4" maxlength="1600" placeholder="История персонажа, увлечения и интересы"></textarea>
+<label for="scenario">Сценарий</label><textarea id="scenario" rows="3" maxlength="800" placeholder="Как мне помогать в разных ситуациях?"></textarea>
+</div>
+<p class="fine">При ответе через API я передаю модели роль, стиль, биографию и сценарий. Фото и автоматически извлечённые локальные предпочтения остаются на устройстве. Не указывай здесь пароли и личные данные.</p>
+<div class="row profileActions"><button type="button" class="link" id="resetProfile">Вернуть стандартный характер</button><button class="primary" id="saveProfile">Сохранить</button></div>
+</form>
+<section id="memoryPanel" hidden>
+<label class="row"><input type="checkbox" id="memoryEnabled">Использовать долговременную память</label>
+<p>В облачном и гибридном режимах предпочтения из облачного чата могут попасть в контекст API. Предпочтения из локального чата остаются на компьютере.</p>
+<div class="row"><h3 id="factsCount">Записи</h3><button class="danger" id="clearMemory">Очистить память</button></div>
+<div id="facts"></div>
+</section>
+<section id="galleryPanel" hidden>
+<div class="row"><div><h3 id="photoCount">Фотографии</h3><small>JPG или PNG до 5 МБ · до 8 фото</small></div>
+<input id="photoFile" type="file" accept="image/jpeg,image/png" hidden><button class="accent" id="addPhoto">＋ Добавить фото</button></div>
+<div id="gallery"></div>
+<p class="fine">Альбом хранится на этом компьютере. Для просмотра выбери фотографию или скажи «Астра, покажи свои фотографии».</p>
+</section>
+</div>
+</dialog>
+<dialog id="photoViewer" aria-label="Просмотр фотографии">
+<img id="photoLarge" alt="">
+<div class="row"><button id="photoPrev" aria-label="Назад">←</button><span id="photoLabel"></span><button id="photoNext" aria-label="Вперёд">→</button><button class="danger" id="deletePhoto">Удалить</button><button id="photoClose">Закрыть</button></div>
+</dialog>
+</body></html>

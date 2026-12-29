@@ -1,0 +1,366 @@
+"""Local wake + one utterance at a time. Never persist audio. No hooks or startup."""
+import ctypes as c
+import json, os, re, threading, time, subprocess, select, math, hashlib
+from pathlib import Path
+from array import array
+from operator import mul
+from contextlib import closing
+
+ROOT=Path(__file__).resolve().parent
+RATE=16000
+FRAME=1600  # 50 ms, mono PCM16
+NAME=r"(?:астра|astra|астро|остра|а стра|ас тра|аст ра|астры|(?:а стая|астрея)(?= (?:найди|открой|покажи|включи|посмотри|перейди) ))"
+HI=r"(?:(?:ну|эй|да|а) )?привет"
+WAKE=re.compile(r"^"+HI+r" ?"+NAME+r"(?= |$)")
+PATROL=re.compile(r"^(?:(?:астра|astra) )?(?:(?:перейди|переходи|вернись|возвращайся|уходи|уйди|включи) )?(?:в |на )?(?:режим )?(?:охот[аыу]|патрулировани[ея]|патруль|дежурство|ожидани[ея])$")
+OFF=re.compile(r"^(?:(?:астра|astra) )?(?:выключи|отключи|закрой) (?:микрофон|голосовой (?:режим|чат))$")
+STOP=re.compile(r"^(?:(?:астра|astra) )?(?:стоп|хватит|замолчи|остановись|останови ответ|прекрати)$")
+NOISE=re.compile(r"э+|м+|мы|ма|а+|ну|такш|эм")
+def clean(text):
+    return " ".join(re.sub(r"[!?,.;:—–…]+"," ",text.casefold().replace("ё","е")).split())
+
+def decide(mode,text):
+    if mode=="off":return "off",""
+    text=clean(text)
+    wake=WAKE.match(text)
+    if mode=="patrol" and not wake:return mode,""
+    if wake:text=text[wake.end():].strip()
+    if PATROL.fullmatch(text) or text in ("спасибо астра","спасибо astra","астра спасибо","заверши разговор"):
+        return "patrol",""
+    if OFF.fullmatch(text):return "off",""
+    if STOP.fullmatch(text):return "talk","стоп"
+    if all(NOISE.fullmatch(word) for word in text.split()):text=""
+    return "talk",text
+
+class MicCaps(c.Structure):
+    _fields_=[("manufacturer",c.c_ushort),("product",c.c_ushort),("version",c.c_uint),
+              ("name",c.c_wchar*32),("formats",c.c_uint),("channels",c.c_ushort),("reserved",c.c_ushort)]
+
+def devices():
+    rows=[dict(id="default",label="Системный микрофон",index=-1)]
+    if os.name!="nt":return rows
+    winmm=c.windll.winmm
+    count={}
+    for i in range(winmm.waveInGetNumDevs()):
+        caps=MicCaps()
+        if winmm.waveInGetDevCapsW(i,c.byref(caps),c.sizeof(caps)):continue
+        fingerprint=f"{caps.manufacturer}/{caps.product}/{caps.name}"
+        token=hashlib.sha256(fingerprint.encode()).hexdigest()[:16]
+        count[token]=count.get(token,0)+1
+        suffix=f" ({count[token]})" if count[token]>1 else ""
+        rows.append(dict(id=token+"-"+str(count[token]),label=caps.name+suffix,index=i))
+    return rows
+
+class Wave(c.Structure):
+    _pack_=1
+    _fields_=[("tag",c.c_ushort),("channels",c.c_ushort),("rate",c.c_uint),("bps",c.c_uint),("align",c.c_ushort),("bits",c.c_ushort),("extra",c.c_ushort)]
+class Header(c.Structure):
+    _fields_=[("data",c.c_void_p),("size",c.c_uint),("used",c.c_uint),("user",c.c_size_t),("flags",c.c_uint),("loops",c.c_uint),("next",c.c_void_p),("reserved",c.c_size_t)]
+def frames(stop,device="default"):
+    if os.name!="nt":
+        with subprocess.Popen(["parec","--raw","--format=s16le","--channels=1","--rate=16000","--latency-msec=90"],stdout=subprocess.PIPE,bufsize=0) as proc:
+            try:
+                while not stop.is_set():
+                    if select.select([proc.stdout],[],[],.15)[0]:
+                        data=proc.stdout.read(3200)
+                        if not data:raise OSError()
+                        yield data
+            finally:proc.terminate()
+        return
+    index=next((d["index"] for d in devices() if d["id"]==device),None)
+    if index is None:raise OSError("Device unavailable")
+    lib=c.windll.winmm
+    handle=c.c_void_p()
+    def check(code):
+        if code:raise OSError(code)
+    fmt=Wave(1,1,16000,32000,2,16,0)
+    check(lib.waveInOpen(c.byref(handle),index,c.byref(fmt),0,0,0))
+    buffers=[c.create_string_buffer(FRAME) for _ in range(48)]
+    queue=[]
+    try:
+        for buf in buffers:
+            h=Header(c.addressof(buf),len(buf))
+            check(lib.waveInPrepareHeader(handle,c.byref(h),c.sizeof(h)))
+            queue.append(h)
+            check(lib.waveInAddBuffer(handle,c.byref(h),c.sizeof(h)))
+        check(lib.waveInStart(handle))
+        received=time.monotonic()
+        while not stop.is_set():
+            h=queue[0]
+            if not h.flags&1:
+                if time.monotonic()-received>2.5:raise OSError("Audio input stalled")
+                stop.wait(.012)
+                continue
+            received=time.monotonic()
+            data=c.string_at(h.data,h.used)
+            h.used=0
+            check(lib.waveInAddBuffer(handle,c.byref(h),c.sizeof(h)))
+            queue.append(queue.pop(0))
+            yield data
+    finally:
+        lib.waveInReset(handle)
+        for h in queue:lib.waveInUnprepareHeader(handle,c.byref(h),c.sizeof(h))
+        lib.waveInClose(handle)
+
+class Decoder:
+    """Continuous Vosk with bounded adaptive gain and silence endpointing.
+    Silence always reaches Vosk internally, including consonants before onset.
+    """
+    def __init__(self,l):
+        self.lib=l.lib
+        self.rec=l.lib.vosk_recognizer_new(l.model,RATE)
+        if not self.rec:raise RuntimeError("decoder")
+        self.level=0
+        self.noise=18.
+        self.gain=1.
+        self.reset()
+    def close(self):
+        if self.rec:self.lib.vosk_recognizer_free(self.rec);self.rec=None
+    def reset(self):
+        self.lib.vosk_recognizer_reset(self.rec)
+        self.live=False
+        self.silence=self.elapsed=0.
+        self.hit=""
+    def feed(self,data,priority=False):
+        if not data:return ""
+        pcm=array("h",data)
+        dt=len(pcm)/RATE
+        rms=math.sqrt(sum(map(mul,pcm,pcm))/len(pcm))
+        peak=max(abs(min(pcm)),max(pcm))
+        self.level=round(min(100,100*math.log1p(rms/8)/math.log1p(4200/8)))
+        voice=rms>max(12,self.noise*2.15)
+        if not voice:self.noise+=min(1,dt*1.3)*(min(300,rms)-self.noise)
+        else:
+            self.live=True
+            self.gain+=(min(18,2200/rms)-self.gain)*min(1,dt*10)
+        self.elapsed+=dt
+        self.silence=0 if voice else self.silence+dt
+        gain=min(self.gain,30500/max(1,peak))
+        if abs(gain-1)>.05 and peak:
+            data=array("h",(round(n*gain) for n in pcm)).tobytes()
+        accepted=self.lib.vosk_recognizer_accept_waveform(self.rec,data,len(data))
+        if accepted<0:raise RuntimeError("decoder")
+        if accepted:
+            text=json.loads(self.lib.vosk_recognizer_result(self.rec)).get("text","")
+            self.elapsed=self.silence=0.
+            self.live=False
+            self.hit=""
+            return text
+        if priority and self.live and self.elapsed>.18:
+            partial=clean(json.loads(self.lib.vosk_recognizer_partial_result(self.rec)).get("partial",""))
+            if STOP.fullmatch(partial) or OFF.fullmatch(partial):
+                if partial==self.hit:
+                    self.reset()
+                    return partial
+                self.hit=partial
+            else:self.hit=""
+        if self.live and (self.silence>=.72 or self.elapsed>=16):
+            text=json.loads(self.lib.vosk_recognizer_final_result(self.rec)).get("text","")
+            self.reset()
+            return text
+        if not self.live and self.elapsed>=8:self.reset()
+        return ""
+
+class Listener:
+    def __init__(self):
+        self.lock=threading.RLock()
+        self.process=None
+        self.mode="off"
+        self.model=None
+        self.message=""
+        self.pending=""
+        self.muted=False
+        self.stop=threading.Event()
+        self.until=self.prefix_until=self.previous_at=0.
+        self.state="off"
+        self.device="default"
+        self.previous=""
+        self.sequence=0
+        self.level=self.generation=self.failures=0
+        self.speaking=self.processing=self.vad=self.woken=self.echo=self.expired=False
+    def load(self):
+        if self.model:return
+        folder=ROOT/"speech-libs"/"vosk"
+        if os.name=="nt":
+            with os.add_dll_directory(str(folder)):lib=c.CDLL(str(folder/"libvosk.dll"))
+        else:lib=c.CDLL(str(folder/"libvosk.so"))
+        ptr=c.c_void_p
+        for n,r,a in [("model_new",ptr,[c.c_char_p]),("recognizer_new",ptr,[ptr,c.c_float]),
+            ("recognizer_free",None,[ptr]),("recognizer_accept_waveform",c.c_int,[ptr,c.c_char_p,c.c_int]),
+            ("recognizer_result",c.c_char_p,[ptr]),("recognizer_partial_result",c.c_char_p,[ptr]),
+            ("recognizer_final_result",c.c_char_p,[ptr]),("recognizer_reset",None,[ptr]),("set_log_level",None,[c.c_int])]:
+            fn=getattr(lib,"vosk_"+n);fn.restype=r;fn.argtypes=a
+        lib.vosk_set_log_level(-1)
+        self.lib=lib
+        self.model=lib.vosk_model_new(str(ROOT/"vosk-model-small-ru-0.22").encode())
+        if not self.model:raise OSError()
+    def _hear(self,raw,now):
+        text=clean(raw)
+        if not text:return
+        if self.mode=="patrol":
+            if now<self.prefix_until and not WAKE.match(text):text="привет "+text
+            self.prefix_until=0
+            if re.fullmatch(HI,text):
+                # The second Vosk endpoint includes command audio plus trailing silence.
+                self.prefix_until=now+4.5
+                return
+        if (self.processing or self.speaking) and text in ("астра столб","астра стопп"):text="астра стоп"
+        prev=self.mode
+        mode,phrase=decide(prev,text)
+        # Ignore the trailing syllables of an early partial stop.
+        if self.previous=="стоп" and now-self.previous_at<1.15 and mode==prev:return
+        if self.speaking:
+            # During assistant speech accept only a dedicated cancellation.
+            if prev!="talk" or phrase!="стоп" and mode!="off":return
+            if self.echo:return
+        if phrase and phrase==self.previous and now-self.previous_at<1.15:return
+        if phrase:self.previous,self.previous_at=phrase,now
+        self.mode=mode
+        self.pending=phrase
+        self.woken=prev=="patrol" and mode=="talk"
+        if mode=="off":self.stop.set()
+
+    def _capture(self,stop):
+        source=frames(stop,self.device)
+        with closing(source):
+            # Open the device before model initialization, retaining the first syllables.
+            data=next(source)
+            if stop.is_set():return
+            self.load()
+            with closing(Decoder(self)) as recognizer:
+                current=None
+                while not stop.is_set():
+                    with self.lock:
+                        now=time.monotonic()
+                        if now-self.last>18:
+                            self.expired=True
+                            return
+                        self.message=""
+                        self.state="ready"
+                        self.failures=0
+                        paused=self.muted or now<self.until or bool(self.pending) or (self.mode=="patrol" and self.speaking)
+                        token=(self.generation,paused)
+                        priority=self.processing or self.speaking
+                    if token!=current:
+                        recognizer.reset()
+                        current=token
+                    if not paused:
+                        text=recognizer.feed(data,priority)
+                        with self.lock:
+                            if not stop.is_set() and token[0]==self.generation and not self.muted:
+                                self.level=recognizer.level
+                                self.vad=recognizer.live and recognizer.silence<.25
+                                self._hear(text,time.monotonic())
+                    if not stop.is_set():data=next(source)
+
+    def listen(self,stop):
+        try:
+            while not stop.is_set():
+                try:
+                    self._capture(stop)
+                    break
+                except (OSError,StopIteration):
+                    with self.lock:
+                        self.state="error"
+                        self.level=0
+                        self.failures+=1
+                        if self.failures>3 or time.monotonic()-self.last>18:
+                            self.message="Микрофон недоступен. Проверь подключение и разрешения Windows, затем выбери устройство."
+                            break
+                        self.message="Переподключаю микрофон…"
+                    if stop.wait(.45*self.failures):break
+                except Exception:
+                    with self.lock:
+                        self.state="error"
+                        self.message="Не удалось запустить распознавание. Проверь компоненты голосового ввода."
+                    break
+        finally:
+            with self.lock:
+                if stop is self.stop:
+                    self.mode="off"
+                    self.level=0
+                    self.pending=""
+                    if stop.is_set():
+                        self.message=""
+                        self.state="off"
+
+    def status(self):
+        if self.state=="error":return "ERROR"
+        if self.mode=="off":return "DISABLED"
+        if self.state!="ready" or self.muted:return "IDLE"
+        if self.speaking:return "SPEAKING"
+        if self.processing:return "PROCESSING"
+        return "LISTENING_FOR_WAKE_WORD" if self.mode=="patrol" else "LISTENING_FOR_COMMAND"
+
+    def request(self,a,client):
+        action=a.get("mode","poll")
+        if action=="devices":
+            return dict(devices=[dict(id=d["id"],label=d["label"]) for d in devices()])
+        if action=="configure":
+            device=a.get("device","default")
+            if device not in [d["id"] for d in devices()] and a.get("auto") is True:
+                return dict(error="Выбранный микрофон недоступен. Выбери другой.")
+            if not isinstance(device,str) or not re.fullmatch(r"default|[0-9a-f]{16}-[0-9]+",device):
+                return dict(error="Не удалось определить устройство.")
+            saved=dict(device=device,auto=a.get("auto") is True,configured=True)
+            with client.lock:
+                old=client.settings.get("wake")
+                client.settings["wake"]=saved
+                try:client.save()
+                except Exception:
+                    if old is None:client.settings.pop("wake",None)
+                    else:client.settings["wake"]=old
+                    return dict(error="Не удалось сохранить выбор микрофона.")
+            return dict(wake=saved)
+        if action not in ("poll","off","patrol","talk"):
+            return dict(mode="off",error="Неизвестный режим микрофона.")
+        cfg=client.settings.get("wake",{})
+        if action in ("patrol","talk"):
+            approved=a.get("approved") is True
+            auto=action=="patrol" and cfg.get("auto") is True and a.get("auto") is True
+            if not approved and not auto:return dict(mode="off",error="Подключи микрофон в настройках.")
+        return self.control(action,bool(a.get("muted")),speaking=bool(a.get("speaking")),
+                            processing=bool(a.get("processing")),echo=bool(a.get("echo")),
+                            device=a.get("device") if a.get("approved") is True else cfg.get("device"),seq=a.get("seq"))
+
+    def control(self,action,muted=False,*,speaking=False,processing=False,echo=False,device=None,seq=None):
+        with self.lock:
+            if isinstance(seq,int):
+                if seq<=self.sequence:return dict(mode=self.mode,state=self.status())
+                self.sequence=seq
+            self.last=time.monotonic()
+            if self.muted!=muted or self.speaking!=speaking:
+                self.generation+=1
+                self.prefix_until=0
+                self.level=0
+                if self.speaking and not speaking:self.until=self.last+.24
+                if muted:self.pending=""
+            self.muted,self.processing,self.speaking,self.echo=muted,processing,speaking,echo
+            if action=="off":
+                self.stop.set()
+                self.mode="off"
+                self.pending=self.message=""
+                self.state="off"
+                self.level=0
+                self.expired=False
+                self.woken=False
+            elif action in ("patrol","talk"):
+                if self.process and self.process.is_alive() and self.stop.is_set():
+                    return dict(mode="off",state="IDLE",retry=True,info="Отключаю микрофон…")
+                self.mode=action
+                self.generation+=1
+                self.pending=self.previous=""
+                self.woken=self.expired=False
+                self.until=self.prefix_until=0.
+                if not self.process or not self.process.is_alive():
+                    self.state="loading"
+                    self.device=device or "default"
+                    self.message="Подключаю микрофон…"
+                    self.stop=threading.Event()
+                    self.failures=0
+                    self.process=threading.Thread(target=self.listen,args=(self.stop,),daemon=True)
+                    self.process.start()
+            phrase,self.pending=self.pending,""
+            woken,self.woken=self.woken,False
+            return dict(mode=self.mode,state=self.status(),phrase=phrase,woken=woken,info=self.message,
+                        level=self.level,vad=self.vad and self.level>0,sampleRate=RATE,expired=self.expired)

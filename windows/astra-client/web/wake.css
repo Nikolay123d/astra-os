@@ -1,0 +1,24 @@
+#wakeWizard{width:min(580px,94vw);max-height:92vh;overflow:auto;scrollbar-color:#28616c transparent;background:radial-gradient(ellipse at 86% -19%,#164e5c,transparent 58%),#081b29;color:#f2fcff;box-shadow:0 20px 85px #000b;border:1px solid #326072;padding:clamp(16px,3vw,30px);border-radius:24px}
+#wakeWizard::backdrop{background:#010a15ce}
+#wakeWizard p{margin:12px 0;line-height:1.55}
+.wakeIntro,.wakeButtons,.wakeTrack,#wakeWizard .wakeChoice{display:flex;align-items:center;gap:12px}
+.wakeIntro small{color:#65efe4;letter-spacing:.14em;font-size:11px;font-weight:600}
+.wakeIntro h2{font-size:clamp(22px,3vw,28px);line-height:1.2;letter-spacing:-.6px}
+.wakeMark{background:#103847;border:1px solid #3a868e;display:grid;place-items:center;flex:none;width:52px;height:52px;border-radius:50%;box-shadow:0 0 22px #38ecf222}
+.wakeMark svg{width:26px;height:26px;stroke:#77fbea;stroke-width:2;fill:none;stroke-linecap:round}
+.wakeCard{background:#041520b0;border:1px solid #245261;padding:16px;border-radius:16px}
+.wakeCard label{margin:0 0 6px}
+#wakeInput{display:block;width:100%}
+.wakeTrack{margin:10px 0;min-height:24px;flex-wrap:wrap}
+#wakeLevel{width:100%;height:13px;flex:1 1 120px;background:none;border:0;accent-color:#58f6dc}
+#wakeLevel::-webkit-meter-bar{background:#183341;border:0;border-radius:12px}
+#wakeLevel::-webkit-meter-optimum-value{background:linear-gradient(90deg,#2b8aab,#51ffe1);border-radius:12px}
+#wakeHint{display:block;font-size:14px;line-height:1.55}
+#wakeHeard{color:#8bf7de;overflow-wrap:anywhere;max-height:80px;overflow:auto}
+#wakeHeard:empty{display:none}
+.wakeButtons{justify-content:space-between;margin-top:16px;flex-wrap:wrap}
+.wakeCard button{flex:auto}
+#wakeWizard .wakeChoice{cursor:pointer;align-items:flex-start;font-size:14px;margin:17px 0;gap:9px}
+#wakeAuto{width:17px;height:17px;flex:none;accent-color:#5ae8cf;margin:2px 0 0}
+#ears[data-state="LISTENING_FOR_WAKE_WORD"],#ears[data-state="LISTENING_FOR_COMMAND"]{color:#73efdc}
+#ears[data-state="ERROR"]{color:#ffbd8b}
