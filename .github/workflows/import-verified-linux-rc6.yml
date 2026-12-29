@@ -1,0 +1,75 @@
+name: Import verified Linux RC6 (one-time)
+on:
+  push:
+    branches:
+      - import/verified-linux-rc6
+    paths:
+      - .github/workflows/import-verified-linux-rc6.yml
+permissions:
+  contents: write
+concurrency:
+  group: astra-release-import
+  cancel-in-progress: false
+
+jobs:
+  import-rc6:
+    if: github.repository == 'Nikolay123d/astra-os' && github.ref == 'refs/heads/import/verified-linux-rc6'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SOURCE_REPO: Nikolay123d/nikolaj-dev-landing
+      TAG: v1.1.0-linux-rc6
+    steps:
+      - name: Verify published original, upload draft, re-download and publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          cd "$work"
+          cat > manifest.sha256 <<'HASHES'
+          3974ff053b1cb8f46765fb3e424c23f1f9137309a4e806007eb40e72194f06c0  astra-os_1.1.0.rc6_amd64.deb
+          048b7c73cfb47c2f93aa66eb87c37b800bb4bcefe08dc13bbc3a4a7257e7cfb9  astra-os_1.1.0.rc6_amd64.deb.sha256
+          80dc071cd803b21d7228c764eca2225901ed7adf5b40c5e4ce383448dc19e61e  AstraOS-Dot-Linux-1.1.0-rc6.zip
+          2e98108b0de58901c813bb0757587b71fbc8d8a0b98e10d084794610c3a0f5a4  AstraOS-Dot-Linux-1.1.0-rc6.zip.sha256
+          ba1d237a230115b82dc93cbb79e7c8c403db32bd60479a48db35972a13a88ed4  browser-qa.json
+          dcbe05acbfcab43d5433bb68a55602b6823765600c3756701697d3b92500cbb0  parser.json
+          da4117e0500be2d276299217c4c6c067f2aede2466d340479dd98e04cc7513c7  Qwen3-1.7B-Q8_0-browser.png
+          1eaca37e4bbf788b63414f38fb223f40827c63dd9321cad7a3da057831e596e8  Qwen3-1.7B-Q8_0-fullscreen.png
+          654a0c77f2d6c0ca1dfdbf66d557814fe5572f0505c58cdabc5055bb1127d8d5  voice-rc5-ab.json
+          88c2f24fd24f117a74340dc5a5ff9b520e93d0374fc8edc99a283106f4994db0  voice-rc6.json
+          HASHES
+          # Original release was confirmed as public prerelease before this branch push.
+          source="https://github.com/${SOURCE_REPO}/releases/download/${TAG}"
+          while read -r sha name; do
+            curl --fail --location --retry 3 --silent --show-error "$source/$name" --output "$name"
+          done < manifest.sha256
+          sha256sum --check manifest.sha256
+          sha256sum --check astra-os_1.1.0.rc6_amd64.deb.sha256
+          sha256sum --check AstraOS-Dot-Linux-1.1.0-rc6.zip.sha256
+          python3 - <<'PY'
+          import json,statistics
+          b=json.load(open("browser-qa.json"));v=json.load(open("voice-rc6.json"));a=json.load(open("voice-rc5-ab.json"))
+          assert b["passed"] and len(b["commands"])==46 and len(b["models"])==2 and all(r["llm_calls_for_browser"]==0 for r in b["models"])
+          assert v["passed"]==v["total"]==42 and a["passed"]==36 and a["total"]==42 and v["negative_passed"]==9 and v["positive_passed"]==33
+          print("Acceptance confirmed")
+          PY
+          # Refuse to overwrite any existing RC6 tag/release.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Existing release requires explicit maintainer inspection; no overwrite"
+            exit 1
+          fi
+          assets=( $(awk '{print $2}' manifest.sha256) )
+          # Preserve the source's sidecars and generate evidence-only checksums.
+          for file in browser-qa.json parser.json voice-rc6.json voice-rc5-ab.json Qwen3-1.7B-Q8_0-browser.png Qwen3-1.7B-Q8_0-fullscreen.png; do
+            sha256sum "$file" > "$file.sha256"
+            assets+=("$file.sha256")
+          done
+          gh release create "$TAG" --draft --prerelease --target "$GITHUB_SHA" --title 'Astra OS 1.1.0 RC6 · improved local voice control' --notes 'Experimental Linux RC6: 42/42 voice A/B outcomes (33/33 positive, 9/9 negative) versus RC5 36/42, real Vosk and synthetic RHVoice virtual mic. Wake 3/3 vs 1/3. Native GTK/WebKit X11 browser on both real local Qwen3 models repeated: 46/46 expected outcomes (42 actions, 4 safe refusals), no LLM calls for browser actions. Physical mic, DRM, actual streaming services, external browsers, Wayland and Groq API not tested. See raw evidence assets. Verified mirror of the original release: https://github.com/Nikolay123d/nikolaj-dev-landing/releases/tag/v1.1.0-linux-rc6. © 2026 Nikolaj Yurchik.' "${assets[@]}"
+          verify="$(mktemp -d)"
+          gh release download "$TAG" --dir "$verify"
+          for file in "${assets[@]}"; do cmp "$file" "$verify/$file"; done
+          (cd "$verify" && sha256sum --check "$work/manifest.sha256")
+          gh release edit "$TAG" --draft=false --prerelease
+          gh release view "$TAG" --json url,isDraft,isPrerelease,assets
