@@ -1,0 +1,36 @@
+name: Windows 1.1.1 RC3 - verify and import draft
+on:
+  push:
+    branches:
+      - import/verified-windows-111-rc3
+permissions:
+  contents: write
+concurrency: astra-windows-v111rc3-import
+jobs:
+  import:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the RC2 base, apply the Windows delta and prepare a draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SRC: 'd8d2438f3cae1c5e2d68934d8341cb4f3488e371'
+          TAG: v1.1.1-windows-rc3
+          EXE: AstraOS-1.1.1-rc3-Windows-x64.exe
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$SRC" --jq .sha)" = "$SRC"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq length)" = 0
+          curl -fsSL --retry 3 https://github.com/Nikolay123d/astra-os/releases/download/v1.1.1-windows-rc2/AstraOS-1.1.1-rc2-Windows-x64.exe -o baseline.exe
+          python3 restore_artifact.py
+          cd files
+          echo "5cec8610f236eb29fcf3acd35a1d9b1eed6ac95e253b7dc086903f2b90b0f25d  $EXE" | sha256sum --check
+          sha256sum --strict --check SHA256SUMS.txt
+          unzip -tq AstraOS-1.1.1-rc3-Windows-Source.zip
+          unzip -tq AstraOS-1.1.1-rc3-Windows-Evidence.zip
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$SRC" --draft --prerelease --latest=false --title 'Astra OS 1.1.1-rc3 · Windows x64 · Aurora · Проверочная версия' --notes-file CHANGELOG.md "$EXE" *.zip *.md *.png SHA256SUMS.txt
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets | python3 -c 'import json,sys; j=json.load(sys.stdin); assert j["isDraft"] and all(a["state"]=="uploaded" for a in j["assets"]) and len(j["assets"])>=12; print("Draft verified",len(j["assets"]))'
