@@ -4,19 +4,22 @@
 
 Astra OS — экспериментальное настольное приложение с 3D-персонажем, сменными моделями, голосом, характером, долговременной памятью и детерминированными командами. Это **не** дистрибутив ОС и не Astra Linux.
 
-![Реальный чат Linux RC4](https://raw.githubusercontent.com/Nikolay123d/nikolaj-dev-landing/98a61dc1c8f0345fc54171449b52dded21c84f25/astra-os/rc4-chat.png)
+![Реальный чат Linux RC8](https://raw.githubusercontent.com/Nikolay123d/nikolaj-dev-landing/b32afec8d6dc09ceb2931f42333313a36070d517/astra-os/rc8-chat.png)
 
 ## Скачать
 
 [Все официальные релизы GitHub](https://github.com/Nikolay123d/astra-os/releases). Перенесённые сборки проверены по исходным SHA-256 и размеру.
 
-- [Linux Ubuntu 24.04 amd64 — 1.1.0 RC6](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc6)
+- [Linux Ubuntu 24.04 amd64 — 1.1.0 RC8](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc8) · [архив RC6](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc6)
 - [Windows x64 — 1.1.0 beta](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-windows-beta)
 - [Установка и принятие условий на сайте](https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/#help)
 
 У Linux вес модели загружается отдельно по выбору пользователя. Локальный режим не требует API-ключа. Для облачных поставщиков действуют отдельные условия. Перед обновлением сохраните профиль и системную связку ключей; проверяйте SHA-256 по странице релиза.
 
 ## Что уже подтверждено
+
+**RC8:** 48/48 ожидаемых исходов на реальных Qwen3 1.7B и 8B, 42 действия, 6 безопасных отказов, 0 вызовов LLM для WebKit. 31 проверка ручного входа на синтетическом HTTPS-аккаунте; управление возвращается вручную в том же локальном сеансе. Реальный источник Python.org сверён независимой проверкой, настоящий прогноз Open-Meteo получен по явно указанному городу. Пять разделов и пять размеров окна, настоящее 3D, синтез речи, добровольный режим охоты X11. 42/42 синтетических голосовых исхода, 3/3 активаций; физический микрофон не проверялся. [Отчёт RC8](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc8) · [CI](https://github.com/Nikolay123d/nikolaj-dev-landing/actions/runs/52504713266).
+
 
 RC6: **46/46 ожидаемых результатов** в реальном WebKit (42 успешных действия и 4 безопасных отказа), на реальных Qwen3 1.7B и 8B. Для браузерных команд использовано **0 вызовов LLM**, медиана ядра 5 мс, всей команды 82 мс.
 

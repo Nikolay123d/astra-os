@@ -2,12 +2,17 @@
 
 | Version | Status | Evidence |
 | --- | --- | --- |
+| Linux 1.1.0 RC8 | Experimental release candidate | [GitHub assets](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc8), [native acceptance CI](https://github.com/Nikolay123d/nikolaj-dev-landing/actions/runs/52504713266) |
 | Linux 1.1.0 RC6 | Experimental release candidate | [GitHub assets and test report](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc6), [native acceptance CI](https://github.com/Nikolay123d/nikolaj-dev-landing/actions/runs/52436342304) |
 | Linux 1.1.0 RC5 | Experimental release candidate | [GitHub assets and test report](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc5) |
 | Linux 1.1.0 RC4 | Experimental release candidate | [GitHub assets](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc4), [CI log](https://github.com/Nikolay123d/nikolaj-dev-landing/actions/runs/52426641089), [report](https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/qa-rc4.json) |
 | Windows x64 1.1.0 beta | Experimental release | [GitHub assets](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-windows-beta) |
 
-All four prereleases were mirrored into this standalone repository with the original payload hashes and exact binary content. [Initial verified import](https://github.com/Nikolay123d/astra-os/actions/runs/52436235269) · [RC6 verified import](https://github.com/Nikolay123d/astra-os/actions/runs/52437233503). The historical [source publication](https://github.com/Nikolay123d/nikolaj-dev-landing/releases) remains unchanged.
+All five prereleases were mirrored into this standalone repository with the original payload hashes and exact binary content. [Initial verified import](https://github.com/Nikolay123d/astra-os/actions/runs/52436235269) · [RC6 verified import](https://github.com/Nikolay123d/astra-os/actions/runs/52437233503). [RC8 verified import](https://github.com/Nikolay123d/astra-os/actions/runs/52507641183). The historical [source publication](https://github.com/Nikolay123d/nikolaj-dev-landing/releases) remains unchanged.
+
+## RC8 native acceptance
+
+48/48 WebKit outcomes (42 actions, 6 refusals), 31 safe manual-handoff checks on a synthetic account, both local models, direct official Python index read independently matched and a live Open-Meteo forecast succeeded. Five actual UI routes and five viewport sizes, 42/42 synthetic voice cases, native espeak WAV, opt-in X11 movement and pause under busy/manual states. Actual measured RSS 2273.7 / 8619.9 MiB and isolated ordinary probes 1559 / 3531 ms. Not a general accuracy claim. No physical microphone, external browser or arbitrary-site certification. [Exact RC8 evidence](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc8).
 
 ## RC6 native browser and voice acceptance
 
