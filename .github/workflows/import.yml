@@ -1,0 +1,66 @@
+name: Windows 1.1.1 RC5 - verify and publish Windows prerelease
+on:
+  push:
+    branches:
+      - import/verified-windows-111-rc5
+permissions:
+  contents: write
+concurrency: astra-windows-v111rc5-import
+jobs:
+  import:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the RC2 base and rebuild the RC5 installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "61794450fe7443d19d303a96501ecb35b71b3e2b30bfa02650b717d8676c19c7  files/SHA256SUMS.txt" | sha256sum --strict --check
+          curl -q --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 20 --max-time 540 https://github.com/Nikolay123d/astra-os/releases/download/v1.1.1-windows-rc2/AstraOS-1.1.1-rc2-Windows-x64.exe -o baseline.exe
+          python3 restore_artifact.py
+          cd files
+          echo "6b76b30cff02718211af362e34dd750e15869b75297041bdb4463892ff27742a  AstraOS-1.1.1-rc5-Windows-x64.exe" | sha256sum --strict --check
+          sha256sum --strict --check SHA256SUMS.txt
+          unzip -tq AstraOS-1.1.1-rc5-Windows-Source.zip
+          unzip -tq AstraOS-1.1.1-rc5-Windows-Evidence.zip
+          python3 - <<'PY'
+          from pathlib import Path
+          files = {f.name for f in Path(".").iterdir()}
+          inventory = {line.split("  ",1)[1] for line in Path("SHA256SUMS.txt").read_text("ascii").splitlines()}
+          if len(inventory)!=14 or files != inventory | {"SHA256SUMS.txt"}:
+              raise SystemExit("Unexpected release inventory")
+          PY
+      - name: Publish RC5 as a prerelease and compare release digests
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SRC: 'e067eee890f08a6d796592baf187135e12a17276'
+          TAG: v1.1.1-windows-rc5
+          EXE: AstraOS-1.1.1-rc5-Windows-x64.exe
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$SRC" --jq .sha)" = "$SRC"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq length)" = 0
+          cd files
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$SRC" --prerelease --latest=false --title 'Astra OS 1.1.1-rc5 · Windows x64 · Aurora · Проверочная версия' --notes-file CHANGELOG.md "$EXE" *.zip *.md rc5-*.png SHA256SUMS.txt
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets > ../result.json
+          python3 - <<'PY'
+          from pathlib import Path
+          import json,hashlib
+          result=json.loads(Path("../result.json").read_text("utf8"))
+          if result["isDraft"] or not result["isPrerelease"]:
+              raise SystemExit("Not a public prerelease")
+          assets={a["name"]:a for a in result["assets"]}
+          if set(assets)!={f.name for f in Path(".").iterdir()}:
+              raise SystemExit("GitHub inventory mismatch")
+          for name,asset in assets.items():
+              f=Path(name)
+              with f.open("rb") as h:
+                  digest="sha256:"+hashlib.file_digest(h,"sha256").hexdigest()
+              if asset["state"]!="uploaded" or asset["size"]!=f.stat().st_size or asset["digest"]!=digest:
+                  raise SystemExit("GitHub asset mismatch "+name)
+          print("GitHub prerelease verified",len(assets))
+          PY
