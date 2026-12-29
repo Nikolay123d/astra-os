@@ -27,10 +27,10 @@ globalThis.astraWake=(()=>{
  }
  function status(r){
    const state=r.state||"DISABLED";
-   const message=r.info||r.error||label[state];
+   const message=r.error||(r.transcribing?"Распознаю речь · "+r.engine:r.info||label[state]);
    globalThis.dispatchEvent(new CustomEvent("astra-mic",{detail:{
      state,mode:listening,level:r.level||0,vad:!!r.vad,sampleRate:r.sampleRate||0,
-     woken:!!r.woken,phrase:r.phrase||"",info:r.info||"",error:r.error||"",testing,
+     woken:!!r.woken,phrase:r.phrase||"",info:r.transcribing?message:r.info||"",error:r.error||"",testing,engine:r.engine||"",
      threshold:r.threshold??threshold((trial||remember).threshold)
    }}));
    $("ears").dataset.state=state;

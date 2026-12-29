@@ -4,6 +4,7 @@ The installer verifies all four pins and merges both wheels into folder/lib.
 Only the caller sends audio, as length-prefixed 16 kHz mono PCM16LE.
 """
 from functools import lru_cache
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -24,6 +25,27 @@ ASSETS = {
         "c4ae7a06bedc35b52f1278c2dbddd5d33758ae0573a11357bcf87577c8502574", 18346926),
 }
 MAX_FRAME = 45 * 16000 * 2
+VAD_SHA256 = "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31"
+
+
+def _speech_detector(sh):
+    """Run Silero inside the existing local Sherpa worker, never in the UI."""
+    root = Path(__file__).resolve().parent
+    for base in (root, Path(sys.executable).resolve().parent.parent, root.parent):
+        model = base / "silero_vad.onnx"
+        if model.is_file() and not model.is_symlink() and model.stat().st_size == 2204103:
+            if hashlib.sha256(model.read_bytes()).hexdigest() == VAD_SHA256:
+                break
+    else:
+        raise RuntimeError("Missing or damaged Silero VAD")
+    cfg = sh.VadModelConfig()
+    cfg.silero_vad.model = str(model)
+    cfg.silero_vad.threshold = .4
+    cfg.silero_vad.min_speech_duration = .14
+    cfg.silero_vad.min_silence_duration = .30
+    cfg.silero_vad.max_speech_duration = 17.
+    cfg.num_threads = 1
+    return sh.VoiceActivityDetector(cfg, buffer_size_in_seconds=46)
 
 
 @lru_cache(maxsize=1)
@@ -45,18 +67,36 @@ def _load(folder: Path):
     engine = sh.OfflineRecognizer.from_nemo_ctc(
         model=str(folder / "model.int8.onnx"), tokens=str(folder / "tokens.txt"),
         num_threads=2, sample_rate=16000, feature_dim=64, provider="cpu")
-    return engine, np, handle
+    return engine, np, handle, _speech_detector(sh)
 
 
 def decode(folder: Path, pcm: bytes) -> str:
     """An empty frame loads the recognizer. All audio stays in memory."""
     if len(pcm) > MAX_FRAME or len(pcm) % 2:
         raise ValueError("Invalid PCM frame")
-    engine, np, _handle = _load(Path(folder).resolve())
+    engine, np, _handle, vad = _load(Path(folder).resolve())
     if not pcm:
         return ""
+    samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768
+    peak = float(np.abs(samples).max())
+    if peak < .0012:
+        return ""
+    if peak < .1:
+        samples *= min(12., .1 / peak)
+    # VAD is a gate, not a crop. Preserve initial consonants, pauses and tails.
+    vad.reset()
+    try:
+        for i in range(0, len(samples), 512):
+            vad.accept_waveform(samples[i:i+512])
+            if not vad.empty():
+                break
+        vad.flush()
+        if vad.empty():
+            return ""
+    finally:
+        vad.reset()
     stream = engine.create_stream()
-    stream.accept_waveform(16000, np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768)
+    stream.accept_waveform(16000, samples)
     engine.decode_stream(stream)
     return stream.result.text.strip()
 

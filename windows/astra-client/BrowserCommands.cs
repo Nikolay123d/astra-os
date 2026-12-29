@@ -76,6 +76,18 @@ internal sealed partial class ChatWindow {
         return result;
     }
 
+    static readonly Dictionary<string,string> Known116=new Dictionary<string,string>{
+        {"Gemini","https://gemini.google.com/"},{"YouTube","https://www.youtube.com/"},
+        {"Chess.com","https://www.chess.com/"},{"ChatGPT","https://chatgpt.com/"},{"GitHub","https://github.com/"}
+    };
+    static bool AtSite116(string address,string target){
+        Uri actual;
+        if(!Uri.TryCreate(address,UriKind.Absolute,out actual))return false;
+        return actual.GetLeftPart(UriPartial.Authority).Equals(new Uri(target).GetLeftPart(UriPartial.Authority),StringComparison.OrdinalIgnoreCase);
+    }
+    static string TabTitle116(string title){
+        return String.Join(" ",(title??"").ToLowerInvariant().Replace('ё','е').Split((char[])null,StringSplitOptions.RemoveEmptyEntries));
+    }
     async Task Switch111(string action,string arg,int epoch){
         Guard111(epoch);
         InvalidatePlan();
@@ -96,8 +108,13 @@ internal sealed partial class ChatWindow {
                     throw new BrowserError("Такой вкладки нет. Уточни номер.","NEEDS_CLARIFICATION");
                 index=ordinal-1;
             }else if(action=="tab"){
-                var matched=tabs.Where(t=>t.CoreWebView2.DocumentTitle.IndexOf(arg,StringComparison.CurrentCultureIgnoreCase)>=0).ToArray();
-                if(matched.Length!=1)throw new BrowserError("Уточни название открытой вкладки.","NEEDS_CLARIFICATION");
+                var name=TabTitle116(arg);
+                if(name=="")throw new BrowserError("Уточни название вкладки.","NEEDS_CLARIFICATION");
+                var matched=tabs.Where(t=>Known116.ContainsKey(arg)&&AtSite116(t.CoreWebView2.Source,Known116[arg])).ToArray();
+                if(matched.Length==0)matched=tabs.Where(t=>TabTitle116(t.CoreWebView2.DocumentTitle)==name).ToArray();
+                if(matched.Length==0)matched=tabs.Where(t=>TabTitle116(t.CoreWebView2.DocumentTitle).Contains(name)).ToArray();
+                if(matched.Length==0)throw new BrowserError("Не нашла вкладку в окне Астры. Назови сайт или номер вкладки.","NEEDS_CLARIFICATION");
+                if(matched.Length!=1)throw new BrowserError("Нашла несколько вкладок. Уточни номер.","NEEDS_CLARIFICATION");
                 index=tabs.IndexOf(matched[0]);
             }else if(action=="video"){
                 index=tabs.IndexOf(media111);
@@ -141,11 +158,24 @@ internal sealed partial class ChatWindow {
         var core=page.CoreWebView2;
         if(LoginSite(core.Source)){Handoff();throw new BrowserError("Вход в аккаунт выполняешь ты.","PERMISSION_REQUIRED");}
         string url=null;
+        bool site=action=="site"||action=="siteNew";
+        if(site){
+            if(!Known116.TryGetValue(arg,out url))throw new BrowserError("Незнакомый сайт.","UNSUPPORTED");
+            string origin116=url;
+            var matches=tabs.Where(t=>AtSite116(t.CoreWebView2.Source,origin116)).ToArray();
+            if(action=="site"&&matches.Length>1)throw new BrowserError("Открыто несколько вкладок сайта. Уточни номер.","NEEDS_CLARIFICATION");
+            if(action=="site"&&matches.Length==1){
+                await Switch111("ordinal",(tabs.IndexOf(matches[0])+1).ToString(),epoch);
+                await Dom111(page.CoreWebView2,"inspect","",epoch);
+                if(!AtSite116(page.CoreWebView2.Source,url))throw new BrowserError("Вкладка успела измениться.");
+                return "Перешла на вкладку "+arg+".";
+            }
+        }
         if(action=="search"||action=="searchNew")url="https://www.google.com/search?q="+Uri.EscapeDataString(arg);
         else if(action=="navigate")url=arg;
         else if(action=="result"||action=="resultNew")url=(string)(await Dom111(core,action,arg,epoch))["link"];
         if(url!=null&&!Allowed(url))throw new BrowserError("Этот адрес не разрешён.");
-        if(action=="searchNew"||action=="resultNew"){await Switch111("new","",epoch);core=page.CoreWebView2;}
+        if(action=="searchNew"||action=="resultNew"||site){await Switch111("new","",epoch);core=page.CoreWebView2;}
         if(url!=null||action=="back"||action=="forward"||action=="refresh"){
             if((action=="back"&&!core.CanGoBack)||(action=="forward"&&!core.CanGoForward))throw new BrowserError("В этом направлении нет страниц.");
             var finish=new TaskCompletionSource<bool>();
@@ -160,6 +190,10 @@ internal sealed partial class ChatWindow {
                 if(await Task.WhenAny(finish.Task,Task.Delay(9000))!=finish.Task)throw new BrowserError("Не дождалась загрузки страницы. Проверь соединение.");
                 Guard111(epoch);
                 if(!finish.Task.Result||page.CoreWebView2!=core||!Allowed(core.Source))throw new BrowserError("Загрузка страницы не подтверждена.");
+                if(site){
+                    if(!AtSite116(core.Source,url)){Handoff();throw new BrowserError("Сайт перенаправил на другую страницу. Проверь её вручную.","PERMISSION_REQUIRED");}
+                    await Dom111(core,"inspect","",epoch);
+                }
                 if(action.StartsWith("search")){
                     var query=new Uri(core.Source).Query;
                     if(!query.TrimStart('?').Split('&').Any(s=>s.StartsWith("q=")&&Uri.UnescapeDataString(s.Substring(2).Replace("+"," "))==arg))

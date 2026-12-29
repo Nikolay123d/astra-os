@@ -97,3 +97,10 @@ body[data-theme=aurora] #chat #anchor{pointer-events:none}
  #asrDialog114 p,#asrDialog114>small,#asrStatus114{margin:7px 0}
  #asrDialog114 button,#asrDialog114 select{padding-block:6px}
 }
+
+#noise116{width:100%;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#noise116 label{flex:1;min-width:195px}
+#floor116{min-width:58px;flex:1;width:90px;accent-color:var(--cyan)}
+#floorLabel116{color:var(--cyan);font-size:14px;min-width:44px}
+#cal116{border:1px solid #6be6ea87;background:#063744ad;padding:7px 12px}
+#feedback112{min-height:26px}

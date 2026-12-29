@@ -220,9 +220,7 @@ $("remove").onclick=async()=>{
  const r=await rpc("remove",{provider:selected});if(r.error)return txt("count",r.error);
  config=r;delete values[selected];pendingKeys.delete(selected);$("key").value="";paint();
 };
-function reveal(){
- if($("modelDialog").open)$("modelDialog").close();
- $("gate").hidden=true;$("chat").hidden=false;active=true;place();render();
+function updateActive116(){
  const localOnly=config.mode==="local"||config.mode==="commands";
  $("active").replaceChildren(...(localOnly?[]:order.filter(n=>config.states[n]==="OK").map(n=>new Option(config.providers[n][0],n))));
  if(!$("active").length)$("active").add(new Option(config.mode==="commands"?"Команды":config.localName||"Локальная модель",""));
@@ -230,6 +228,11 @@ function reveal(){
  $("active").title=localOnly?"Для смены модели открой «Модели ИИ»":"Основной облачный провайдер";
  $("active").setAttribute("aria-label",$("active").title);
  txt("status",modeText());
+}
+function reveal(){
+ if($("modelDialog").open)$("modelDialog").close();
+ $("gate").hidden=true;$("chat").hidden=false;active=true;place();render();
+ updateActive116();
  restSoon();
  pollReminders();
  $("draft").focus();
@@ -459,8 +462,15 @@ function routeBrowser111(text){
    else if(working)$("stop").click();
    browserState111(route.state,route.message);return true;
  }
- if(!route.steps){browserState111(route.state,route.message);return true}
- if(!active||!full||!$("resume").hidden){browserState111("PERMISSION_REQUIRED","Для управления браузером включи «Полный доступ» и верни управление Астре.");return true}
+ if(!route.steps){
+  browserState111(route.state,route.message);
+  if(route.state==="NEEDS_CLARIFICATION"&&!working&&!talking&&listening==="talk")say(route.message);
+  return true
+ }
+ if(!active||!full||!$("resume").hidden){const msg=$("resume").hidden?"Для управления браузером включи «Полный доступ» в настройках доступа.":"Включён ручной вход. Верни управление Астре, когда закончишь.";
+  browserState111("PERMISSION_REQUIRED",msg);
+  if(!working&&!talking&&listening==="talk")say(msg);
+  return true}
  if(browserBusy111){notice("Ещё выполняю действие. Для отмены скажи «Стоп».");return true}
  if(route.steps.length>6){notice("Раздели команду на группы до шести действий.");return true}
  const signature=JSON.stringify(route.steps);
@@ -1033,10 +1043,22 @@ $("acceptHybrid").onclick=()=>{consentView(false);changeMode("hybrid")};
  }else if(config.mode==="cloud"){
   const saved=order.filter(p=>config.states[p]==="Сохранён");
   if(saved.length){
-   busyModels(true);txt("restoreMessage","Проверяю сохранённые ключи…");
-   await Promise.all(saved.map(test));busyModels(false);
-   if(saved.some(n=>config.states[n]==="OK"))await enter();
-   else txt("restoreMessage","Облако недоступно. Запусти локальную модель или проверь ключи.");
+   // The WebView and local skills are usable even if an endpoint is taking 18s.
+   await commandsOnly();
+   const initial=config;
+   notice("Проверяю подключение к облаку. Команды уже доступны.");
+   await Promise.all(saved.map(test));
+   if(config!==initial||config.mode!=="commands"||!$("gate").hidden||$("modelDialog").open||connecting||pendingKeys.size)return;
+   if(saved.some(n=>config.states[n]==="OK")){
+    if(working)return notice("Облако готово. Переключиться можно в разделе «Модели».");
+    const restored=await rpc("enter",{order});
+    if(restored.error)return notice(restored.error);
+    if(config===initial){
+     config=restored;updateActive116();
+     $("active").hidden=false;$("modelChoice112").hidden=true;
+     if(!browserBusy111&&!working)notice("")
+    }
+   }else notice("Облако недоступно. Команды работают. Модель можно выбрать в разделе «Модели».");
   }
  }
  if(!active&&!config.savedModel&&config.mode!=="cloud")await commandsOnly();

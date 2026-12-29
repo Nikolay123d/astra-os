@@ -14,7 +14,23 @@ import time
 from urllib.parse import urlsplit, parse_qs, quote_plus
 
 DOM=(Path(__file__).parent/"web/intent_dom.js").read_text("utf8")
-ACTIONS=set("open new next prev tab ordinal close refresh back forward video search searchNew navigate find result resultNew click color focus type top bottom up down play pause volume louder softer mute unmute fullscreen exitfull".split())
+ACTIONS=set("open new next prev tab ordinal close refresh back forward video search searchNew navigate site siteNew find result resultNew click color focus type top bottom up down play pause volume louder softer mute unmute fullscreen exitfull".split())
+SITES={"Gemini":"https://gemini.google.com/","YouTube":"https://www.youtube.com/",
+       "Chess.com":"https://www.chess.com/","ChatGPT":"https://chatgpt.com/","GitHub":"https://github.com/"}
+
+def same_site(url, expected):
+    a,b=urlsplit(url),urlsplit(expected)
+    return a.scheme==b.scheme and a.netloc.casefold()==b.netloc.casefold()
+
+def tab_matches(tabs,query):
+    if not query.strip():return []
+    def norm(text):return " ".join(text.casefold().replace("ё","е").split())
+    if query in SITES:
+        host=[r for r in tabs if same_site(r["url"],SITES[query])]
+        if host:return host
+    title=norm(query)
+    exact=[r for r in tabs if norm(r["title"])==title]
+    return exact or [r for r in tabs if title in norm(r["title"])]
 clients={}
 registry=threading.RLock()
 operation=threading.Lock()
@@ -167,9 +183,26 @@ class Browser:
     def run(self,action,arg):
         self.deadline=time.monotonic()+(35 if self.seq==0 else 13)
         tabs=self.tabs()
-        if action in ("new","open","searchNew") or (action in ("navigate","search") and not tabs):
+        destination=None
+        if action in ("site","siteNew"):
+            destination=SITES.get(arg)
+            if not destination:raise Stop("Незнакомый сайт.","UNSUPPORTED")
+            choices=[r for r in tabs if same_site(r["url"],destination)] if action=="site" else []
+            if len(choices)>1:raise Stop("Открыто несколько вкладок сайта. Уточни номер.","NEEDS_CLARIFICATION")
+            if choices:
+                tid=choices[0]["targetId"]
+                self.activate(tid)
+                self.evaluate(self.attach(tid),"inspect")
+                if not any(r["targetId"]==tid and same_site(r["url"],destination) for r in self.tabs()):
+                    raise Stop("Вкладка успела измениться.")
+                return "Перешла на вкладку "+arg+"."
+            tid=self.create()
+            action,arg="navigate",destination
+        elif action in ("new","open","searchNew") or (action in ("navigate","search") and not tabs):
             if action=="open" and tabs:
-                self.activate(tabs[0]["targetId"])
+                try:current=self.visible(tabs)
+                except Stop:current=tabs[0]
+                self.activate(current["targetId"])
                 return "Открыла выделенное окно браузера."
             tid=self.create()
             if action in ("new","open"):return "Открыла вкладку в выделенном окне."
@@ -186,8 +219,9 @@ class Browser:
                         raise Stop("Такой вкладки нет. Уточни номер.","NEEDS_CLARIFICATION")
                     dest=tabs[int(arg)-1]["targetId"]
                 elif action=="tab":
-                    matches=[r["targetId"] for r in tabs if arg.casefold() in r["title"].casefold()]
-                    if len(matches)!=1:raise Stop("Уточни название открытой вкладки.","NEEDS_CLARIFICATION")
+                    matches=[r["targetId"] for r in tab_matches(tabs,arg)]
+                    if not matches:raise Stop("Не нашла вкладку в окне Астры. Назови сайт или номер вкладки.","NEEDS_CLARIFICATION")
+                    if len(matches)!=1:raise Stop("Нашла несколько вкладок. Уточни номер.","NEEDS_CLARIFICATION")
                     dest=matches[0]
                 else:
                     if len(tabs)<2:raise Stop("Здесь одна вкладка.")
@@ -233,7 +267,11 @@ class Browser:
                     if frame.get("unreachableUrl"):raise Stop("Страница недоступна. Проверь соединение.")
                     if before.get("loaderId")==frame.get("loaderId") and before["url"]==frame["url"]:continue
                     if action.startswith("search") and parse_qs(urlsplit(frame["url"]).query).get("q")!=[arg]:continue
-                    if self.evaluate(sid,"inspect")["ready"]:return "Отправила запрос в поиск." if action.startswith("search") else "Проверила переход на страницу."
+                    info=self.evaluate(sid,"inspect")
+                    if info["ready"]:
+                        if destination and (not info["active"] or not same_site(frame["url"],destination)):
+                            raise Stop("Сайт перенаправил на другую страницу. Проверь её вручную.","PERMISSION_REQUIRED")
+                        return "Отправила запрос в поиск." if action.startswith("search") else "Проверила переход на страницу."
                 raise Stop("Не получила подтверждение загрузки.")
             result=self.evaluate(sid,action,arg)
             if action in ("play","fullscreen","exitfull"):
@@ -248,11 +286,13 @@ def action(home,a):
     name,op,arg=a.get("browser"),a.get("action"),a.get("arg","")
     if name not in ("chrome","opera") or op not in ACTIONS or not isinstance(arg,str) or len(arg)>240:
         return dict(state="UNSUPPORTED",message="Недоступная команда браузера.")
+    if op in ("site","siteNew") and arg not in SITES:
+        return dict(state="UNSUPPORTED",message="Незнакомый сайт.")
     if not operation.acquire(False):return dict(state="FAILED",message="Ещё выполняю предыдущее действие.")
     try:
         with registry:
             if name not in clients:
-                if op not in ("open","new","search","searchNew","navigate"):raise Stop("Сначала открой браузер через Астру.")
+                if op not in ("open","new","search","searchNew","navigate","site","siteNew"):raise Stop("Сначала открой браузер через Астру.")
                 clients[name]=Browser(home,name)
             engine=clients[name]
         text=engine.run(op,arg)

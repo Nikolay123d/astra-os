@@ -135,6 +135,7 @@ window.Aurora113=(()=>{
     const row=sessions.find(x=>x.id===sid),src=row?.messages.at(-1)?.sources?.[0];
     if(src)go(src.url);else notice("У последнего ответа нет проверенной ссылки.");return true
    }
+   if(window.AstraIntent?.parse(t))return routeBrowser111(t);
    const show=q.match(/^(?:покажи|выведи|открой)(?: мне)? во? (?:сво[её]м )?(?:встроенном )?браузере (.+)$/);
    if(show){
     if(!full||!$("resume").hidden){notice("Разреши управление браузером в настройках доступа.");return true}
@@ -149,7 +150,7 @@ window.Aurora113=(()=>{
 (function recognition114(){
  const models=[
   ['vosk','Vosk RU','Встроен · русский'],
-  ['giga','GigaAM v3 int8','Для русского · ≈ 240 МБ плюс зависимости'],
+  ['giga','GigaAM v3 int8','Русский · Silero VAD · 246 МБ с движком'],
   ['base','Whisper Base Q5_1','59,7 МБ · ниже нагрузка на процессор'],
   ['small','Whisper Small Q5_1','190,1 МБ · выше нагрузка на процессор']
  ];
@@ -165,7 +166,7 @@ window.Aurora113=(()=>{
  test.replaceWith(actions);actions.append(test,trigger);
  const header=node('div',''),title=node('h2','Распознавание речи');
  title.id='asrTitle114';header.append(title,node('button','Готово',()=>dialog.close()));
- const hint=node('p','Vosk слушает «Привет, Астра» и «Стоп». Для русской речи рекомендую GigaAM. Для трёх языков можно выбрать Whisper, который также перепроверяет пропущенные приветствия.');
+ const hint=node('p','Vosk слушает «Привет, Астра» и «Стоп». GigaAM распознаёт русскую речь, Silero отделяет её от шума. Для нескольких языков выбери Whisper.');
  const langLabel=node('label','Язык Whisper'),lang=node('select','');lang.id='asrLang114';
  for(const [code,label] of [['ru','Русский'],['uk','Українська'],['en','English']])lang.add(new Option(label,code));
  langLabel.append(lang);dialog.append(header,hint,langLabel);
@@ -183,7 +184,7 @@ window.Aurora113=(()=>{
  error.setAttribute('role','alert');progress.setAttribute('aria-label','Загрузка модели');
  const cancel=node('button','Отменить загрузку',()=>request('cancel',state.downloading));
  cancel.id='asrCancel114';
- dialog.append(status,progress,cancel,error,node('small','Бесплатная загрузка по кнопке. При первом выборе Whisper скачается и движок whisper.cpp (ещё 9,2 МБ). Модель включится автоматически. Звук остаётся на ПК. В облачном и гибридном режимах текст может передаваться API.'));
+ dialog.append(status,progress,cancel,error,node('small','При установке Windows можно сразу скачать GigaAM. Другие модели загружаются по кнопке. При первом выборе Whisper скачается и движок whisper.cpp (ещё 9,2 МБ). Модель включится автоматически. Звук остаётся на ПК. В облачном и гибридном режимах текст может передаваться API.'));
  document.body.append(dialog);
  const mb=n=>(n/1e6).toLocaleString('ru-RU',{maximumFractionDigits:1})+' МБ';
  let state=null,timer=0,epoch=0,busy=false,draft=false;

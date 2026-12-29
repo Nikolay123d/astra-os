@@ -153,6 +153,8 @@ class Decoder:
         self.segment=[]
         self.voiced_seconds=0.
         self.audio_epoch=None
+        self.parts=[]
+        self.spoken=0.
 
     def keyphrase(self,frames,*,split=False,strict=False):
         # A second recognizer shares the same acoustic model. Lazy allocation,
@@ -233,8 +235,8 @@ class Decoder:
             if self.audio_epoch!=epoch:
                 self.clear_audio()
                 self.audio_epoch=epoch
-            if not self.live:del self.segment[:-6]
-            if len(self.segment)<340:self.segment.append(data)
+            if not self.live:del self.segment[:-10]
+            if len(self.segment)<350:self.segment.append(data)
         else:self.clear_audio()
         if self.greeting and (self.listener.mode!="patrol" or self.listener.prefix_until<time.monotonic()):
             self.greeting=[]
@@ -263,6 +265,7 @@ class Decoder:
             self.live=True
             if self.segment:self.voiced_seconds+=dt
             self.gain+=(min(18,2200/rms)-self.gain)*min(1,dt*10)
+        if self.live:self.spoken+=dt
         self.elapsed+=dt
         self.silence=0 if voice else self.silence+dt
         gain=min(self.gain,30500/max(1,peak))
@@ -270,6 +273,23 @@ class Decoder:
             data=array("h",(round(n*gain) for n in pcm)).tobytes()
         accepted=self.lib.vosk_recognizer_accept_waveform(self.rec,data,len(data))
         if accepted<0:raise RuntimeError("decoder")
+        if self.segment and self.listener.asr.engine=="giga":
+            # Vosk sometimes splits a single sentence on a short hesitation.
+            # Its endpoints are hints only. Give GigaAM the intact, original
+            # audio including up to 500 ms before onset and the last syllable.
+            if accepted:
+                part=json.loads(self.lib.vosk_recognizer_result(self.rec)).get("text","")
+                if part and self.live:self.parts.append(part)
+            if self.live and (self.silence>=(.95 if self.listener.mode=="patrol" else .8) or self.spoken>=16):
+                last=json.loads(self.lib.vosk_recognizer_final_result(self.rec)).get("text","")
+                hint=self.confirm(" ".join(self.parts+[last]).strip())
+                result=self.listener.refine(hint,self.segment,self.voiced_seconds)
+                greeting=self.greeting
+                self.reset()
+                self.greeting=greeting
+                return result
+            if not self.live and self.elapsed>=8:self.reset()
+            return ""
         if accepted:
             text=json.loads(self.lib.vosk_recognizer_result(self.rec)).get("text","")
             self.elapsed=self.silence=0.
@@ -306,6 +326,8 @@ class Listener:
         self.lock=threading.RLock()
         self.asr=None
         self.alternate=None
+        self.queued=None
+        self.transcribing=False
         self.serial114=0
         self.process=None
         self.mode="off"
@@ -319,6 +341,7 @@ class Listener:
         self.device="default"
         self.previous=""
         self.sequence=0
+        self.last=time.monotonic()
         self.threshold=0
         self.tour=False
         self.trial=False
@@ -341,58 +364,102 @@ class Listener:
         self.model=lib.vosk_model_new(str(ROOT/"vosk-model-small-ru-0.22").encode())
         if not self.model:raise OSError()
     def refine(self,raw,frames,voiced=0.):
-        # The fast Vosk path always handles stop, the wake phrase and tour.
-        # Only one local retry may run, never stall the device capture thread.
+        # Vosk remains the wake and interrupt path. In conversation GigaAM
+        # transcribes an entire utterance, even when Vosk did not decode it.
         if not frames or not self.asr or self.asr.engine=="vosk":return raw
         text=clean(raw)
         now=time.monotonic()
         with self.lock:
             if self.mode=="off" or self.tour or self.speaking or self.processing or self.muted:return raw
-            if STOP.fullmatch(text) or OFF.fullmatch(text) or PATROL.fullmatch(text) or WAKE.match(text):
-                self.serial114+=1
-                return raw
             waiting=self.mode=="patrol"
-            if not waiting and re.fullmatch(
+            giga=self.asr.engine=="giga"
+            split=waiting and self.prefix_until>now
+            hint=("привет "+text if split and not WAKE.match(text) else text)
+            wake=WAKE.match(hint)
+            immediate=STOP.fullmatch(text) or OFF.fullmatch(text) or PATROL.fullmatch(text)
+            if immediate or (wake and (not giga or not hint[wake.end():].strip())):
+                self.serial114+=1
+                self.queued=None
+                return raw
+            if not giga and not waiting and re.fullmatch(
                 r"(?:астра )?(?:(?:открой|запусти) (?:браузер|хром|оперу|новую вкладку)|"
                 r"останови обучение|обнови страницу|вернись в чат|закрой вкладку|"
                 r"поставь на паузу|сделай погромче|на весь экран|выключи звук|верни звук)",text):
-                # Don't turn a reliable, locally recognised control into
-                # approximate dictation, or add a second model's latency.
                 self.serial114+=1
                 return raw
             if waiting:
-                if OTHER.match(text) or self.prefix_until>now or re.fullmatch(HI,text):return raw
-                # A weak model must not trigger on an arbitrary TV sentence.
-                if not re.match(r"^(?:(?:ну|а|эй) )?(?:прив[еи]т|привед|ривет|при вет|приве|прывет)\b",text):return raw
-            # Vosk RU can leave a non-Russian utterance blank. Require sustained
-            # speech and an active conversation, never wake from silence.
-            if len(frames)<7 or (not text and (self.mode!="talk" or voiced<.35)):return raw
-            if self.alternate and self.alternate.is_alive():
-                self.serial114+=1
-                return raw
-            self.serial114+=1
+                if OTHER.match(hint) or re.fullmatch(HI,text):return raw
+                if not giga and split:return raw
+                # No continuous background dictation. Recheck a missed greeting
+                # or a sustained speech segment that produced no Vosk words.
+                if hint and not re.match(r"^(?:(?:ну|а|эй|да) )?(?:прив[еи]т|привед|ривет|при вет|приве|прывет)\b",hint):return raw
+            if len(frames)<7 or (not text and (voiced<.35 or (waiting and not giga))):return raw
             state=(self.generation,self.mode,self.asr.epoch,self.serial114)
-            pcm=b"".join(frames)
-            def process():
-                try:line=self.asr.transcribe(pcm,"ru" if waiting else None)
-                except Exception:line=""
-                with self.lock:
-                    if state!=(self.generation,self.mode,self.asr.epoch,self.serial114) or self.stop.is_set():return
-                    if self.muted or self.pending or self.speaking or self.processing or self.tour or time.monotonic()-self.last>18:return
-                    if waiting:
-                        # Two independent greetings are required. On an uncertain
-                        # name activate only, never dispatch an inferred command.
-                        if not OTHER.match(text) and re.match(HI+r" (?:астра|астро|аста|острая|остра|astra)(?= |$)",clean(line)):
-                            self._hear("привет астра",time.monotonic())
-                    else:
-                        self._hear(line or raw,time.monotonic())
-            self.alternate=threading.Thread(target=process,daemon=True)
+            job=(state,b"".join(frames),hint,split,giga)
+            if self.transcribing:
+                # A cold CPU start can outlast the next phrase. Keep at most
+                # one follow-up, and never run an unverified Vosk guess.
+                if self.queued is None:self.queued=job
+                return ""
+            self.transcribing=True
+            self.alternate=threading.Thread(target=self._decode_jobs,args=(job,),daemon=True)
             self.alternate.start()
         return ""
+
+    def _decode_jobs(self,job):
+        try:
+            while job:
+                state,pcm,hint,split,giga=job
+                waiting=state[1]=="patrol"
+                try:
+                    line=clean(self.asr.transcribe(pcm,"ru" if waiting else None))
+                    failed=getattr(self.asr,"last_decode_failed",False)
+                except Exception:
+                    line="";failed=True
+                with self.lock:
+                    current=(self.generation,self.mode,self.asr.epoch,self.serial114)
+                    valid=(current==state and not self.stop.is_set() and not self.muted and
+                           not self.pending and not self.speaking and not self.processing and
+                           not self.tour and time.monotonic()-self.last<=18)
+                    if valid:
+                        if not giga or failed:
+                            # A failed engine is distinct from a Silero rejection.
+                            result=hint if failed else (line or hint)
+                            if waiting and not failed:
+                                result="привет астра" if re.match(HI+r" (?:астра|астро|аста|острая|остра|astra)(?= |$)",line) else ""
+                        else:
+                            result=self._giga_result(line,hint,waiting,split)
+                        if result:self._hear(result,time.monotonic())
+                    job,self.queued=self.queued,None
+                    if not valid or self.pending or self.mode!=state[1]:job=None
+                    if job is None:
+                        self.transcribing=False
+                        return
+        finally:
+            with self.lock:
+                if self.alternate is threading.current_thread():
+                    self.transcribing=False
+                    self.queued=None
+
+    @staticmethod
+    def _giga_result(line,hint,waiting,split):
+        if not line:return ""
+        if split and not WAKE.match(line):line="привет "+line
+        if OTHER.match(line):return "" if waiting else line
+        if WAKE.match(hint):
+            # GigaAM occasionally spells the name «Аста». Only tolerate such
+            # variants when Vosk has already verified the activation phrase.
+            greeting=re.match(HI+r" (?:астра|astra|аста|астро|острая|остра|астре|астру)(?= |$)",line)
+            if greeting:return ("привет астра "+line[greeting.end():].strip()).strip()
+            if waiting:return "привет астра"
+        if waiting and not re.match(HI+r" (?:астра|astra)(?= |$)",line):return ""
+        return line
 
     def _hear(self,raw,now):
         text=clean(raw)
         if not text:return
+        # A clipped pause sometimes joins the name and the stop instruction.
+        if re.fullmatch(r"(?:астр[ао]|astra) ?стопп?",text):text="астра стоп"
         if (self.processing or self.speaking or self.tour) and text in ("астра столб","астра стопп"):text="астра стоп"
         # Vosk sometimes drops the leading consonant in the single word "стоп".
         if self.tour and text in ("топ","астра топ"):text="стоп"
@@ -444,7 +511,7 @@ class Listener:
                         self.state="ready"
                         self.failures=0
                         paused=self.muted or now<self.until or bool(self.pending) or (self.mode=="patrol" and self.speaking and not self.tour)
-                        token=(self.generation,paused)
+                        token=(self.generation,paused,getattr(self.asr,"epoch",0))
                         priority=self.processing or self.speaking or self.tour
                     if token!=current:
                         recognizer.reset()
@@ -452,7 +519,7 @@ class Listener:
                     if not paused:
                         text=recognizer.feed(data,priority)
                         with self.lock:
-                            if not stop.is_set() and token[0]==self.generation and not self.muted:
+                            if not stop.is_set() and token[0]==self.generation and token[2]==getattr(self.asr,"epoch",0) and not self.muted:
                                 self.level=recognizer.level
                                 self.vad=recognizer.live and recognizer.silence<.25
                                 self._hear(text,time.monotonic())
@@ -524,6 +591,7 @@ class Listener:
             approved=a.get("approved") is True
             auto=action=="patrol" and cfg.get("auto") is True and a.get("auto") is True
             if not approved and not auto:return dict(mode="off",error="Подключи микрофон в настройках.")
+            if self.asr and hasattr(self.asr,"warmup"):self.asr.warmup()
         echo=a.get("echo")
         return self.control(action,bool(a.get("muted")),speaking=bool(a.get("speaking")),
                             processing=bool(a.get("processing")),echo=echo if isinstance(echo,list) else bool(echo),
@@ -547,6 +615,8 @@ class Listener:
             self.muted,self.processing,self.speaking,self.echo=muted,processing,speaking,echo
             if action=="off":
                 self.stop.set()
+                self.queued=None
+                self.serial114+=1
                 self.mode="off"
                 self.pending=self.message=""
                 self.state="off"
@@ -572,4 +642,6 @@ class Listener:
             phrase,self.pending=self.pending,""
             woken,self.woken=self.woken,False
             return dict(mode=self.mode,state=self.status(),phrase=phrase,woken=woken,info=self.message,
+                        engine={"giga":"GigaAM","vosk":"Vosk"}.get(getattr(self.asr,"engine","vosk"),"Whisper"),
+                        transcribing=self.transcribing and self.mode!="off" and not self.speaking,
                         level=self.level,vad=self.vad and self.level>0,sampleRate=RATE,expired=self.expired,threshold=self.threshold)

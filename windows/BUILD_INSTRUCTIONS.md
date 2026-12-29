@@ -1,47 +1,24 @@
-# Astra OS 1.1.1-rc5 для Windows x64
+# Astra OS Aurora для Windows x64 · 1.1.1-rc6
 
-## Условия и исходники
+Рабочий каталог в архиве исходников — `windows/astra-client`. Нужны Windows x64, Python 3.14, Node.js, компилятор C# из .NET Framework 4 и WebView2 для проверки. Сборка использует проверенные библиотеки из [публичного RC5](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.1-windows-rc5) и отдельный шахматный пакет. Сборка не воспроизводит все сторонние бинарники из исходного кода.
 
-Работайте в отдельной копии исходников Windows из каталога `agent-chat/astra-client` или корня соответствующего архива. Нужны Python 3.11+ x64, Node.js, компилятор Microsoft .NET Framework 4.x x64 и зависимости обработки публичной 3D-сцены из исходной сборки. Сохраните каталоги `out/win110/src`, `out/win110/core/web`, исходные ассеты и права авторов из `web/ASTRA-CREDITS.txt` итогового клиента. Оригинальный звук берётся из `out/win113/music.wav`. Модели GigaAM и Whisper, их бинарные библиотеки, файлы профиля и ключи в установщик не входят. Компоненты распознавания загружает приложение по запросу.
-
-Скрипт по умолчанию использует `dist/AstraOS-1.1.1-rc3-Windows-x64.exe` с SHA-256 `5cec8610f236eb29fcf3acd35a1d9b1eed6ac95e253b7dc086903f2b90b0f25d`. Релиз RC3 на GitHub оставлен черновиком. Для восстановления без доступа к черновику возьмите публичный [RC2](https://github.com/Nikolay123d/astra-os/releases/download/v1.1.1-windows-rc2/AstraOS-1.1.1-rc2-Windows-x64.exe) и отдельную копию [исходников дельты](https://github.com/Nikolay123d/astra-os/tree/722103125c6af277cb658129f97471a0cf654975) из ветки `import/verified-windows-111-rc3`. В отдельном каталоге сохраните RC2 под именем `baseline.exe` рядом с `restore_artifact.py`, `updated.bin` и `ranges.json`. Создайте пустую подпапку `files`. Запустите `python -B -X utf8 restore_artifact.py` из этого каталога без оптимизации Python и проверьте SHA-256 полученного `files/AstraOS-1.1.1-rc3-Windows-x64.exe`. Скрипты упаковки RC5 требуют совпадения закреплённого хеша всего RC3.
-
-В свежих исходниках без WebView2 bootstrap и архива шахмат перед сборкой используйте следующую команду. Замените пути на свои и сохраните EXE до завершения упаковки.
+Скачайте RC5 и AstraOS-1.1.0-Chess.zip. Укажите их пути в команде ниже. Не кладите новый установщик под тем же именем. Для WebView2, голоса и движков действуют отдельные лицензии из каталогов licenses и vendor.
 
 ```powershell
-python -B -X utf8 restore115.py --installer C:\BuildInput\AstraOS-1.1.1-rc3-Windows-x64.exe --sha256 5cec8610f236eb29fcf3acd35a1d9b1eed6ac95e253b7dc086903f2b90b0f25d --chess C:\BuildInput\AstraOS-1.1.0-Chess.zip
+python -B -X utf8 restore116.py --installer C:\BuildInput\AstraOS-1.1.1-rc5-Windows-x64.exe --sha256 6b76b30cff02718211af362e34dd750e15869b75297041bdb4463892ff27742a --chess C:\BuildInput\AstraOS-1.1.0-Chess.zip
+python -B -X utf8 pack116.py --stage
+node tests116/startup.cjs
+node test_intent116.js
+python -B -X utf8 verify116.py
+python -B -X utf8 test_frames116.py
+out\win116\release\runtime\python.exe -B -I -X utf8 test_research116.py --live
+python -B -X utf8 pack116.py --pack --setup
+$exe = 'dist\AstraOS-1.1.1-rc6-Windows-x64.exe'
+$sha = (Get-FileHash $exe -Algorithm SHA256).Hash
+python -B -X utf8 restore116.py --installer $exe --sha256 $sha --check-only --chess C:\BuildInput\AstraOS-1.1.0-Chess.zip --report out\win116\stream-check.json
+Start-Process -FilePath $exe -ArgumentList '--verify' -PassThru -Wait
 ```
 
-Этот режим читает EXE без запуска, проверяет манифест и компоненты, сохраняет WebView2 bootstrap и шахматный архив. Вместо RC3 можно указать ранее проверенный RC5 вне выходного каталога со своим доверенным SHA-256. Файл `out/win115/base.json` хранит локальный путь к исходному EXE и исключается из публикации. В свежей копии без готового каталога RC3 нужен запас места под извлечённые библиотеки и итоговый EXE.
+Тесты GigaAM требуют отдельной загрузки в `out/win116/retest` через `asr114.Manager` с действием download, engine giga и языком ru. Передайте этот каталог как home. После готовности пакета выполните на встроенном Python из release/runtime скрипты `test_pipeline116.py`, `test_asr116.py --stage` и `test_install116.py`. Не используйте личный профиль в тестах.
 
-## Сборка
-
-```powershell
-python -B -X utf8 pack115.py --stage
-if ($LASTEXITCODE) { throw 'Ошибка подготовки клиента' }
-python -B -X utf8 verify115.py
-if ($LASTEXITCODE) { throw 'Ошибка проверки интерфейса' }
-python -B -X utf8 pack115.py --pack --setup
-if ($LASTEXITCODE) { throw 'Ошибка упаковки' }
-```
-
-При наличии проверенной сборки RC3 на том же томе NTFS только неизменяемые файлы в `speech`, `speech-libs`, `engine`, `PIL` и `vosk-model-small-ru-0.22` могут быть жёсткими ссылками. Размер и SHA-256 должны совпасть. Не изменяйте содержимое этих файлов вручную в обоих каталогах. Компиляция и преобразование интерфейса затрагивают только отдельные файлы RC5. При смене сторонних зависимостей используйте новую изолированную сборку с обновлённым перечнем ресурсов.
-
-`--pack` создаёт `out/win115/manifest.tsv` и `package.json` со счётчиками повторно использованных файлов. Вместо промежуточного core.zip скрипт измеряет поток ZIP и вычисляет SHA-256. Для совпадающих SHA-256 и размеров он читает уже сжатые данные проверенного EXE. Новые и изменённые файлы сжимаются отдельно. При `--setup` тот же поток записывается сразу в установщик, размер и SHA-256 сверяются повторно. Готовый EXE появляется в `dist` после записи во временный файл на том же томе. Существующий выпуск защищён от перезаписи.
-
-## Контроль при малом остатке места
-
-Для проверки содержимого без извлечения установщика достаточно доступа к EXE и шахматному ZIP. Команда ниже сохраняет только небольшой JSON. Для независимого контроля доставки возьмите значение SHA-256 из доверенной записи релиза.
-
-```powershell
-$exe = 'dist/AstraOS-1.1.1-rc5-Windows-x64.exe'
-$sha = ((Get-Content -LiteralPath ($exe + '.sha256') -Raw).Trim() -split '\s+')[0]
-python -B -X utf8 restore115.py --check-only --installer $exe --sha256 $sha --chess dist/AstraOS-1.1.0-Chess.zip --report out/win114/stream-check115.json
-if ($LASTEXITCODE) { throw 'Ошибка контроля компонентов' }
-```
-
-Проверяются весь EXE, версия, встроенные музыка, WebView2 и ZIP, закреплённые хеши, состав, размер, CRC-32 и SHA-256 каждого файла основного пакета и шахмат. Результат с `executed: false` и `installed: false` означает проверку данных. Для выпуска отдельно требуются запуск установщика на Windows со свободным местом под распаковку, проверка обновления, сохранности профиля, произнесённой речи и отката. Этот документ описывает процедуру и не подтверждает прохождение тестов.
-
-## Регрессия первого кадра
-
-После подготовки каталога out/win114/release с версией 1.1.1-rc5 запустите python -B -X utf8 test_frames115.py. Проверяются 45 сценариев команд и 37 сценариев темпа. Для проверки всей цепочки установите GigaAM в изолированный профиль out/win115/retest через asr114.Manager. С комплектным out/win114/release/runtime/python.exe выполните test_pipeline115.py и test_giga115.py с ключами -B -I -X utf8. Они используют синтетические записи и не открывают микрофон. Передайте отдельный путь для результатов проверки пакета в существующую папку.
+Состояние и файлы весов лежат в профиле Windows отдельно от приложения. Установщик работает для текущего пользователя. При обновлении закройте клиент. Сохраните локальную резервную копию профиля в том же аккаунте Windows. Для отката используйте предыдущий проверенный EXE и резервную копию, не удаляйте каталог Profile. Не публикуйте пользовательский профиль, тестовые ключи, файлы журналов со сведениями об аккаунте и каталоги WebView2.

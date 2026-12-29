@@ -29,23 +29,41 @@ const table=[
  ["fullscreen",/^(?:(?:разверни|открой|включи|сделай)(?: видео| фильм| ролик)? )?(?:(?:на|во) (?:весь|полный) экран|полноэкранный режим)$/u],
  ["exitfull",/^(?:выйди из (?:полноэкранного режима|полного экрана)|отключи полноэкранный режим|сверни видео)$/u]
 ];
-const names="(?:google chrome|гугл хром|chrome|хром[ае]?|опера|оперу|опере|opera|встроенный браузер|встроенном браузере|webview2|браузер астры)";
+const names="(?:google chrome|гугл хром[ае]?|chrome|хром[ае]?|опер[аеуы]|opera|встроенный браузер|(?:сво[её]м )?встроенном браузере(?: сво[её]м)?|webview2|браузер астры)";
+// The site action takes a closed identifier. Browser hosts resolve their own
+// allowlist and only reuse tabs belonging to the matching HTTPS origin.
+const aliases=[
+ ["Gemini",/^(?:нейросеть )?(?:google |гугл )?(?:дж[еэ]м(?:и|е)?ни|[джг]емини|джимини|джемин|дjмини|джэмини|[gj][ea]mini?|жемини|геминай|джеминай)(?: от google)?$/iu],
+ ["YouTube",/^(?:youtube|ют[уь]б(?:е|а)?|ютьюб|ю туб)$/iu],
+ ["Chess.com",/^(?:chess\.?com|чес(?:с)?[ .-]?ком|шахмат(?:ы|ами)(?:[. ]+че[eе]sкоm)?|че[eе]sкоm)$/iu],
+ ["ChatGPT",/^(?:chat ?gpt|чат ?(?:джи пи ти|гпт|gpt))$/iu],
+ ["GitHub",/^(?:github|гитхаб)$/iu]
+];
+function siteFor(label){
+ const val=label.replace(/^[«"“]|[»"”]$/g,"").trim();
+ return aliases.find(([,re])=>re.test(val))?.[0];
+}
+const clarifyBrowser=()=>clarify("Уточни команду, например «В Опере найди фильмы ужасов» или «Перейди на вкладку Джемини».");
 function part(input){
- let raw=normalize(input).replace(/^(открой|найди|покажи) мне /iu,"$1 "),browser="",m;
+ let raw=normalize(input).replace(/^(?:открывай|открыть|откроешь|открои|откройте|открий|відкрий|open) /iu,"Открой ")
+   .replace(/^(?:запускай|запустить) /iu,"Запусти ")
+   .replace(/^(открой|найди|покажи|включи|запусти) мне /iu,"$1 "),browser="",m;
  let label=raw.match(new RegExp("^(?:открой|запусти|покажи|включи|открыть)(?: браузер)? ("+names+")$","iu"));
  if(label||/^(?:открой|запусти|покажи|включи|открыть) браузер$/iu.test(raw)){
   return {action:"open",browser:label?target(label[1]):"webview"};
  }
- raw=raw.replace(new RegExp("^(?:в |во )(?:браузере )?("+names+")[, ]+","iu"),(_,s)=>{browser=target(s);return ""})
-   .replace(new RegExp("[,. ]+(?:в |во )(?:браузере )?("+names+")$","iu"),(_,s)=>{browser=target(s);return ""});
+ raw=raw.replace(new RegExp("^(?:в |во )(?:браузере )?("+names+")[,.: ]+","iu"),(_,s)=>{browser=target(s);return ""})
+   .replace(new RegExp("^(открой|перейди|переключись|найди|введи|поищи|включи|напиши|пропиши) во? (?:браузере )?("+names+")[, ]+","iu"),(_,verb,b)=>{browser=target(b);return verb+" "})
+   .replace(new RegExp("[,. ]+(?:в |во )(?:браузере )?("+names+")$","iu"),(_,s)=>{browser=target(s);return ""})
+   .replace(/[, ]+пожалуйста$/iu,"").replace(/^открывай /iu,"Открой ")
+   .replace(/^переключи на /iu,"Переключись на ")
+   .replace(/^(?:вкладка новая|создать вкладку|новую вкладку)$/iu,"Новая вкладка");
+ if(browser&&/^открой браузер$/iu.test(raw))return {action:"open",browser};
  const s=raw.toLowerCase().replace(/ё/g,"е");
  const op=(action,arg="")=>({action,arg,browser});
  if((m=s.match(/^(?:(?:открой|покажи|выбери|активируй|перейди (?:на|к)|переключись на) )?(?:(перв|втор|трет|четверт|пят|шест|седьм|восьм|девят|десят|одиннадцат|двенадцат)(?:ая|ую|ей|ой|ья|ью|ьей) вкладк(?:а|у|е)|(?:вкладк(?:а|у|е) (?:номер |№ ?)?(\d{1,2})|(\d{1,2})(?:-ю|-ую|-я)? вкладк(?:а|у|е)))$/u))){
    const ordinal=m[2]||m[3]||["перв","втор","трет","четверт","пят","шест","седьм","восьм","девят","десят","одиннадцат","двенадцат"].indexOf(m[1])+1;
    return +ordinal>=1&&+ordinal<=12?op("ordinal",String(ordinal)):clarify("Уточни номер вкладки от 1 до 12.");
- }
- if((m=s.match(/^(?:переключись|переключи|перейди|открой|покажи)(?: на)? (?:вкладку (?:с )?)?(.+?) вкладку$/u))){
-   if(/^(?:джемини|джемни|жемини|jamini|gemini|jemin)$/.test(m[1]))return op("tab","Gemini");
  }
  if(/^(?:продолжи|продолжай)$/.test(s))return op("play");
  if(/^(?:включи|запусти|начни|возобнови)$/.test(s))return clarify("Что включить?");
@@ -60,6 +78,21 @@ function part(input){
     if((kind!=="find"&&sensitive.test(value))||kind==="click"&&/подтверд|удалить|отправить|регистрац|sign.?in|submit|checkout|buy|delete/iu.test(value)||/[\x00-\x1f|]/.test(value))return unsupported("Это действие оставляю тебе. Не передавай секреты.");
     return op(kind,value);
  };
+ if((m=raw.match(/^(?:открой|запусти|включи)(?: (?:новую )?вкладку(?: в браузере)?(?: с)?| в новой вкладке)? (.+?)(?: вкладку| в новой вкладке)?$/iu))){
+    const known=siteFor(m[1]);
+    if(known&&(browser||/вкладк/iu.test(raw)||!/^шахмат/iu.test(m[1])))return op(/нов(?:ой|ую) вкладк/iu.test(raw)?"siteNew":"site",known);
+ }
+ if((m=raw.match(/^(?:введи|напиши|пропиши|набери|впиши|напечатай|забей|поищи|найди) (?:в |на )(адресной строке|адресную строку|строке поиска|строку поиска|новой вкладке|текущей вкладке|открытой вкладке|поисковике|поисковую строку) (.+)$/iu))){
+    return arg(/^новой/iu.test(m[1])?"searchNew":"search",m[2].replace(/[, ]+и (?:отправь|нажми (?:enter|энтер))$/iu,""));
+ }
+ if((m=raw.match(/^(?:пропиши|загугли|найди|включи|поищи) (.+?) в (новой|текущей|открытой) вкладке$/iu)))return arg(/^новой/iu.test(m[2])?"searchNew":"search",m[1]);
+ if((m=raw.match(/^(?:включи|открой|поставь|покажи|пропиши) ((?:новые? |новый |современный )?(?:фильм[ы]?|триллер[ы]?|комеди[юи]|ужастик[и]?|сериал[ы]?)(?: .+)?)$/iu)))return arg("search",m[1]);
+ if((m=raw.match(/^(?:открой|найди|переключись на|перейди на|перейди к|покажи|активируй|выбери|вернись на|переключи) (?:вкладк[уе] (?:с )?(.+)|(.+?) вкладку)$/iu))){
+   const label=(m[1]||m[2]).trim();
+   if(/^(?:нужную|текущую|активную|эту|новую|номер)$/iu.test(label))return clarify("Уточни название или номер вкладки.");
+   return arg("tab",siteFor(label)||label);
+ }
+ if((m=raw.match(/^(?:переключись на|перейди на|вернись на) (.+)$/iu))&&siteFor(m[1]))return op("tab",siteFor(m[1]));
  if((m=raw.match(/^(?:найди|поищи|покажи) на (?:этой )?странице (?:слово |текст |фразу )?(.+)$/iu)))return arg("find",m[1]);
  if((m=raw.match(/^(?:нажми|кликни)(?: на)? (?:кнопку|фильтр) (.+)$/iu)))return arg("click",m[1]);
  if((m=raw.match(/^(?:введи|напечатай|впиши|вставь|напиши)(?: в (?:поле поиска|поисковую строку|поле))? (?:текст )?(.+)$/iu)))return arg("type",m[1]);
@@ -67,13 +100,22 @@ function part(input){
  if((m=raw.match(/^(?:открой|перейди на) (?:сайт )?([a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:\/[^\s]*)?)$/iu)))return arg("navigate","https://"+m[1]);
  if((m=raw.match(/^(?:найди|поищи|отыщи|загугли|запусти поиск)(?: в браузере| в интернете| в сети| в гугле)? (.+)$/iu)))return arg("search",m[1]);
  if((m=raw.match(/^(?:включи|открой) в новой вкладке (.+)$/iu)))return arg("searchNew",m[1]);
- if((m=raw.match(/^(?:перейди на|переключись на|переключи на|открой|покажи) вкладку (?:с )?(.+)$/iu)))return arg("tab",m[1].replace(/^(?:джемини|джемни|жемини|jamini|jemin)$/iu,"Gemini"));
  if(/^(?:найди|открой|поищи|переключись|введи|напиши|прокрути|перейди|нажми|закрой|выбери|нажми кнопку|открой вкладку|открой результат поиска в|перейди на вкладку|громкость|сделай громкость|найди на странице|покажи вкладку|запусти поиск|введи текст)(?: (?:это|там|сюда|что-нибудь|ту кнопку|эту кнопку|сюда текст|кнопку|страницу|туда|вкладку))?$/u.test(s))return clarify("Уточни вкладку, кнопку или запрос.");
  return null;
 }
 function target(name){return /chrome|хром/iu.test(name)?"chrome":/опер|opera/iu.test(name)?"opera":"webview"}
 function parse(text){
- const raw=normalize(text);
+ let raw=normalize(text);
+ raw=normalize(raw.replace(/^что ты умеешь(?: делать)?[?.,! ]+(?=можешь (?:открыть|откроешь|открой|запустить) )/iu,""));
+ if(/(?:^|[\s,])не (?:отправляй|ищи|запускай|открывай|переходи|нажимай)(?:$|[\s,])/iu.test(raw))return stop("Действие отменено.");
+ if(/^(?:запускай|запусти|начни) поиск$/iu.test(raw))return clarify("Что найти? Назови поисковый запрос.");
+ raw=raw.replace(/^(открой (?:браузер(?: опера| opera| chrome)?|оперу|хром|opera|chrome))[, ]+и? ?в новой вкладке (?:напиши|пропиши|введи|поищи|найди) /iu,"$1 и найди в новой вкладке ")
+   .replace(/^в новой вкладке (?:напиши|пропиши|введи|поищи|найди) /iu,"Найди в новой вкладке ");
+ // Keep uncertain browser dictation local. Never interpret a jumble of fragments
+ // as an instruction to type into an arbitrary existing page.
+ if(/(?:пиши|пропиши|введи|напиши) .+ в открыто[ею] вкладке .+/iu.test(raw))return clarifyBrowser();
+ const tail=raw.match(/^((?:современн\S* |нов\S* )?(?:триллер|фильм|сериал|комеди[яю])(?: [^,.!?]{1,60})?)[, ]+и открой (?:его|е[её])(?: пожалуйста)? (во? (?:браузере )?.+)$/iu);
+ if(tail&&new RegExp("^во? (?:браузере )?"+names+"$","iu").test(tail[2]))raw="Найди "+tail[1]+" "+tail[2];
  if(/^(?:стоп|отмена|остановись|останови выполнение|отмени команду|отмени действие|прекрати выполнение)$/iu.test(raw))return stop("Остановила выполнение.");
  if(/^(?:не |никогда не |не надо |не нужно |не смей |отмени |без )/iu.test(raw)&&/(?:откр|включ|найд|наж|введ|ввод|запус|закр|перей|переход|продолж|поис|проигр|прокру|перекл)/iu.test(raw))return stop("Действие отменено.");
  if(/^(?:открой|перейди|нажми|введи|закрой|запусти|включи|найди)/iu.test(raw)&&/(?:пароль|капч|банковск|подтверди покупку|оплати|войти в аккаунт|javascript:|file:|powershell|cmd\.exe)/iu.test(raw))return unsupported("Это действие оставляю тебе.");
@@ -87,9 +129,19 @@ function parse(text){
  const steps=[];
  for(let s of split){
    if(steps.at(-1)?.action==="new")s=s.replace(/^(?:пропиши|напиши|введи) /iu,"Найди ");
+   if(steps.at(-1)?.action==="next")s=s.replace(/^пропиши /iu,"Найди ");
    const step=part(s);
-   if(!step)return steps.length?clarify("Уточни вторую часть команды. Ничего не выполняла."):null;
+   if(!step){
+     if(steps.length)return clarify("Уточни вторую часть команды. Ничего не выполняла.");
+     if(/^(?:откро|откры|пере[йи]|переключ|запуст|нажми|введи|пропиши|пиши |включи|в опере|в браузере|в chrome|в opera|нов(?:ая|ую) вкладк).*(?:браузер|вкладк|адресн\S* строк|опер[еуа]|chrome|opera)/iu.test(raw))return clarifyBrowser();
+     if(/(?:браузер|вкладк)/iu.test(raw)&&/(?:\bopera\b|опера[.,]|встроенн\S* браузер[ыау]|пиши |[.,]\s*открывай )/iu.test(raw))return clarifyBrowser();
+     return null;
+   }
    if(step.state)return step;
+   if(steps.at(-1)?.action==="new"&&step.action==="site"){
+     const blank=steps.pop();step.browser=step.browser||blank.browser;step.action="siteNew";
+   }
+   if(steps.length&&step.browser&&!steps.at(-1).browser&&["new","next","prev","ordinal","tab"].includes(steps.at(-1).action))steps.at(-1).browser=step.browser;
    steps.push(step);
  }
  return {state:"RECOGNIZED",steps};

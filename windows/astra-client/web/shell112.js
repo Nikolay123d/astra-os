@@ -202,8 +202,43 @@ window.Shell112=(()=>{
  $("advanced112").onclick=$("findModels112").onclick=()=>showModels();
  $("gguf112").onclick=()=>{showModels(false);if($("modelDialog").open)$("pickFile").click()};
  function feedback(t){txt("feedback112",t||"")}
+ const floor=$("floor116"),cal=$("cal116");
+ let sample=null,lastHeard="";
+ const showFloor=()=>txt("floorLabel116",+floor.value?floor.value+"%":"Авто");
+ floor.oninput=showFloor;
+ floor.onchange=async()=>{
+  if(!awake||testing)return;
+  const r=await astraWake.configure({device:$("device112").value,threshold:+floor.value});
+  if(r.error){floor.value=awake.threshold;showFloor();feedback(r.error)}
+  else{awake.threshold=+floor.value;feedback(+floor.value?"Ниже этого уровня микрофон игнорирует звук.":"Порог подстраивается под шум автоматически.")}
+ };
+ cal.onclick=async()=>{
+  if(!awake||testing||startingTest)return;
+  sample={noise:[],phrases:[],since:0};lastHeard="";
+  $("test112").click();
+ };
+ function calibrate(d){
+  const c=sample;
+  if(!c||!d.testing||d.mode==="off")return;
+  if(!c.since)c.since=performance.now();
+  if(d.error)return feedback(d.error);
+  if(performance.now()-c.since<2200||c.noise.length<6){
+   c.noise.push(d.level);feedback("Две секунды тишины, измеряю фоновый шум…");return;
+  }
+  const lines=["Привет, Астра","Открой браузер","Новая вкладка"];
+  if(d.woken||d.phrase){
+   const heard=[d.woken?"Привет, Астра":"",d.phrase].filter(Boolean).join(" ");
+   if(heard!==lastHeard){c.phrases.push(heard);lastHeard=heard}
+  }
+  if(c.phrases.length<3){
+   feedback((lastHeard?"Услышала «"+lastHeard+"». ":"")+"Скажи «"+lines[c.phrases.length]+"» · "+(c.phrases.length+1)+"/3");return
+  }
+  const noise=c.noise.sort((a,b)=>a-b)[Math.floor(c.noise.length*.75)];
+  const suggestion=Math.min(90,noise+7);
+  endTest().then(()=>feedback("Услышала «"+lastHeard+"». Фон "+noise+"%. Оставь «Авто» или поставь порог "+suggestion+"% вручную."));
+ }
  async function endTest(){
-  if(!testing)return;testing=false;txt("test112","Начать тест");$("mic112").classList.remove("testing112");
+  if(!testing)return;testing=false;sample=null;floor.disabled=cal.disabled=false;txt("test112","Начать тест");$("mic112").classList.remove("testing112");
   await astraWake.endTest();feedback("");
  }
  async function settings(tab){
@@ -216,7 +251,7 @@ window.Shell112=(()=>{
    $("speaker112").value=$("speaker").value;
    awake=await astraWake.settings();
    $("device112").replaceChildren(...awake.devices.map(d=>new Option(d.label,d.id)));
-   $("device112").value=awake.device;$("wake112").checked=awake.auto;
+   floor.value=awake.threshold||0;showFloor();$("device112").value=awake.device;$("wake112").checked=awake.auto;
  }
  for(const t of ["audio112","permission112","persona112"])$(t).onclick=()=>settings(t);
  $("speaker112").onchange=()=>{$("speaker").value=$("speaker112").value;AstraVoice.save()};
@@ -229,17 +264,17 @@ window.Shell112=(()=>{
   if(startingTest)return;
   if(testing)return endTest();
   if(!awake)return;
-  testing=true;txt("test112","Остановить тест");$("mic112").classList.add("testing112");
+  testing=true;floor.disabled=cal.disabled=true;lastHeard="";txt("test112","Остановить тест");$("mic112").classList.add("testing112");
   // Switching from patrol to a trial emits a transient "off" before the test starts.
   startingTest=true;
   let x;
-  try{x=await astraWake.test({device:$("device112").value,threshold:awake.threshold,restore:true})}
+  try{x=await astraWake.test({device:$("device112").value,threshold:sample?0:awake.threshold,restore:true})}
   finally{startingTest=false}
   if(!x.ok||view!=="settings"){await endTest();feedback(x.error)}
  };
  $("device112").onchange=$("wake112").onchange=async(e)=>{
   await endTest();
-  const opts={device:$("device112").value,auto:$("wake112").checked};
+  const opts={device:$("device112").value,auto:$("wake112").checked};if(e.target.id==="device112")opts.threshold=0;
   if(e.target.id==="wake112")opts.enabled=opts.auto;
   const x=await astraWake.configure(opts);
   feedback(x.error);settings("audio112");
@@ -247,7 +282,7 @@ window.Shell112=(()=>{
  window.addEventListener("astra-mic",({detail:d})=>{
   $("micBadge112").hidden=testing||d.mode==="off";
   txt("micBadge112",d.mode==="talk"?"Слушаю · выключить":"Жду «Привет, Астра» · выключить");
-  if(testing&&!d.testing&&d.mode==="off"){if(!startingTest)endTest();return}if(testing){$("mic112").style.setProperty("--level",Math.max(.05,d.level/60));feedback(d.error||d.phrase||d.info||"Уровень "+d.level+"%")}
+  if(testing&&!d.testing&&d.mode==="off"){if(!startingTest)endTest();return}if(testing){$("mic112").style.setProperty("--level",Math.max(.05,d.level/60));if(sample)calibrate(d);else{if(d.phrase||d.woken)lastHeard=d.phrase||"Привет, Астра";feedback(d.error||d.info||lastHeard||"Уровень "+d.level+"%")}}
  });
  $("micBadge112").onclick=()=>astraWake.listen("off");
  $("commands112").onclick=()=>window.AstraTour.commands();

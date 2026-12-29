@@ -106,15 +106,56 @@ class Manager:
         self.download_stop=threading.Event()
         self.verified={}
         self.worker=None;self.io=threading.Lock();self.transfer=None;self.giga_cache=None
+        self.explicit=False
+        self.last_decode_failed=False
+        self.warming=None
         try:
             choice=json.loads((self.home/"recognizer.json").read_text("utf8"))
             engine,lang=choice["engine"],choice["language"]
-            if engine in (*MODELS,"giga") and lang in LANG:
-                self.engine,self.language=engine,lang
+            if engine in (*MODELS,"giga","vosk") and lang in LANG:
+                self.explicit=True
+                self.engine,self.language=engine,lang if engine in MODELS else "ru"
                 if not self.ready(engine):
                     self.engine,self.language="vosk","ru"
-                    self.error="Проверка Whisper не пройдена. Пока используется Vosk."
+                    self.error="Проверка модели не пройдена. Пока используется Vosk."
         except (ValueError,OSError,TypeError,KeyError):pass
+        self.detect_default()
+
+    def detect_default(self):
+        # Setup can complete after the UI starts. Never override a user choice.
+        with self.lock:
+            if self.explicit or self.engine!="vosk" or self.downloading:return
+            if self.giga_ready():
+                self.engine,self.language="giga","ru"
+                self.epoch+=1
+
+    def install_default(self):
+        """Synchronous setup entry point. No audio devices or WebView required."""
+        with self.lock:
+            if self.engine in MODELS:return "whisper"
+            if self.explicit and self.engine=="vosk" and not self.error:return "vosk"
+            if self.downloading or self.download_stop.is_set():return "error"
+            self.downloading="giga"
+            self.done=self.total=0
+            self.error=""
+        self.install("giga","ru")
+        return "ready" if self.engine=="giga" and not self.error else "error"
+
+    def warmup(self):
+        """Load the selected CPU recognizer at consent, not at every launch."""
+        self.detect_default()
+        with self.lock:
+            if self.engine!="giga" or self.downloading or self.worker is not None:return
+            if self.warming and self.warming.is_alive():return
+            epoch=self.epoch
+            def start():
+                try:
+                    with self.io:
+                        if self.epoch==epoch and self.engine=="giga":self.giga_line(b"")
+                except Exception:
+                    if self.epoch==epoch:self.error="Не удалось загрузить GigaAM. Пока используется Vosk."
+            self.warming=threading.Thread(target=start,daemon=True)
+            self.warming.start()
 
     def model(self,name):return self.home/(name+".bin")
     @property
@@ -162,12 +203,14 @@ class Manager:
             f.write(json.dumps(dict(engine=name,language=language)).encode())
         os.replace(f.name,config)
         self.engine,self.language=name,language
+        self.explicit=True
         if name!="giga":self.stop_worker()
         self.epoch+=1;self.error=""
 
     def request(self,a):
         with self.lock:
             action=a.get("action","status")
+            if action=="status":self.detect_default()
             name=a.get("engine","vosk");lang=a.get("language","ru")
             if action=="cancel":
                 self.download_stop.set()
@@ -186,7 +229,7 @@ class Manager:
                     self.total=sum(v[2] for v in giga114.ASSETS.values()) if name=="giga" else MODELS[name][0]+RUNTIME[0]
                     threading.Thread(target=self.install,args=(name,lang),daemon=True).start()
                 else:return {"error":"Неизвестное действие."}
-            return dict(engine=self.engine,language=self.language,installed=["vosk"]+[x for x in ("giga",*MODELS) if self.ready(x)],
+            return dict(engine=self.engine,language=self.language,vad="Silero" if self.engine=="giga" else "adaptive",installed=["vosk"]+[x for x in ("giga",*MODELS) if self.ready(x)],
                         busy=bool(self.downloading),downloading=self.downloading,done=self.done,total=self.total,error=self.error)
 
     def fetch(self,url,target,meta):
@@ -282,11 +325,13 @@ class Manager:
         with self.lock:
             name,lang,epoch=self.engine,lang or self.language,self.epoch
         if not pcm or name not in (*MODELS,"giga") or lang not in LANG:return ""
+        self.last_decode_failed=False
         try:
             if name=="giga":
                 with self.io:
                     if epoch!=self.epoch:return ""
                     result=self.giga_line(pcm)
+                    if epoch==self.epoch and not self.downloading:self.error=""
                     return result if epoch==self.epoch else ""
             if not self.ready(name):raise ValueError()
             cmd=[sys.executable,"-B","-I",str(Path(__file__).resolve()),"--audio",str(self.runtime),str(self.model(name)),lang]
@@ -295,7 +340,9 @@ class Manager:
             if epoch!=self.epoch:return ""
             return proc.stdout.decode("utf8").strip()
         except Exception:
-            self.error="Дополнительный движок недоступен. Фразу проверит Vosk."
+            if epoch==self.epoch:
+                self.last_decode_failed=True
+                self.error="Дополнительный движок недоступен. Фразу проверит Vosk."
             return ""
 
 

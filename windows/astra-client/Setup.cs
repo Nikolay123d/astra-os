@@ -16,12 +16,12 @@ using Microsoft.Win32;
 
 [assembly:System.Reflection.AssemblyVersion("1.1.1.0")]
 [assembly:System.Reflection.AssemblyFileVersion("1.1.1.0")]
-[assembly:System.Reflection.AssemblyInformationalVersion("1.1.1-rc5")]
+[assembly:System.Reflection.AssemblyInformationalVersion("1.1.1-rc6")]
 [assembly:System.Reflection.AssemblyProduct("Astra OS")]
 [assembly:System.Reflection.AssemblyTitle("Astra OS • Установка и обновление")]
 
 partial class Setup:Form {
-    const string VersionName="1.1.1-rc5",Asset="AstraOS-1.1.0-Chess.zip";
+    const string VersionName="1.1.1-rc6",Asset="AstraOS-1.1.0-Chess.zip";
     static readonly string[] Sources={
         "https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/downloads/"+Asset,
         "https://github.com/Nikolay123d/nikolaj-dev-landing/releases/download/v1.1.0-windows-beta/"+Asset};
@@ -80,7 +80,7 @@ partial class Setup:Form {
     static readonly Color night=Color.FromArgb(6,17,43),aqua=Color.FromArgb(100,255,231),soft=Color.FromArgb(192,212,237);
     readonly Button go=new ActionButton(),cancel=new ActionButton(),sound=new ActionButton();
     readonly Label state=new Label(),detail=new Label(),info=new Label(),heading=new Label();
-    readonly CheckBox chess=new CheckBox();
+    readonly CheckBox chess=new CheckBox(),giga=new CheckBox();
     readonly TransferBar bar=new TransferBar();
     readonly System.Windows.Forms.Timer slides=new System.Windows.Forms.Timer{Interval=80};
     readonly Stopwatch animation=Stopwatch.StartNew();
@@ -96,8 +96,9 @@ partial class Setup:Form {
         "Добавь Stockfish для разбора\nпозиций и тренировок.",
         "Отправь 3D-персонажа на рабочий\nстол и сверни чат."};
     Image portrait,sky,orbit;
-    bool working,done,muted,locked;
-    volatile bool stopping;
+    bool working,done,muted,locked,voiceActive,wantVoice;
+    string voiceNote="";
+    volatile bool stopping,skipVoice;
     int phase;
     long lastPaint;
     volatile HttpWebRequest activeRequest;
@@ -122,10 +123,12 @@ partial class Setup:Form {
         var version=new Label{TextAlign=ContentAlignment.MiddleRight};
         LabelAt(version,268,46,167,30,"Windows x64   /   "+VersionName,9,soft,false);
         LabelAt(heading,50,106,392,49,update?"Обновить Астру":"Установить Астру",21,ForeColor,true);
-        LabelAt(info,52,166,382,82,update?
-            "Закрой Астру перед обновлением. Чаты, голос, память, модели и ключи останутся в твоём профиле.":
-            "Голос, 3D-персонаж и локальный движок уже в комплекте. Модель можно скачать после установки, API-ключ не обязателен.",11,soft,false);
-        chess.SetBounds(55,253,380,34);chess.Text="  Шахматы со Stockfish  ·  дополнительно";
+        LabelAt(info,52,161,382,72,update?
+            "Закрой Астру. Чаты, модели и ключи сохранятся. Выбранные ранее Whisper или Vosk останутся активными.":
+            "Для старта ключи не нужны. Распознавание речи работает на ПК. Микрофон включается только в приложении.",10,soft,false);
+        giga.SetBounds(55,234,385,30);giga.Text="  Скачать GigaAM v3  ·  русский  ·  до 247 МБ";
+        giga.Checked=true;giga.ForeColor=aqua;giga.Cursor=Cursors.Hand;Controls.Add(giga);
+        chess.SetBounds(55,267,380,30);chess.Text="  Шахматы со Stockfish  ·  дополнительно";
         chess.Checked=!update||File.Exists(Path.Combine(app,"OperaBoard.exe"))||(!Directory.Exists(app)&&File.Exists(Path.Combine(previous,"OperaBoard.exe")));
         chess.ForeColor=aqua;chess.Cursor=Cursors.Hand;Controls.Add(chess);
         LabelAt(state,52,309,386,28,"Установка для текущего пользователя",10,ForeColor,true);
@@ -155,6 +158,11 @@ partial class Setup:Form {
         Shown+=(s,e)=>{if(!test){slides.Start();if(audio!=null)Play();}};
         FormClosing+=(s,e)=>{
             if(!working)return;e.Cancel=true;
+            if(voiceActive){
+                skipVoice=true;cancel.Enabled=false;cancel.Text="Останавливаю";
+                state.Text="Останавливаю загрузку голоса…";
+                return;
+            }
             if(locked)return;
             stopping=true;cancel.Enabled=false;cancel.Text="Отменяю…";
             var req=activeRequest;if(req!=null)req.Abort();
@@ -398,20 +406,23 @@ partial class Setup:Form {
             return;
         }
         bool selection=chess.Checked;
+        wantVoice=giga.Checked&&!test;voiceNote="";skipVoice=false;
         working=true;stopping=locked=false;cancel.Enabled=true;go.Enabled=chess.Enabled=false;
-        bar.Value=-1;bar.Visible=true;chess.Visible=false;go.Text="Подожди…";heading.Text=Directory.Exists(app)?"Обновляем Астру":"Устанавливаем Астру";
+        bar.Value=-1;bar.Visible=true;chess.Visible=giga.Visible=false;go.Text="Подожди…";heading.Text=Directory.Exists(app)?"Обновляем Астру":"Устанавливаем Астру";
+        ShowTransfer(1,"Проверяю папку установки","Подготавливаю файлы…",-1);
+        Refresh();
         try{
             await Task.Run(()=>Install(selection));
             done=true;heading.Text="Астра готова";go.Text="Запустить Астру";cancel.Text="Закрыть";
-            info.Text="Ярлык Astra OS создан на рабочем столе. Открой приложение, чтобы выбрать модель.";
-            detail.Text=skipped?"Шахматы пропущены. Их можно добавить повторной установкой.":"Версия "+VersionName+" установлена.";
+            info.Text="Ярлык Astra OS на рабочем столе. Распознаватель речи можно сменить в настройках.";
+            detail.Text=(skipped?"Шахматы пропущены.":"Версия "+VersionName+" установлена.")+"\n"+voiceNote;
             state.Text="Установка завершена    ·    100 %";bar.Value=100;bar.Invalidate();
         }catch(Exception ex){
             heading.Text=stopping?"Установка отменена":"Не удалось установить";
-            go.Text="Повторить";chess.Enabled=chess.Visible=true;cancel.Text="Закрыть";
+            go.Text="Повторить";chess.Enabled=chess.Visible=giga.Visible=true;cancel.Text="Закрыть";
             info.Text=UserMessage(ex);detail.Text="Чаты, модели и настройки остаются в профиле.";
-            state.Text=phase>0?"Шаг "+phase+" из 9   ·   "+stages[phase]:"Проверка системы";if(skipped)chess.Checked=false;
-        }finally{bar.Visible=done;working=false;go.Enabled=cancel.Enabled=true;}
+            state.Text=phase>0?"Шаг "+phase+" из "+StepCount+"   ·   "+stages[phase]:"Проверка системы";if(skipped)chess.Checked=false;
+        }finally{bar.Visible=done;voiceActive=false;working=false;go.Enabled=cancel.Enabled=true;}
     }
     class Problem:Exception{public Problem(string message):base(message){}}
     string UserMessage(Exception ex){
@@ -421,7 +432,8 @@ partial class Setup:Form {
         if(ex is IOException)return "Не удалось записать файлы. Проверь место на диске и закрой Астру.";
         return "Не удалось проверить компоненты. Повтори установку.";
     }
-    static readonly string[] stages={"","Проверка системы","Версия и свободное место","Резервная копия","Проверка компонентов","Загрузка компонентов","Распаковка и перенос","Установка и обновление","Проверка целостности","Завершение"};
+    static readonly string[] stages={"","Проверка системы","Версия и свободное место","Резервная копия","Проверка компонентов","Загрузка компонентов","Распаковка и перенос","Установка и обновление","Проверка целостности","Сохранение версии","Распознавание речи на ПК"};
+    int StepCount{get{return wantVoice?10:9;}}
     void Check(){if(stopping)throw new OperationCanceledException();}
     void Step(int n,string label){phase=n;lastPaint=0;Report(label,0,0,null);}
     static int Percent(long count,long total){
@@ -460,7 +472,7 @@ partial class Setup:Form {
         });
     }
     void ShowTransfer(int number,string label,string line,int pct){
-        info.Text="Шаг "+number+" из "+(stages.Length-1)+"\n"+stages[number];
+        info.Text="Шаг "+number+" из "+StepCount+"\n"+stages[number];
         state.Text=label+(pct<0?"":"    ·    "+pct+" %");detail.Text=line;
         bar.AccessibleName=state.Text;bar.Value=pct;bar.Invalidate();
     }
@@ -667,11 +679,115 @@ partial class Setup:Form {
             throw;
         }
     }
+    // The base update is committed before the optional online step. Cancelling here
+    // stops the ASR download only, leaving the verified base and built-in Vosk intact.
+    string VoiceAttempt(){
+        if(test||!wantVoice||root!=DefaultRoot())throw new InvalidOperationException();
+        SafeFolder(root);SafeFolder(app);SafeFolder(Path.Combine(root,"Profile"));
+        if(Process.GetProcessesByName("AstraOS").Any())return "busy";
+        var pi=new ProcessStartInfo(Path.Combine(app,"runtime","python.exe"),
+            "-B -I -u -X utf8 voice_setup116.py --install-giga"){
+            WorkingDirectory=app,UseShellExecute=false,CreateNoWindow=true,
+            RedirectStandardOutput=true,RedirectStandardInput=true};
+        pi.EnvironmentVariables["LOCALAPPDATA"]=Path.GetDirectoryName(root);
+        pi.EnvironmentVariables.Remove("PYTHONPATH");pi.EnvironmentVariables.Remove("PYTHONHOME");
+        Step(10,"Проверяю выбор распознавателя");
+        using(var proc=Process.Start(pi)){
+            var elapsed=Stopwatch.StartNew();
+            var clock=new Stopwatch();
+            long first=0;
+            string result="error";
+            bool sent=false;
+            long stopAt=0;
+            try{
+                var line=proc.StandardOutput.ReadLineAsync();
+                while(true){
+                    if(!sent&&(skipVoice||elapsed.Elapsed.TotalMinutes>30)){
+                        sent=true;stopAt=elapsed.ElapsedMilliseconds;
+                        try{proc.StandardInput.Close();}catch(IOException){}
+                    }
+                    if(sent&&elapsed.ElapsedMilliseconds-stopAt>35000)break;
+                    if(!line.Wait(150))continue;
+                    string message=line.Result;
+                    if(message==null)break;
+                    var fields=message.Split(' ');
+                    long count,total;
+                    if(fields.Length==2&&fields[0]=="result")result=fields[1];
+                    if(!sent&&fields.Length==3&&fields[0]=="progress"&&
+                        long.TryParse(fields[1],out count)&&long.TryParse(fields[2],out total)&&
+                        count>=0&&count<=total&&total<=250000000){
+                        if(total==0||count==total){
+                            clock.Reset();Step(10,"Проверяю файлы и запуск GigaAM");
+                        }else{
+                            if(!clock.IsRunning){first=count;clock.Start();lastPaint=0;}
+                            Report("Загружаю GigaAM v3",count,total,clock,first);
+                        }
+                    }
+                    line=proc.StandardOutput.ReadLineAsync();
+                }
+                if(!proc.WaitForExit(3000))return "error";
+                if(proc.ExitCode!=0&&result!="space"&&result!="cancelled")return "error";
+                return result;
+            }finally{
+                if(!proc.HasExited){
+                    try{proc.StandardInput.Close();}catch{}
+                    if(!proc.WaitForExit(30000))try{proc.Kill();proc.WaitForExit(2000);}catch{}
+                }
+            }
+        }
+    }
+    void VoiceAfterCommit(){
+        if(test||!wantVoice)return;
+        voiceNote="GigaAM пропущена. Можно скачать позже.";
+        try{
+            Invoke((Action)delegate{
+                voiceActive=true;cancel.Enabled=true;cancel.Text="Пропустить";
+                heading.Text="Настраиваем речь";
+                go.Text="Астра установлена";
+                ShowTransfer(10,"Проверяю файлы GigaAM","Микрофон не используется.",-1);
+            });
+            while(!skipVoice){
+                string result;
+                try{result=VoiceAttempt();}catch{result="error";}
+                if(result=="ready"){voiceNote="GigaAM v3 готова к распознаванию речи.";return;}
+                if(result=="whisper"){voiceNote="Сохранён твой выбор Whisper.";return;}
+                if(result=="vosk"){voiceNote="Сохранён твой выбор Vosk.";return;}
+                if(skipVoice||result=="cancelled")return;
+                string message=result=="space"?"Не хватило места для голосового пакета.":
+                    result=="busy"?"Закрой Астру перед загрузкой распознавателя.":
+                    "Не удалось загрузить или проверить GigaAM. Проверь подключение к интернету.";
+                var choice=(DialogResult)Invoke((Func<DialogResult>)(()=>{
+                    if(skipVoice)return DialogResult.Cancel;
+                    using(var prompt=new Form{Text="Распознавание речи · GigaAM v3",ClientSize=new Size(500,182),
+                        StartPosition=FormStartPosition.CenterParent,BackColor=BackColor,ForeColor=ForeColor,
+                        Font=Font,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false}){
+                        prompt.Controls.Add(new Label{Bounds=new Rectangle(20,16,460,99),Text=message+
+                            "\nАстра уже установлена. Можно пропустить загрузку и добавить голосовой пакет позже в настройках."});
+                        var retry=new Button{Bounds=new Rectangle(20,124,222,40),Text="Повторить",
+                            DialogResult=DialogResult.Retry,BackColor=Color.FromArgb(17,52,67),FlatStyle=FlatStyle.Flat};
+                        var skip=new Button{Bounds=new Rectangle(258,124,222,40),Text="Пропустить",
+                            DialogResult=DialogResult.Cancel,BackColor=Color.FromArgb(17,52,67),FlatStyle=FlatStyle.Flat};
+                        prompt.Controls.Add(retry);prompt.Controls.Add(skip);
+                        prompt.CancelButton=skip;prompt.AcceptButton=retry;
+                        return prompt.ShowDialog(this);
+                    }
+                }));
+                if(choice!=DialogResult.Retry)return;
+            }
+        }catch(Exception){voiceNote="Голосовой пакет доступен в настройках.";}
+    }
     void Smoke(string stage,string temp,bool withChess){
         string imports="client,ssl,PIL.Image,listener,local_engine,preferences,tools.tools"+(withChess?",chess_tools,chess_vision,opera_match":"");
+#if !SETUP_QA
+        imports+=",asr114,giga114,voice_setup116";
+#endif
         var pi=new ProcessStartInfo(Path.Combine(stage,"runtime","python.exe"),"-B -X utf8 -c \"import "+imports+"\""){
             WorkingDirectory=stage,UseShellExecute=false,CreateNoWindow=true};
         pi.EnvironmentVariables["LOCALAPPDATA"]=temp;pi.EnvironmentVariables.Remove("PYTHONPATH");pi.EnvironmentVariables.Remove("PYTHONHOME");
+        if(test){
+            pi.EnvironmentVariables["APPDATA"]=temp;pi.EnvironmentVariables["USERPROFILE"]=temp;
+            pi.EnvironmentVariables["TMP"]=temp;pi.EnvironmentVariables["TEMP"]=temp;
+        }
         using(var proc=Process.Start(pi)){
             var watch=Stopwatch.StartNew();
             while(!proc.WaitForExit(200))if(stopping||watch.Elapsed.TotalSeconds>100){
@@ -774,7 +890,9 @@ partial class Setup:Form {
                 }
                 var sw=Stopwatch.StartNew();lastPaint=0;
                 long size=list.Sum(f=>f.Size),doneBytes=0;
-                foreach(var f in list){
+                // There cannot be reusable files on a fresh install. Skip thousands
+                // of negative filesystem lookups while retaining all final hashes.
+                if(Directory.Exists(app))foreach(var f in list){
                     Check();f.Reuse=Valid(app,f,n=>Report(Component(f.Name),doneBytes+n,size,sw));doneBytes+=f.Size;
                     if(f.Reuse)reused++;
                     Report(Component(f.Name),doneBytes,size,sw);
@@ -870,6 +988,7 @@ partial class Setup:Form {
                     throw;
                 }
                 committed=true;
+                if(!test&&wantVoice)VoiceAfterCommit();
             }finally{
                 // If Windows could not undo a directory rename, keep the recovery files.
                 if(committed||(!Directory.Exists(Path.Combine(work,"Previous"))&&!Directory.Exists(Path.Combine(work,"OldBackup"))))
@@ -891,7 +1010,7 @@ partial class Setup:Form {
         using(var b=new Bitmap(ClientSize.Width,ClientSize.Height)){
             using(var g=Graphics.FromImage(b)){g.Clear(BackColor);DrawScene(g,time);}
             foreach(Control c in Controls){
-                if(c==bar&&!progress||c==chess&&progress||c==sound&&music.Stream==null)continue;
+                if(c==bar&&!progress||(c==chess||c==giga)&&progress||c==sound&&music.Stream==null)continue;
                 c.DrawToBitmap(b,c.Bounds);
             }
             b.Save(Path.Combine(output,name+".png"),System.Drawing.Imaging.ImageFormat.Png);
