@@ -9,14 +9,15 @@ SPEAKERS=("kseniya","xenia","baya","aidar","eugene")
 RATES=(1,1.08,1.16,1.25,1.4)
 # Only the explicitly listed UI phrases may be cached on disk. No chat data.
 PROMPTS=("Привет!","Я Астра.","Я Астра. Рада тебя слышать.","Слушаю.","Я на связи.","Поняла.","Запомнила.")
+GUIDE=('Привет, я Астра! Здесь можно написать мне или нажать на микрофон и начать разговор.', 'Выбери микрофон и проверь звук. Включи отклик и скажи одним предложением: Привет, Астра, открой браузер.', 'В режиме охоты я патрулирую рабочий стол. Скажи: Привет, Астра, чтобы поговорить. Для возврата скажи: Переходи в режим патрулирования.', 'Включи полный доступ для команд с окнами и программами. Скажи: открой Оперу. Доступ можно отозвать здесь же.', 'Я работаю в отдельном браузере на этом компьютере. Возьми управление для входа в аккаунт. После входа нажми кнопку возврата управления.', 'Здесь календарь и задачи. Попробуй сказать: Напомни завтра в десять утра позвонить другу.', 'Выбери локальную модель. Её можно скачать или найти на компьютере. После установки для чата интернет не нужен.', 'Выбери сервис, зарегистрируйся на его сайте и создай ключ. Проверь бесплатную квоту и введи ключ только в настройках.', 'Здесь хранятся мои воспоминания. Добавь свои предпочтения, исправь запись или отключи память.', 'Здесь шахматы, заметки и другие инструменты. Все команды и повторное обучение доступны в настройках. С чего начнём?')
 PROMPT_FILE=MODEL.parent/"kseniya-prompts.zip"
 
 def prompt(line,speaker):
-    if speaker!="kseniya" or line not in PROMPTS or not MODEL.is_file():return None
+    if speaker!="kseniya" or line not in PROMPTS+GUIDE or not MODEL.is_file():return None
     try:
-        with zipfile.ZipFile(PROMPT_FILE) as z:
+        with zipfile.ZipFile(PROMPT_FILE.with_name('guide112.zip') if line in GUIDE else PROMPT_FILE) as z:
             name=hashlib.sha256(line.encode()).hexdigest()+".wav"
-            if z.getinfo(name).file_size>512000:return None
+            if z.getinfo(name).file_size>1400000:return None
             data=z.read(name)
             if data[:4]==b"RIFF" and data[8:12]==b"WAVE":
                 return {"wav":base64.b64encode(data).decode(),"speaker":speaker,"cached":True}

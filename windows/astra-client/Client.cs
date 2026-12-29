@@ -5,6 +5,8 @@ using System.Drawing;
 using System.Threading;
 using System.Windows.Forms;
 using System.Collections.Generic;
+using System.Linq;
+using System.Text.RegularExpressions;
 using System.Speech.Synthesis;
 using System.Speech.Recognition;
 using System.Runtime.InteropServices;
@@ -112,6 +114,7 @@ internal sealed partial class ChatWindow {
         }catch{Notify("appstatus","Русская диктовка недоступна. Можно использовать Win + H в поле сообщения.");}
     }
     bool ClientCommand(string cmd,string value){
+        if(cmd=="window112"){Window112(value);return true;}
         if(cmd=="pick-model"){
             string path=null;
             if(value=="file"){
@@ -174,7 +177,18 @@ internal sealed partial class ChatWindow {
         if(cmd=="speak"){Speak(value);return true;}
         if(cmd=="mic"){Listen();return true;}
         if(cmd=="minimize"){WindowState=FormWindowState.Minimized;return true;}
+        if(cmd=="viewport112"){Viewport112(value);return true;}
+        if(cmd=="manual112"){ManualBrowser112(value);return true;}
+        if(cmd=="hide"||cmd=="bounds")return false;
         if(!full){Notify("appstatus","Для этого действия включи полный доступ.");return true;}
+        if(cmd=="resume-control"){Resume112();return true;}
+        if(cmd=="program"||cmd=="catalog112"||cmd=="refresh112"){
+            if(userControl){Notify("appstatus","Верни управление Астре.");return true;}
+            if(cmd=="program")Launch112(value);
+            else if(cmd=="refresh112"&&!scanning){scanned=DateTime.MinValue;SendCatalog();}
+            else PublishCatalog();
+            return true;
+        }
         if(cmd=="show"&&WindowState==FormWindowState.Minimized){WindowState=FormWindowState.Normal;Activate();}
         if(cmd=="handoff"){StopOpera();RevokeBrowsers();}
         if(cmd=="browser-cancel"){RevokeBrowsers();return true;}
@@ -182,4 +196,161 @@ internal sealed partial class ChatWindow {
         return false;
     }
     internal static void MapSprite(CoreWebView2 core){Map(core);}
+
+    // The local UI emits this channel only for trusted clicks or key presses.
+    // An external page has neither a host object nor web-message privileges.
+    async void ManualBrowser112(string command){
+        if(!entered||command.Length>4101)return;
+        try{
+            if(command=="show"||command.StartsWith("show ",StringComparison.Ordinal)){
+                string url=command.Length>5?command.Substring(5).Trim():"";
+                if(url.Length>0&&!Allowed(url)){Notify("error","Нужен внешний адрес HTTP или HTTPS.");return;}
+                if(!full)Handoff();
+                requested=true;
+                LayoutPage();
+                if(loading==null)loading=CreatePage();
+                await loading;
+                if(IsDisposed||!entered||!requested)return;
+                page.Visible=true;page.BringToFront();Fit112(page);
+                var core=page.CoreWebView2;
+                core.IsMuted=testProfile!=null;
+                if(url.Length>0)core.Navigate(url);
+                else if(!Allowed(core.Source))core.Navigate("https://www.google.com/");
+                State();return;
+            }
+            if(!requested||page.CoreWebView2==null||!page.Visible)return;
+            if(!full)Handoff();
+            if(Regex.IsMatch(command,@"^tab (new|close|[0-9]{1,2}|next|prev)$")){
+                await SelectTab(command.Substring(4));
+                if(IsDisposed||!requested||!entered)return;
+                Fit112(page);
+                if(userControl&&command=="tab new"&&!Allowed(page.CoreWebView2.Source))page.CoreWebView2.Navigate("https://www.google.com/");
+                return;
+            }
+            var tab=page.CoreWebView2;
+            if(command=="back"&&tab.CanGoBack)tab.GoBack();
+            if(command=="forward"&&tab.CanGoForward)tab.GoForward();
+            if(command=="reload"){if(busy)tab.Stop();else tab.Reload();}
+        }catch(Exception){
+            if(loading!=null&&loading.IsFaulted)loading=null;
+            if(!IsDisposed)Notify("error","Не удалось открыть страницу. Проверь адрес и подключение.");
+        }
+    }
+    async void Resume112(){
+        // Never grant control while a sign-in or challenge is still visible.
+        var core=page.CoreWebView2;
+        int epoch=browserGeneration;
+        try{
+            if(core!=null&&Allowed(core.Source)){
+                var url=core.Source;
+                if(busy||LoginSite(url)||await core.ExecuteScriptAsync(@"!!document.querySelector('input[type=password],input[autocomplete=one-time-code],iframe[src*=captcha],iframe[src*=challenges],.g-recaptcha,#challenge-form')")!="false"){
+                    Handoff();Notify("appstatus","Заверши вход или перейди на обычную страницу, затем верни управление.");return;
+                }
+                if(core!=page.CoreWebView2||url!=core.Source||busy)return;
+            }
+            if(!entered||!full||IsDisposed||epoch!=browserGeneration)return;
+            userControl=false;Notify("control","AGENT_CONTROL");State();
+        }catch(Exception){if(!IsDisposed)Notify("appstatus","Не удалось проверить страницу. Управление остаётся у тебя.");}
+    }
+
+    // Keep the native sizing style and the system menu. The HTML caption is
+    // opt-in so that a damaged or old UI can still be closed and moved.
+    bool frame112;
+    [DllImport("user32.dll",EntryPoint="SetWindowPos")]
+    static extern bool SetFrame112(IntPtr window,IntPtr after,int x,int y,int width,int height,uint flags);
+    [DllImport("user32.dll",EntryPoint="ReleaseCapture")] static extern bool Release112();
+    [DllImport("user32.dll",EntryPoint="SendMessageW")] static extern IntPtr Send112(IntPtr window,int msg,IntPtr wp,IntPtr lp);
+    [DllImport("user32.dll",EntryPoint="IsZoomed")] static extern bool Zoom112(IntPtr h);
+    int Rim112(){
+        if(!frame112||!IsHandleCreated||FormBorderStyle==FormBorderStyle.None||Zoom112(Handle))return 0;
+        try{return Math.Max(4,(int)(ShotDpi(Handle)*5/96));}catch(EntryPointNotFoundException){return 5;}
+    }
+    void RefreshFrame112(){
+        if(!frame112||!IsHandleCreated||IsDisposed||WindowState==FormWindowState.Minimized)return;
+        Padding=new Padding(Rim112());
+        Fit112(page);
+        Notify("window-state",Zoom112(Handle)?"maximized":"normal");
+    }
+    protected override void WndProc(ref Message m){
+        if(frame112&&FormBorderStyle!=FormBorderStyle.None){
+            if(m.Msg==0x83&&m.LParam!=IntPtr.Zero){
+                if(Zoom112(m.HWnd)){
+                    var area=Screen.FromHandle(m.HWnd).WorkingArea;
+                    Marshal.WriteInt32(m.LParam,0,area.Left);
+                    Marshal.WriteInt32(m.LParam,4,area.Top);
+                    Marshal.WriteInt32(m.LParam,8,area.Right);
+                    Marshal.WriteInt32(m.LParam,12,area.Bottom);
+                }
+                m.Result=IntPtr.Zero;return;
+            }
+            if(m.Msg==0x84&&Rim112()>0){
+                long pos=m.LParam.ToInt64();
+                var p=PointToClient(new Point((short)pos,(short)(pos>>16)));
+                int rim=Rim112();
+                bool l=p.X<rim,r=p.X>=ClientSize.Width-rim,u=p.Y<rim,d=p.Y>=ClientSize.Height-rim;
+                m.Result=(IntPtr)(u?(l?13:r?14:12):d?(l?16:r?17:15):l?10:r?11:1);
+                return;
+            }
+        }
+        base.WndProc(ref m);
+        if(frame112&&m.Msg==0x2E0)RefreshFrame112();
+    }
+    void Window112(string command){
+        if(command=="ready"){
+            if(!frame112){
+                frame112=true;
+                Resize+=delegate{RefreshFrame112();};
+                SetFrame112(Handle,IntPtr.Zero,0,0,0,0,0x37);
+            }
+            RefreshFrame112();return;
+        }
+        if(command=="close"){BeginInvoke((Action)Close);return;}
+        if(command=="minimize"){WindowState=FormWindowState.Minimized;return;}
+        if(command=="maximize"){
+            WindowState=WindowState==FormWindowState.Maximized?FormWindowState.Normal:FormWindowState.Maximized;return;
+        }
+        if(command=="drag"&&(Control.MouseButtons&MouseButtons.Left)!=0){
+            var p=Cursor.Position;
+            Release112();
+            Send112(Handle,0xA1,(IntPtr)2,(IntPtr)((p.X&65535)|(p.Y<<16)));
+        }
+        if(command=="menu")Send112(Handle,0x112,(IntPtr)0xF100,(IntPtr)32);
+    }
+
+    // Child WebViews have their own HWND. Restrict each tab to the viewport
+    // before navigation and on resize so it cannot cover the UI sidebars.
+    double[] viewport112;
+    void Fit112(Control tab){
+        if(viewport112==null||tab==null||tab.IsDisposed)return;
+        if(insideFull){tab.MaximumSize=Size.Empty;return;}
+        var r=chat.Bounds;
+        var box=new Rectangle(r.X+(int)Math.Round(r.Width*left),r.Y+(int)Math.Round(r.Height*top),
+            Math.Max(1,(int)Math.Floor(r.Width*viewport112[2])),Math.Max(1,(int)Math.Floor(r.Height*viewport112[3])));
+        tab.MaximumSize=box.Size;
+        tab.Bounds=box;
+    }
+    void Viewport112(string value){
+        double[] xy;
+        try{xy=wire.Deserialize<double[]>(value);}catch{return;}
+        if(xy==null||xy.Length!=4||xy.Any(x=>double.IsNaN(x)||x<0||x>1)||
+           xy[2]<=0||xy[3]<=0||xy[0]+xy[2]>1.001||xy[1]+xy[3]>1.001)return;
+        if(viewport112==null){
+            ControlAdded+=(s,e)=>{if(e.Control is Microsoft.Web.WebView2.WinForms.WebView2&&e.Control!=chat)Fit112(e.Control);};
+            chat.SizeChanged+=delegate{Fit112(page);};
+        }
+        viewport112=xy;left=xy[0];top=xy[1];
+        foreach(var tab in tabs)Fit112(tab);
+    }
+
+    static bool AllowedApp112(string name){
+        return SafeName(name)&&!Regex.IsMatch(name,@"[\\/:*?""&]|\.\.|^[-.]|\.exe$|\b(?:cmd|pwsh|python(?:w|\d+)?|node|wsl|wscript|cscript|mshta|bash|mmc|powershell|regsvr32|rundll32|ubuntu|debian|terminal|uninstaller)\b",RegexOptions.IgnoreCase);
+    }
+    void Launch112(string name){
+        // Never reinterpret text as a command, file path, URI or arguments.
+        // Recheck the live allow-list at invocation, including voice requests.
+        if(!entered||!full||userControl||!AllowedApp112(name)||!apps.ContainsKey(name)){
+            Notify("appstatus","Приложение не найдено в каталоге. Проверь название или обнови список.");return;
+        }
+        RunProgram(name);
+    }
 }

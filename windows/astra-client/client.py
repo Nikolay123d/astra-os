@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import expert_api as api
 import preferences
 import skills_core as core
+import planner112
 from memory_store import MemoryStore
 import datetime
 from local_engine import Local
@@ -174,6 +175,21 @@ class Client:
             self.s.monitoring=mode!="local"
             self.unlocked=True
             return dict(self.describe(),sessions=self.settings["sessions"])
+    def planner(self, request):
+        with self.lock:
+            try:
+                reply, patch = planner112.execute(self.settings, request)
+            except planner112.Invalid as exc:
+                return dict(error=str(exc))
+            if patch:
+                old = self.settings
+                self.settings = dict(old, **patch)
+                try:
+                    self.save()
+                except Exception:
+                    self.settings = old
+                    return dict(error="Не удалось сохранить планировщик. Повтори попытку.")
+            return reply
     def chat(self,a):
         text=a["text"].strip()
         if not 0<len(text)<=5000 or re.search(r"nvapi-|gsk_|sk-or-|AIza|sk-(?:proj-)?[\w-]{15,}|gh[pours]_|(?:пароль|password|api.?key|токен|bearer)\s*[:= ]\s*\S+",text,re.I):
@@ -192,8 +208,17 @@ class Client:
         t=time.monotonic()
         try:
             with self.lock:
-                recollection=preferences.recall(self.settings,text,self.home,self.memory)
-                step=None if recollection else core.deterministic(text,self.settings,self.save)
+                if planner112.is_command(text):
+                    recollection=None
+                    reminder=self.planner(dict(action="quick",text=text))
+                    if "saved" in reminder:
+                        stamp=datetime.datetime.fromtimestamp(reminder["saved"]["when"])
+                        step=("reminders","Напомню в "+stamp.strftime("%H:%M:%S %d.%m")+". Оставь Астру запущенной.")
+                    else:
+                        step=("reminders",reminder["error"])
+                else:
+                    recollection=preferences.recall(self.settings,text,self.home,self.memory)
+                    step=None if recollection else core.deterministic(text,self.settings,self.save)
             result=("memory",recollection) if recollection else ("core",step[1]) if step else None
             if not result and mode=="commands":
                 return dict(error="Сейчас доступны локальные команды. Для беседы выбери модель в разделе «Модели ИИ».")
@@ -282,8 +307,11 @@ class Client:
             return self.describe()
         if not self.unlocked and not (op=="opera-match" and a.get("mode")=="stop"):
             return dict(error="Сначала подключи модель.")
+        if op=="planner":
+            if a.get("action")=="due":return dict(error="Уточни действие планировщика.")
+            return self.planner(a)
         if op=="reminders-due":
-            with self.lock:return core.due(self.settings,self.save)
+            return self.planner(dict(action="due"))
         if op=="skill-result":
             if a.get("name") not in core.ACTIONS:return dict(error="Неизвестный инструмент.")
             self.memory.event(a["name"],a.get("detail"))
@@ -313,7 +341,8 @@ class Client:
             self.cancel.set()
             return dict(ok=True)
         if op=="chat":
-            if self.local.worker and self.local.worker.is_alive():return dict(error="Модель ещё запускается.")
+            if self.local.worker and self.local.worker.is_alive() and not planner112.is_command(a.get("text","")):
+                return dict(error="Модель ещё запускается.")
             return self.chat(a)
         if op=="voice":
             import voice

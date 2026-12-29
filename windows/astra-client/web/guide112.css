@@ -1,0 +1,25 @@
+#tour112,#tourCard112{padding:18px;border:1px solid #85e2ee;border-radius:26px;background:linear-gradient(160deg,#092534,#051327 55%,#0e1531);box-shadow:0 0 42px #28ebd634,inset 0 0 23px #9a8bff30;color:#f4faff}
+#tour112{width:min(500px,78vw);max-height:94vh;text-align:center;overflow:auto}
+#tour112::backdrop{background:#010a18bb;backdrop-filter:blur(7px)}
+#tour112 .guideArt,#tourCard112 .guideArt{width:100%;aspect-ratio:1.502;background-image:url(guide.png);background-size:200% 200%;border-radius:16px;box-shadow:inset 0 0 0 1px #7debfa55}
+#tour112 h2{margin:12px 0 6px;font-size:30px}
+#tour112 #slide112{min-height:44px;color:#98fff1}
+#tour112 label{display:block;font-size:14px;margin:12px 0;color:#d4dfeb}
+#tour112 label input{width:auto;accent-color:var(--cyan);vertical-align:middle}
+#steps112{display:flex;justify-content:center;gap:7px;margin:0 0 15px}
+#steps112 button{padding:0;width:10px;height:10px;border-radius:9px;border:none;background:#517491}
+#steps112 .current{width:28px;background:#48ffe0;box-shadow:0 0 9px #57ffe755}
+#skipTop{position:absolute;right:26px;top:26px;background:#021325c9;display:grid;place-items:center;padding:8px;border-radius:50%}
+#tour112 .row button,#tourCard112 .row button:last-child{flex:1}
+#tourCard112{position:fixed;inset:66px 10px 16px auto;width:clamp(230px,25.6vw,380px);z-index:20;display:flex;flex-direction:column;justify-content:center;gap:16px;overflow:auto;justify-content:safe center}
+#tourCard112 .guideArt{flex:none}
+#tourCard112 .row{justify-content:space-between;gap:6px;flex-wrap:wrap}
+#tourCard112 strong{color:var(--cyan)}
+#tourCard112 button{padding:9px}
+#tourCard112 small{font-size:14px;color:#b9c9e6}
+#tourCard112 p{font-size:17px}
+#tourCard112 progress{height:6px;width:100%;accent-color:var(--cyan)}
+#tourCard112 #tourStop{flex:none}
+.tourFocus{outline:2px solid #92fff4!important;outline-offset:3px;box-shadow:0 0 23px #00e7f074!important;border-radius:13px}
+body:has(#tourCard112:not([hidden])) #avatar{visibility:hidden}
+@media(max-height:695px){#tourCard112{gap:9px;padding:12px}#tourCard112 .guideArt{align-self:center;max-width:215px}#tour112 .guideArt{max-width:315px;margin:auto}}

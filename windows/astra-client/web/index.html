@@ -4,7 +4,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; media-src 'self' data:; object-src 'none'; form-action 'none'; base-uri 'none'">
 <title>Astra OS</title><link rel="stylesheet" href="app.css"><link rel="stylesheet" href="wake.css"><link rel="stylesheet" href="speech.css">
 <script defer src="browser_intent.js"></script><script defer src="intent111.js"></script><script defer src="speech.js"></script><script defer src="app.js"></script><script defer src="wake.js"></script>
-</head><body>
+<link rel="stylesheet" href="shell112.css"><link rel="stylesheet" href="planner112.css"><link rel="stylesheet" href="browser112.css"><link rel="stylesheet" href="guide112.css"><script defer src="icons112.js"></script><script defer src="native112.js"></script><script defer src="planner112.js"></script><script defer src="browser112.js"></script><script defer src="shell112.js"></script><script defer src="guide112.js"></script></head><body>
 <svg xmlns="http://www.w3.org/2000/svg" class="icons" aria-hidden="true">
 <symbol id="cube" viewBox="0 0 24 24"><path d="M12 2 21 7 12 12 3 7 12 2ZM3 7V17L12 22 21 17V7M12 12V22M7.5 4.5 16.5 9.5V14"/></symbol>
 <symbol id="cloud" viewBox="0 0 24 24"><path d="M7 18H17a4.5 4.5 0 1 0 0-9 6.3 6.3 0 0 0-12 1.2A4 4 0 0 0 7 18Z"/></symbol>
@@ -12,7 +12,7 @@
 <symbol id="download" viewBox="0 0 24 24"><path d="M4 16v4h16v-4M7 10l5 5 5-5m-5 5V3"/></symbol>
 <symbol id="heart" viewBox="0 0 24 24"><path d="M12 21C9 18 2 14 2 8a5.5 5.5 0 0 1 10-3 5.5 5.5 0 0 1 10 3c0 6-7 10-10 13Z"/></symbol>
 </svg>
-<div class="brand"><img src="logo.png" alt=""> ASTRA OS <i></i><small id="status">Запускаю локальный модуль…</small></div>
+<div class="brand" data-native="drag"><span id="brandSpark"></span><img src="logo.png" alt=""> ASTRA OS <i></i><small id="status">Запускаю локальный модуль…</small><button data-native="minimize" title="Свернуть"></button><button data-native="maximize" title="Развернуть"></button><button data-native="close" title="Закрыть"></button></div>
 <main id="gate">
 <section id="card">
 <div id="home">
@@ -52,41 +52,72 @@
 <div id="intro"><div class="orbit"></div></div>
 </section>
 </main>
-<div id="avatar"><iframe src="astra_gideon_3d_overlay.html" title="3D Астра"></iframe></div>
+<div id="avatar"><iframe data-src="astra_gideon_3d_overlay.html" title="3D Астра"></iframe></div>
 <main id="chat" hidden>
-<nav><button class="accent" id="new">＋　Новый чат</button>
-<small>ИСТОРИЯ</small><div id="history"></div>
-<small>ИНСТРУМЕНТЫ</small>
-<button id="web">◎　Браузер</button><button id="chess">♞　Шахматы</button>
-<button id="models" class="modelLink"><svg aria-hidden="true"><use href="#cube"/></svg>Модели ИИ</button>
-<button id="memory" class="modelLink" title="Характер и память"><svg aria-hidden="true"><use href="#heart"/></svg>Характер и память</button>
-<button id="keys">⚿　Управление ключами</button>
-<button id="quota">◷　Квоты</button><button id="backup">↓　Копия профиля</button>
-</nav>
-<article>
-<div class="row"><h2>Astra OS</h2><span id="latency"></span></div>
+<nav id="nav112"><button class="accent" id="new">Новый чат</button>
+<button id="talk112">Чат</button><button id="web">Браузер</button><button id="plan112">Планировщик</button>
+<button id="models">Модели</button><button id="memory">Память</button><button id="more112">Ещё</button>
+<div id="spacer112"></div><button id="prefs112">Настройки</button></nav>
+<div id="pane112"><article id="conversation112">
+<div id="head112"><span id="headStar"></span><h2 id="title112"></h2><span id="latency"></span><button id="recents112" title="История чатов"></button></div>
+<div id="recentBox" hidden><div id="history"></div></div>
 <div id="messages" role="log"></div>
-<div id="reminder" role="status" hidden><div><strong>Напоминание</strong><p id="reminderText"></p></div><button id="reminderOk">Понятно</button></div>
-<div id="notice" role="status"></div>
-<div class="row" id="security"><strong id="permission">◇　Только чат</strong><button id="access">Полный доступ</button></div>
 <form id="send">
-<textarea id="draft" rows="2" placeholder="Введите сообщение или команду…" aria-label="Сообщение"></textarea>
-<div class="row"><button type="button" id="mic" title="Диктовка Windows">◉</button><select id="active" aria-label="Основной провайдер"></select>
-<button class="primary" id="submit">Отправить　➤</button><button type="button" id="stop" hidden>■ Стоп</button></div>
+<button type="button" id="attach112" title="Открыть текстовый файл"></button>
+<textarea id="draft" rows="1" placeholder="Напиши Астре…" aria-label="Сообщение"></textarea>
+<select id="active" aria-label="Основной провайдер"></select>
+<button type="button" id="mic" title="Начать разговор"></button>
+<button class="primary" id="submit" title="Отправить"></button><button type="button" id="stop" hidden>Стоп</button>
 </form>
 </article>
-<aside><h3>Астра</h3><div id="anchor"><div class="orbit"></div></div>
-<div class="row"><i></i><span id="phase">Готова</span></div>
-<label class="row"><input type="checkbox" id="voice" checked> Озвучивать ответы</label>
-<button id="voiceSettings">Микрофон и активация</button>
-<button id="speechSettings">Голос Астры</button>
-<button id="patrol">На рабочий стол　↗</button>
-<button id="hunt">Режим охоты</button>
-<button id="mute" hidden>Отключить микрофон</button>
-<small id="ears" aria-live="polite">Микрофон выключен</small>
-<button id="see">◉　Посмотреть окно</button>
+<section id="plannerView" hidden></section><section id="browserView" hidden></section>
+<section id="toolsView" hidden>
+<h1>Инструменты</h1><label class="find112"><input id="toolQuery" type="search" placeholder="Найти инструмент…"></label>
+<div id="toolGrid"><button id="chess">Шахматы</button><button id="album112">Галерея</button><button id="notes112">Заметки</button><button id="timer112">Таймер</button><button id="files112">Файлы</button><button id="keys">Ключи API</button></div>
+<div id="extras112"><button id="apps">Программы и игры</button><button id="quota">Квоты</button><button id="backup">Копия профиля</button><button id="see">Посмотреть окно</button><button id="guide112">Обучение</button></div>
+</section>
+<section id="memoryView" hidden>
+<div class="between"><h1>Память Астры</h1><button class="primary" id="add112">Запись</button></div>
+<label class="between">Хранить на этом ПК<input type="checkbox" class="switch112" id="remember112"></label>
+<label class="find112"><input type="search" id="find112" placeholder="Найти запись…"></label>
+<div id="records112"></div>
+<button id="detail112">Ты можешь изменить или удалить любую запись.</button>
+</section>
+<section id="modelsView" hidden>
+<h1>Модели ИИ</h1>
+<div class="tabs112"><button id="onPC112">На компьютере</button><button id="inCloud112">В облаке</button></div>
+<div id="chooseLocal112"><div id="machines112"></div>
+<div class="between"><button id="findModels112">Найти на ПК</button><button id="gguf112">Открыть GGUF</button></div>
+<button id="advanced112">Локальный чат работает без интернета.</button></div>
+<div id="providers112" hidden><p>Зарегистрируйся на сайте провайдера и выбери бесплатный тариф, если он доступен. Лимиты зависят от аккаунта.</p><div id="slots112"></div><button class="primary" id="connect112">Ввести ключ API</button><button id="hybrid112">Гибридный режим</button></div>
+</section>
+<section id="settingsView" hidden>
+<h1>Настройки Астры</h1>
+<div class="tabs112"><button id="audio112">Голос</button><button id="persona112">Характер</button><button id="permission112">Доступ</button></div>
+<div id="listen112">
+<div id="mic112"><span></span><button id="sound112" title="Проверка микрофона"></button><span></span></div>
+<h2>Проверка микрофона</h2><button id="test112">Начать тест</button>
+<div id="feedback112" role="status"></div>
+<label>Микрофон<select id="device112"></select></label>
+<label>Голос Астры<select id="speaker112"></select><button id="sample112">Послушать</button></label>
+<label>Отклик на «Привет, Астра» <input id="wake112" class="switch112" type="checkbox"></label>
+<p id="micInfo">Микрофон включается только с твоего разрешения.</p>
+<div class="smallButtons"><button id="voiceSettings">Чувствительность</button><button id="speechSettings">Темп речи</button><button id="commands112">Команды</button><button id="again112">Обучение</button></div></div>
+<div id="traits112" hidden><h2>Личность Астры</h2><p id="bio112"></p><button id="editBio112">Изменить характер и биографию</button><button id="photos112">Открыть альбом</button></div>
+<div id="control112" hidden><div class="row" id="security"><strong id="permission">Только чат</strong><button id="access">Полный доступ</button></div>
+<p>Разреши управление окнами, приложениями и браузером до выхода из Астры. Во время ручного входа управление остаётся у тебя.</p>
+<button id="catalog112">Программы и игры</button><button id="hunt">Режим охоты</button><button id="mute" hidden>Отключить микрофон</button><small id="ears" aria-live="polite">Микрофон выключен</small><button id="credits112">Авторы и лицензии</button></div>
+</section>
+<div id="reminder" role="status" hidden><div><strong>Напоминание</strong><p id="reminderText"></p></div><button id="reminderOk">Понятно</button></div>
+<div id="notice" role="status"></div>
+</div>
+<aside><div id="portrait112" aria-hidden="true"></div><div id="anchor"></div>
+<div id="actorHead"><button id="scene112" title="Переключить иллюстрацию и живую 3D-модель"></button><div><h3 id="actorName">Астра</h3><div class="row"><i></i><span id="phase">На связи</span></div></div></div>
+<label class="row" id="voiceRow">Озвучка<input type="checkbox" id="voice" checked class="switch112"></label>
+<button id="patrol">На рабочий стол</button><button id="micBadge112" hidden></button>
 </aside>
 </main>
+<input type="file" id="file112" hidden accept=".txt,.md,.csv,.log,.json">
 <div id="bar" hidden><button id="closeweb">← Чат</button><input id="url" aria-label="Поиск или адрес"><button id="go">Открыть</button><button id="webmic" title="Диктовка">◉</button><button id="give">Взять управление</button><button id="resume" hidden>Вернуть управление Астре</button></div>
 <dialog id="modal"><div class="row"><h2 id="modalTitle"></h2><button id="closemodal">Закрыть</button></div><div id="inside"></div></dialog>
 <dialog id="modelDialog" aria-labelledby="modelTitle">

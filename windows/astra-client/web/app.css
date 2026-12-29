@@ -86,7 +86,7 @@ dialog::backdrop{background:#000a}dialog>.row{justify-content:space-between;marg
 @keyframes shine724{to{background-position:-80% 0,0 0}}
 @media(prefers-reduced-motion:reduce){.paint-wait:not([hidden]){animation:none}}
 .icons{position:absolute;width:0;height:0;pointer-events:none}
-button svg,#localPackage svg{display:block;width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+button svg:not(.glyph),#localPackage svg{display:block;width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
 .brand small,#active,#latency{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 #home{display:flex;flex-direction:column;justify-content:center;min-height:min(536px,78vh);padding:clamp(28px,4.5vw,55px) 12px clamp(28px,4.5vw,55px) clamp(24px,4.4vw,56px)}
 .eyebrow{letter-spacing:2.4px;color:#7ceae9;font-size:12px;font-weight:600}

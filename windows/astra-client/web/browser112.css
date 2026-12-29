@@ -1,0 +1,115 @@
+/* WebView has a separate HWND. The control rail always stays outside its bounds. */
+#appCatalog{width:min(670px,90vw);padding:24px;border:1px solid #335466;border-radius:22px;background:#0b1521;color:#eef8ff;box-shadow:0 24px 80px #0008}
+#appCatalog::backdrop{background:#010710b8}
+#appCatalog h2{margin:0;font-size:23px}
+#appCatalog p{font-size:13px;color:#a6bfd1;line-height:1.55}
+#appCatalog input{width:100%;margin-bottom:10px;padding:12px;border:1px solid #324a60;background:#06111b;color:white;border-radius:10px}
+#appCatalog header,#appCatalog footer,#appCatalog nav,#appCatalog section button{display:flex;align-items:center;gap:8px;justify-content:space-between}
+#appCatalog nav{justify-content:flex-start;flex-flow:row wrap;padding:0;background:none;border:0}
+#appCatalog section{height:min(45vh,440px);overflow-y:auto;margin:8px 0 16px}
+#appCatalog button{font:inherit;font-size:14px;border:1px solid #2c4354;background:#132432;color:#dcecf4;border-radius:10px;padding:8px 13px;cursor:pointer}
+#appCatalog button:hover,#appCatalog [aria-pressed=true]{color:#71f1df;background:#11383e;border-color:#29999a}
+#appCatalog section button{width:100%;margin:4px 0;text-align:left}
+#appCatalog span{overflow-wrap:anywhere}
+#appCatalog small{color:#7ed4d6;white-space:nowrap}
+#appCatalog h4{font-size:13px;font-weight:600;letter-spacing:.04em;margin:15px 0 8px;color:#9eb8ce}
+#appCatalog footer{color:#90b3ca}
+#browserView:not([hidden]){
+ display:grid;grid-template-rows:auto minmax(0,1fr) auto auto;
+ min-height:0;min-width:0;overflow:hidden;position:relative;isolation:isolate;
+ color:#f1f8ff;background:#031123;border:1px solid #97aaf0;border-radius:22px;
+ box-shadow:inset 0 0 6px #7f87ff5e,0 0 15px #697bff2c;
+ container-type:inline-size;
+}
+#browserView [hidden]{display:none!important}
+#browserView #bar{
+ position:static;inset:auto;display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch;
+ min-width:0;height:auto;padding:7px 0 0;gap:0;z-index:auto;background:linear-gradient(180deg,#07172aa1,#041422);
+ border-bottom:1px solid #27616b;box-shadow:inset 0 1px 5px #88abff61;
+}
+#browserView button{font:inherit;line-height:1;background:transparent;border:0;border-radius:10px;padding:0;box-shadow:none;min-width:0;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;color:inherit;transition:background .15s,color .15s}
+#browserView button:not(:disabled):hover{background:#60ecde19;color:#72f4e3}
+#browserView button:disabled{opacity:.42;cursor:default}
+#browserView button:focus-visible,#browserView input:focus-visible{outline:2px solid #70f8e2;outline-offset:-2px}
+#browserView input:not(dialog input){flex:1;background:transparent;border:0;box-shadow:none;min-width:0;font:inherit;color:#f9fbff;height:100%;padding:0 6px;border-radius:10px}
+#browserView input::placeholder{color:#c1d1e1}
+#browserView svg{display:block;flex-shrink:0}
+#browserView .spark,#browserView .send{fill:currentColor;stroke:none}
+#browserView #browserLinks svg{stroke:none}
+#browserView #browserLinks svg.plus{stroke:currentColor}
+#browserView :is(#browserSearch,#browserAsk,#browserAddress) input:focus-visible{outline:none}
+#browserView :is(#browserSearch,#browserAsk,#browserAddress):focus-within{box-shadow:0 0 17px #76b6fa50,inset 0 0 17px #7cc0fd62,inset 0 0 4px #bdefff}
+#browserView :is(#browserTabs,#browserRail,#browserAddress,#browserNav,#browserTools,#browserAsk,#browserSearch,#browserLogo,#browserLinks){display:flex;align-items:center;min-width:0}
+#browserTabs{padding:0 14px;gap:7px;height:43px;border-bottom:1px solid #28465c}
+#browserTabs>button{width:37px;height:37px;flex-shrink:0}
+#browserRail{gap:4px;overflow-x:auto;scrollbar-width:none;scroll-behavior:smooth;position:relative;height:100%}
+#browserRail>div{flex:1 0 clamp(130px,32cqw,254px);min-width:0;display:flex;align-items:center;height:100%;border-radius:16px 16px 0 0;border:1px solid transparent;padding:0 11px}
+#browserRail>div:only-child{width:min(37cqw,264px)}
+#browserRail .current112{background:linear-gradient(180deg,#0b3346,#041725 80%);box-shadow:inset 0 1px 9px #30f3f640,0 0 14px #2ce3cf12;border-color:#50a4ae;border-bottom-color:transparent}
+#browserRail>div button:first-child{justify-content:flex-start;gap:9px;font-size:15px;flex:1;height:100%;padding:0 6px}
+#browserRail button:first-child svg,#browserLogo svg,#browserAsk>svg,#browserAsk button{color:#56f4e0;filter:drop-shadow(0 0 8px #2ef2d099)}
+#browserRail button:last-child:not(:only-child){width:25px;height:25px}
+#browserRail span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#browserNav{padding:7px 11px;gap:5px}
+#browserNav button{flex:0 0 39px;height:37px}
+#browserAddress{flex:1;height:38px;border-radius:26px;background:#102338b9;border:1px solid #577487;box-shadow:inset 0 0 12px #53639135;padding:0 4px;margin:0 6px}
+#browserAddress:focus-within{border-color:#52dfe1}
+#browserAddress button[aria-pressed=true]{color:#ffdc89}
+#browserAddress button[aria-pressed=true] svg{fill:currentColor}
+#browserTools{gap:8px;padding:3px 12px 8px;font-size:13px;color:#b1c9db}
+#browserTools>span{margin-right:auto;white-space:nowrap}
+#browserTools button{font-size:13px;border:1px solid #2e6670;background:#0d2b37;color:#7ce6dd;padding:7px 10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#browserTools #closeweb{border:0;background:none;color:inherit}
+#browserHome,#browserViewport{position:relative;min-width:0;min-height:0;grid-row:2;grid-column:1;overflow:hidden}
+#browserHome{
+ display:flex;flex-flow:column nowrap;align-items:center;justify-content:center;
+ gap:clamp(18px,5.25cqw,41px);padding:15px 0 11%;isolation:isolate;
+ background:radial-gradient(ellipse at 86% 0%,#481ba463,transparent 37%),radial-gradient(ellipse at 103% 100%,#00888f91,transparent 41%),radial-gradient(ellipse at 0% 85%,#5726be59,transparent 34%),linear-gradient(154deg,#010b19,#080d2c 67%,#042136)
+}
+#browserHome canvas{position:absolute;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none}
+#browserLogo{gap:15px;letter-spacing:1px;font-size:clamp(30px,6cqw,46px);line-height:1}
+#browserLogo strong{font-weight:750}
+#browserLogo svg{width:clamp(42px,8cqw,64px);height:auto;filter:drop-shadow(0 0 16px #2ef2d093)}
+#browserSearch,#browserAsk{
+ background:linear-gradient(125deg,#0c2838d9,#0d1934c7) padding-box,linear-gradient(100deg,#74f6ef,#9c8bff) border-box;
+ border:2px solid transparent;border-radius:40px;height:clamp(46px,8.7cqw,66px);width:78%;flex:none;padding:0 15px;gap:5px;
+ box-shadow:0 0 18px #76b6fa49,inset 0 0 17px #7cc0fd62,inset 0 0 4px #bdefff;
+ font-size:clamp(15px,2.85cqw,21px)
+}
+#browserSearch button{width:43px;height:43px;color:#e5faff}
+#browserLinks{flex-wrap:wrap;width:94%;justify-content:center;gap:clamp(9px,3.2cqw,25px)}
+#browserLinks>button{
+ width:clamp(43px,10.3cqw,76px);aspect-ratio:1.04;background:linear-gradient(145deg,#172e4ed6,#0b2031cc);
+ border-radius:17px;border:1px solid #56718c;box-shadow:0 6px 16px #01061980,inset 0 0 12px #73b5ec38
+}
+#browserLinks>button:hover{border-color:#73f5e1}
+#browserLinks>button svg{width:55%;height:auto}
+#browserLinks>button:last-of-type svg{width:44%}
+#browserLinks>div{display:flex;gap:6px;max-width:90%;overflow-x:auto;flex-basis:100%}
+#browserLinks>div button{font-size:13px;flex-shrink:0;padding:8px 11px;border:1px solid #456581;background:#0a233ee6;border-radius:18px}
+#browserAsk{
+ grid-row:4;margin:0 8px 14px;background:linear-gradient(120deg,#0b2333,#071728);
+ box-shadow:inset 0 0 15px #53ddeb20,0 0 10px #6c93fb21;
+ border:1px solid #81b9cb;border-radius:18px;height:51px;width:auto;gap:10px;font-size:18px;
+}
+#browserView.live112 #browserAsk{margin-top:7px;height:42px}
+#browserAsk button{width:37px;height:37px}
+#browserAlert{grid-row:3;padding:6px 12px;color:#8ce4e7;background:#0a2335;font-size:14px;max-height:62px;overflow:auto}
+#browserView dialog{max-width:90%;padding:24px;color:#e8fafa;background:#0a2234;border:1px solid #2e7882;border-radius:16px}
+#browserView dialog input{padding:9px;width:100%}
+#browserView dialog button{padding:10px 12px;background:#18414d;margin-right:8px}
+@container(max-width:500px){
+ #browserNav{padding:4px;gap:0}
+ #browserNav button{flex-basis:30px}
+ #browserTools>span{display:none}
+ #browserTools{justify-content:flex-end}
+ #browserAddress{margin:0 2px}
+ #browserSearch{width:90%;padding:0 4px}
+ #browserView #browserSearch button{width:32px}
+ #browserTabs{height:38px}
+ #browserRail>div:only-child{width:60cqw}
+}
+@media(max-height:620px){
+ #browserView #browserHome{gap:19px;padding-bottom:15px}
+ #browserView #browserAsk{height:41px;margin-bottom:8px}
+}

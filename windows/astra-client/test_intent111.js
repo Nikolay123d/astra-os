@@ -51,6 +51,7 @@ let clock=0;
 const ctx={window:{AstraIntent:api},performance:{now:()=>clock},document:{},active:true,full:true,web:false,working:true,connecting:true,listening:"off",post(){},react(){},notice(){},node:()=>({style:{},dataset:{}}),innerHeight:900};
 const els={};
 ctx.browser=on=>ctx.web=on;
+ctx.window.Shell112={open(view,live){assert.strictEqual(view,"browser");assert(live);ctx.web=true;}};
 ctx.$=id=>els[id]??={hidden:true,insertAdjacentElement(){},append(){}};
 vm.createContext(ctx);
 vm.runInContext(app.slice(app.indexOf("const adapters111"),app.indexOf("function local(")),ctx);

@@ -14,8 +14,17 @@ HI=r"(?:(?:ну|эй|да|а) )?привет"
 WAKE=re.compile(r"^"+HI+r" ?"+NAME+r"(?= |$)")
 PATROL=re.compile(r"^(?:(?:астра|astra) )?(?:(?:перейди|переходи|вернись|возвращайся|уходи|уйди|включи) )?(?:в |на )?(?:режим )?(?:охот[аыу]|патрулировани[ея]|патруль|дежурство|ожидани[ея])$")
 OFF=re.compile(r"^(?:(?:астра|astra) )?(?:выключи|отключи|закрой) (?:микрофон|голосовой (?:режим|чат))$")
-STOP=re.compile(r"^(?:(?:астра|astra) )?(?:стоп|хватит|замолчи|остановись|останови ответ|прекрати)$")
+LESSON=r"(?:останови|остановить|выключи|заверши|закрой|прекрати|прерви|пропусти) (?:обучени[ея]|рассказ|тур|инструкцию)"
+STOP=re.compile(r"^(?:(?:астра|astra) )?(?:стоп|хватит|замолчи|остановись|останови ответ|прекрати|"+LESSON+r")$")
 NOISE=re.compile(r"э+|м+|мы|ма|а+|ну|такш|эм")
+def threshold(value):
+    return max(0,min(100,value)) if type(value) is int else 0
+
+def control_tag(text):
+    if OFF.fullmatch(text):return "off"
+    if re.search(LESSON,text):return "tour"
+    return "stop" if text.endswith("стоп") else "quiet"
+
 def clean(text):
     return " ".join(re.sub(r"[!?,.;:—–…]+"," ",text.casefold().replace("ё","е")).split())
 
@@ -124,20 +133,25 @@ class Decoder:
         self.live=False
         self.silence=self.elapsed=0.
         self.hit=""
+        self.floor=[]
     def confirm(self,text):
         frames,self.frames=self.frames,[]
         # A near miss is not a wake word. Re-decode locally at lower gain,
         # only for a greeting immediately followed by navigation. The second
-        # pass must independently hear the exact name and the same command.
+        # pass must hear the same command with a supported form of Astra.
         if not frames or self.listener.mode!="patrol":return text
-        m=re.fullmatch(r"привет [а-я]{0,2}астр[аоы] ((?:открой|найди|покажи|перейди) .+)",clean(text))
+        m=re.fullmatch(r"привет (?:[а-я]{0,2}астр[аоы]|стая) ((?:открой|найди|покажи|перейди) .+)",clean(text))
         if not m or WAKE.match(clean(text)):return text
         expected="привет астра "+m[1]
         try:
             with closing(Decoder(self.listener,False)) as other:
                 for chunk in frames+[b"\0"*FRAME]*16:
                     heard=other.feed(array("h",(round(n*.03) for n in array("h",chunk))).tobytes())
-                    if heard:return expected if clean(heard)==expected else text
+                    if heard:
+                        matched=clean(heard)==expected
+                        if clean(text).startswith("привет стая "):
+                            matched=decide("patrol",heard)==("talk",m[1])
+                        return expected if matched else text
         except (RuntimeError,ValueError,OSError):pass
         return text
     def feed(self,data,priority=False):
@@ -151,7 +165,14 @@ class Decoder:
         rms=math.sqrt(sum(map(mul,pcm,pcm))/len(pcm))
         peak=max(abs(min(pcm)),max(pcm))
         self.level=round(min(100,100*math.log1p(rms/8)/math.log1p(4200/8)))
-        voice=rms>max(12,self.noise*2.15)
+        # A desk fan already running at activation used to be classed as speech
+        # indefinitely. Track a stable low-energy floor even during an utterance.
+        self.floor.append(rms)
+        if len(self.floor)>6:self.floor.pop(0)
+        if len(self.floor)==6 and max(self.floor)<450 and max(self.floor)<1.22*min(self.floor):
+            self.noise=sum(self.floor)/len(self.floor)
+        limit=self.listener.threshold
+        voice=self.level>=limit if limit else rms>max(12,self.noise*2.15)
         if not voice:self.noise+=min(1,dt*1.3)*(min(300,rms)-self.noise)
         else:
             self.live=True
@@ -166,8 +187,12 @@ class Decoder:
         if accepted:
             text=json.loads(self.lib.vosk_recognizer_result(self.rec)).get("text","")
             self.elapsed=self.silence=0.
+            heard=self.live
             self.live=False
             self.hit=""
+            if not heard:
+                self.frames.clear()
+                return ""
             return self.confirm(text)
         if priority and self.live and self.elapsed>.18:
             partial=clean(json.loads(self.lib.vosk_recognizer_partial_result(self.rec)).get("partial",""))
@@ -199,6 +224,8 @@ class Listener:
         self.device="default"
         self.previous=""
         self.sequence=0
+        self.threshold=0
+        self.tour=False
         self.level=self.generation=self.failures=0
         self.speaking=self.processing=self.vad=self.woken=self.echo=self.expired=False
     def load(self):
@@ -220,6 +247,15 @@ class Listener:
     def _hear(self,raw,now):
         text=clean(raw)
         if not text:return
+        if (self.processing or self.speaking or self.tour) and text in ("астра столб","астра стопп"):text="астра стоп"
+        # Vosk sometimes drops the leading consonant in the single word "стоп".
+        if self.tour and text in ("топ","астра топ"):text="стоп"
+        if self.tour:
+            if not (STOP.fullmatch(text) or OFF.fullmatch(text)):return
+            if OFF.fullmatch(text):mode,phrase="off",""
+            else:mode,phrase=self.mode,"стоп"
+        else:
+            mode,phrase=None,""
         if self.mode=="patrol":
             if now<self.prefix_until and not WAKE.match(text):text="привет "+text
             self.prefix_until=0
@@ -227,15 +263,14 @@ class Listener:
                 # The second Vosk endpoint includes command audio plus trailing silence.
                 self.prefix_until=now+4.5
                 return
-        if (self.processing or self.speaking) and text in ("астра столб","астра стопп"):text="астра стоп"
         prev=self.mode
-        mode,phrase=decide(prev,text)
+        if mode is None:mode,phrase=decide(prev,text)
         # Ignore the trailing syllables of an early partial stop.
         if self.previous=="стоп" and now-self.previous_at<1.15 and mode==prev:return
         if self.speaking:
             # During assistant speech accept only a dedicated cancellation.
-            if prev!="talk" or phrase!="стоп" and mode!="off":return
-            if self.echo:return
+            if (prev!="talk" and not self.tour) or (phrase!="стоп" and mode!="off"):return
+            if self.echo is True or (self.echo and control_tag(text) in self.echo):return
         if phrase and phrase==self.previous and now-self.previous_at<1.15:return
         if phrase:self.previous,self.previous_at=phrase,now
         self.mode=mode
@@ -261,9 +296,9 @@ class Listener:
                         self.message=""
                         self.state="ready"
                         self.failures=0
-                        paused=self.muted or now<self.until or bool(self.pending) or (self.mode=="patrol" and self.speaking)
+                        paused=self.muted or now<self.until or bool(self.pending) or (self.mode=="patrol" and self.speaking and not self.tour)
                         token=(self.generation,paused)
-                        priority=self.processing or self.speaking
+                        priority=self.processing or self.speaking or self.tour
                     if token!=current:
                         recognizer.reset()
                         current=token
@@ -325,7 +360,7 @@ class Listener:
                 return dict(error="Выбранный микрофон недоступен. Выбери другой.")
             if not isinstance(device,str) or not re.fullmatch(r"default|[0-9a-f]{16}-[0-9]+",device):
                 return dict(error="Не удалось определить устройство.")
-            saved=dict(device=device,auto=a.get("auto") is True,configured=True)
+            saved=dict(device=device,auto=a.get("auto") is True,threshold=threshold(a.get("threshold")),configured=True)
             with client.lock:
                 old=client.settings.get("wake")
                 client.settings["wake"]=saved
@@ -342,22 +377,25 @@ class Listener:
             approved=a.get("approved") is True
             auto=action=="patrol" and cfg.get("auto") is True and a.get("auto") is True
             if not approved and not auto:return dict(mode="off",error="Подключи микрофон в настройках.")
+        echo=a.get("echo")
         return self.control(action,bool(a.get("muted")),speaking=bool(a.get("speaking")),
-                            processing=bool(a.get("processing")),echo=bool(a.get("echo")),
+                            processing=bool(a.get("processing")),echo=echo if isinstance(echo,list) else bool(echo),
+                            tour=a.get("tour") is True,limit=threshold(a.get("threshold",cfg.get("threshold"))),
                             device=a.get("device") if a.get("approved") is True else cfg.get("device"),seq=a.get("seq"))
 
-    def control(self,action,muted=False,*,speaking=False,processing=False,echo=False,device=None,seq=None):
+    def control(self,action,muted=False,*,speaking=False,processing=False,echo=False,device=None,seq=None,tour=False,limit=0):
         with self.lock:
             if isinstance(seq,int):
                 if seq<=self.sequence:return dict(mode=self.mode,state=self.status())
                 self.sequence=seq
             self.last=time.monotonic()
-            if self.muted!=muted or self.speaking!=speaking:
+            if self.muted!=muted or self.speaking!=speaking or self.tour!=tour or self.threshold!=limit:
                 self.generation+=1
                 self.prefix_until=0
                 self.level=0
                 if self.speaking and not speaking:self.until=self.last+.24
-                if muted:self.pending=""
+                if muted or self.tour!=tour:self.pending=""
+            self.tour,self.threshold=tour,limit
             self.muted,self.processing,self.speaking,self.echo=muted,processing,speaking,echo
             if action=="off":
                 self.stop.set()
@@ -386,4 +424,4 @@ class Listener:
             phrase,self.pending=self.pending,""
             woken,self.woken=self.woken,False
             return dict(mode=self.mode,state=self.status(),phrase=phrase,woken=woken,info=self.message,
-                        level=self.level,vad=self.vad and self.level>0,sampleRate=RATE,expired=self.expired)
+                        level=self.level,vad=self.vad and self.level>0,sampleRate=RATE,expired=self.expired,threshold=self.threshold)

@@ -13,6 +13,7 @@ from pathlib import Path
 TYPES = ("User Profile", "Persona", "Episodic Memory", "Semantic Memory",
          "Working Memory", "Conversation Summary")
 PROFILE, PERSONA, EPISODE, FACT, WORK, SUMMARY = TYPES
+MANUAL = "Введено вручную"
 SENSITIVE = re.compile(
     r"парол|секрет|токен|api.?key|password|passphrase|bearer\s|код подтверждения|pin.?код|"
     r"ключ (?:от|для|api)|cvv|cvc|nvapi-|gsk_|sk-or-|sk-proj-|AIza|https?://|@|"
@@ -24,6 +25,23 @@ def record(category, kind, text, source, confirmed, **fields):
     return dict(dict(id=secrets.token_hex(8), time=now.isoformat(timespec="seconds"),
                      date=now.date().isoformat(), type=category, kind=kind, text=text,
                      source=source, private=True, confirmed=confirmed), **fields)
+
+
+def manual_note(note):
+    """Only take editable fields from a request, never source, trust or privacy flags."""
+    if not isinstance(note, dict):
+        raise ValueError("Invalid memory note")
+    key, label, content = note.get("id",""), note.get("kind","Общение"), note.get("text")
+    if not all(isinstance(s,str) for s in (key,label,content)) or (key and not re.fullmatch("[a-f0-9]{16}", key)):
+        raise ValueError("Invalid memory note")
+    label, content = " ".join(label.split()), " ".join(content.split())
+    if not 1 <= len(label) <= 40 or not 1 <= len(content) <= 600:
+        raise ValueError("Invalid memory note length")
+    value = label+" "+content
+    if SENSITIVE.search(value) or re.search(r"[\x00-\x1f\x7f\ud800-\udfff]",value):
+        raise ValueError("Invalid memory note content")
+    category = PROFILE if label in ("Имя","Язык","Подробность") else FACT
+    return record(category, label, content, MANUAL, True, id=key or secrets.token_hex(8))
 
 
 def terms(text):
@@ -93,6 +111,12 @@ class MemoryStore:
         from preferences import ALIASES, LIMITS
         with self.lock:
             rows = dict(self.rows)
+            if "note" in changes:
+                item = manual_note(changes["note"])
+                previous = rows.pop(item["id"], None)
+                if previous and previous["type"] not in (PROFILE, FACT):
+                    raise ValueError("Only preferences are editable")
+                rows[item["id"]] = item
             if changes.get("reset") is True:
                 rows = {k:r for k,r in rows.items() if r["type"] != PERSONA}
             if changes.get("clear") is True:
@@ -113,7 +137,7 @@ class MemoryStore:
                 if value:
                     item = record(PERSONA, name, value, "Настройки образа", True)
                     rows[item["id"]] = item
-            self._commit(rows)
+            self._prune(rows)
             if "enabled" in changes:
                 self.enabled = changes["enabled"] is True
 

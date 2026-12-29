@@ -35,11 +35,20 @@ function restSoon(){
  },120000);
 }
 for(const name of ["pointerdown","keydown","visibilitychange"])document.addEventListener(name,restSoon);
-function actor(s){frame.contentWindow.postMessage(s,location.origin)}
+function loadScene112(){
+ if(frame.getAttribute("src"))return;
+ frame.onload=()=>{actor((talking?"speaking":working?"acting":phase)+" 0");if(working)actor("office sit")};
+ frame.src=frame.dataset.src;
+}
+function actor(s){
+ if(!frame.getAttribute("src"))return;
+ frame.contentWindow.postMessage(s,location.origin)
+}
 function mood(name){
+ if((name==="thinking"||name==="speaking"||name==="working")&&!window.AstraTour?.active)loadScene112();
  clearTimeout(reactionTimer);
  phase=name==="speaking"?"talking":name==="acting"?"working":name;
- txt("phase",({idle:"Готова",thinking:"Обдумываю",talking:"Говорю",working:"Выполняю",listening:"Слушаю",happy:"Рада помочь",surprised:"Удивлена",playful:"В игривом настроении",sleeping:"Отдыхаю"})[phase]);
+ txt("phase",({idle:"На связи",thinking:"Обдумываю",talking:"Говорю",working:"Выполняю",listening:"Слушаю",happy:"Рада помочь",surprised:"Удивлена",playful:"В игривом настроении",sleeping:"Отдыхаю"})[phase]);
  if(phase==="idle")restSoon();
  $("avatar").dataset.emotion=phase;
  // Legacy desktop hosts still expect the speech and action channel names.
@@ -72,11 +81,12 @@ async function say(s,preview=false){
  if(voice.speaker==="windows"){post("speak "+s);return}
  const epoch=++voiceEpoch;
  talking=true;txt("phase","Готовлю озвучку");
- const chunks=AstraVoice.parts(s);
+ const chunks=window.AstraTour?.active?[{text:s,clear:true}]:AstraVoice.parts(s);
  try{
  let next=null;
  for(const [index,{text:line,clear}] of chunks.entries()){
   if(epoch!==voiceEpoch)return;
+  globalThis.astraWake?.speech(line);
   const r=await (next||rpc("voice",{line}));
   if(epoch!==voiceEpoch)return;
   if(!r.wav){AstraVoice.issue(r.error||"Проверь установку Silero.");return}
@@ -103,11 +113,7 @@ function permission(){
  txt("permission",full?"●　Полный доступ до выхода":"◇　Только чат");
  txt("access",full?"Отключить":"Полный доступ");
 }
-function browser(on){
- web=on;$("bar").hidden=!web;$("avatar").hidden=web;
- if(!web){post("hide");place();return}
- post("bounds 0 "+(62/innerHeight));post("show https://www.google.com/");
-}
+function browser(on){window.Shell112.open(on?"browser":"chat",on)}
 host.addEventListener("message",async e=>{
  const at=e.data.indexOf(" "),tag=e.data.slice(0,at),v=e.data.slice(at+1);
  if(tag==="reply"){
@@ -221,7 +227,7 @@ function reveal(){
  restSoon();
  pollReminders();
  $("draft").focus();
- globalThis.astraWake?.ready();
+ globalThis.astraWake?.ready();window.Shell112?.reveal();
 }
 function modeText(){
  if(config.mode==="commands")return "Локальные команды доступны";
@@ -256,6 +262,7 @@ $("active").onchange=async e=>{
  order=[n,...order.filter(p=>p!==n)];await enter();
 };
 function showKeys(hybrid=false){
+ loadScene112();
  if(working||connecting)return;
  enterHybrid=hybrid;
  if(full)post("access off");
@@ -275,10 +282,11 @@ function render(){
    const b=node("button",r.title,()=>{if(!working){sid=r.id;render()}});b.title=r.title;if(sid===r.id)b.className="selected";return b;
  }));
  if(!sessions.length)$("history").append(node("small","Здесь появятся ваши чаты"));
+ window.Shell112?.title(row);
  const area=$("messages");area.replaceChildren();txt("latency","");
  if(!row){
    const empty=node("div","");empty.id="empty";
-   const icon=new Image();icon.src="logo.png";empty.append(icon,node("h2","Чем помочь?"),node("p","Напишите вопрос или выберите инструмент."));area.append(empty);
+   window.Shell112?.welcome(empty);area.append(empty);
  }
  for(const m of row?.messages||[])message(m);
  area.scrollTop=area.scrollHeight;
@@ -286,12 +294,13 @@ function render(){
 function message(m){
  const el=node("section","");el.className=m.role;
  m.text.split("\x60\x60\x60").forEach((part,i)=>el.append(i%2?node("pre",part):document.createTextNode(part)));
+ if(m.model)window.Shell112?.illustrate(el,m);
  if(m.model){const label=m.model+" · "+(m.ms/1000).toFixed(2)+" с";el.append(node("small",label));txt("latency",label)}
  const area=$("messages");area.append(el);area.scrollTop=area.scrollHeight;
 }
 $("new").onclick=()=>{if(!working){sid="";render();notice("");$("draft").focus()}};
 $("access").onclick=()=>post("access "+(full?"off":"on"));
-$("patrol").onclick=()=>post("minimize");
+
 $("voice").onchange=()=>{if(!$("voice").checked)silent();AstraVoice.save()};
 let listening="off",polling=false,consent=false,epoch=0;
 async function listen(mode){
@@ -452,8 +461,8 @@ function routeBrowser111(text){
      if(!full||!$("resume").hidden||token!==epoch111)break;
      const browserId=step.browser||target111;
      if(browserId==="webview"){
-        web=true;$("bar").hidden=false;$("avatar").hidden=true;
-        post("bounds 0 "+(62/innerHeight));
+        window.Shell112.open("browser",true);
+        
      }else if(web)browser(false);
      browserState111("EXECUTING",step.action.startsWith("search")?"Ищу информацию…":step.action==="open"?"Открываю браузер…":"Проверяю действие…");
      result=await rpc("browser111",{browser:browserId,action:step.action,arg:step.arg||""});
@@ -476,7 +485,7 @@ function routeBrowser111(text){
  return true;
 }
 function local(text,skill=""){
- if(!skill&&routeBrowser111(text))return true;
+ if(!skill&&(window.AstraNative?.route(text)||routeBrowser111(text)))return true;
  const p=text.toLowerCase().replace(/^астра[, ]+/,"").replace(/[.!?]+$/,"");
  if(skill&&(!full||!$("resume").hidden)&&!["patrol_mode","conversation_mode"].includes(skill))return false;
  if(skill==="open_application"){
@@ -508,8 +517,8 @@ function local(text,skill=""){
    if(!full){notice("Для управления браузером включи «Полный доступ».");return true}
    if(plan.mode==="takeback")post("resume-control");
    else if(plan.mode==="handoff"||plan.mode==="internal"){
-     web=true;$("bar").hidden=false;$("avatar").hidden=true;
-     post("bounds 0 "+(62/innerHeight));post("show "+($("url").value?"":"https://www.google.com/"));
+     window.Shell112.open("browser",true);
+     post("show "+($("url").value?"":"https://www.google.com/"));
      if(plan.mode==="handoff")post("handoff");
    }
    else if(plan.mode==="search")post("desk-navigate new Opera|search|"+plan.text);
@@ -553,7 +562,7 @@ $("stop").onclick=()=>{if(browserBusy111){routeBrowser111("Стоп");if(!workin
 $("draft").onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();$("send").requestSubmit()}};
 $("send").onsubmit=async e=>{
  e.preventDefault();const text=$("draft").value.trim();if(!text||!active||!$("gate").hidden||$("profileDialog").open)return;
- if(routeBrowser111(text)){$("draft").value="";return}
+ if(globalThis.AstraTour?.handle(text)||window.AstraNative?.route(text)||routeBrowser111(text)){$("draft").value="";return}
  if(working||connecting||$("modelDialog").open)return;
  $("draft").value="";notice("");if(local(text))return;
  working=true;stopping=false;deferredMood="";silent();work(true);
@@ -970,6 +979,7 @@ $("modeHybrid").onclick=()=>{consentView(true);$("acceptHybrid").focus()};
 $("rejectHybrid").onclick=()=>{consentView(false);$("modeHybrid").focus()};
 $("acceptHybrid").onclick=()=>{consentView(false);changeMode("hybrid")};
 (async()=>{
+ if(document.readyState==="loading"||!window.Shell112)await new Promise(r=>document.addEventListener("DOMContentLoaded",r,{once:true}));
  place();config=await rpc("init");
  if(config.error)return txt("status",config.error);
  AstraVoice.init();
@@ -1000,4 +1010,5 @@ $("acceptHybrid").onclick=()=>{consentView(false);changeMode("hybrid")};
    else txt("restoreMessage","Облако недоступно. Запусти локальную модель или проверь ключи.");
   }
  }
+ if(!active&&!config.savedModel&&config.mode!=="cloud")await commandsOnly();
 })();

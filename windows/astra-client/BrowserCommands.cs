@@ -39,6 +39,12 @@ internal sealed partial class ChatWindow {
         }catch(BrowserError e){state=e.State;message=e.Message;}
         catch(Exception){state="FAILED";message="Не удалось подтвердить действие. Проверь вкладку и повтори команду.";}
         finally{browserRunning=false;}
+        // A newly created WebView has no content. Let the trusted local shell
+        // render its start page until a real destination is requested.
+        if(state=="VERIFIED"&&requested&&page.CoreWebView2!=null&&
+           !Allowed(page.CoreWebView2.Source)&&!busy&&!userControl){
+            requested=false;page.Visible=false;Notify("start112","1");
+        }
         Notify("reply",wire.Serialize(new{i=id,state=state,message=message,count=tabs.Count}));
     }
 

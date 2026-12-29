@@ -1,0 +1,253 @@
+"use strict";
+window.Shell112=(()=>{
+ const icon=icon112;
+ function paintButton(id,name,size=22){
+  const el=$(id);el.insertAdjacentHTML("afterbegin",icon(name,size));if(el.title)el.setAttribute('aria-label',el.title);
+ }
+ const tabs={chat:"talk112",browser:"web",planner:"plan112",models:"models",memory:"memory",tools:"more112",settings:"prefs112"};
+ const art={chat:6,browser:2,planner:7,models:8,memory:3,tools:5,settings:4};
+ const root=$("chat"),pane=$("pane112"),portrait=$("portrait112");
+ let view="chat",testing=false,awake=null,entries=[],onlyNotes=false,scan=0,timer;
+ const choose=(ids,id)=>ids.forEach(x=>$(x).setAttribute("aria-pressed",x===id));
+ for(const [k,id] of Object.entries(tabs)){
+  paintButton(id,k==="tools"?"more":k,25);
+  $(id).onclick=()=>open(k);
+ }
+ for(const [id,k] of Object.entries({new:"plus",brandSpark:"spark",submit:"send",patrol:"desk",voiceRow:"speaker",recents112:"history",attach112:"attach",mic:"mic",add112:"plus",detail112:"lock",micInfo:"info",sample112:"play",findModels112:"search",gguf112:"folder",advanced112:"lock"}))paintButton(id,k);
+ paintButton("scene112","spark",36);paintButton("headStar","spark",34);
+ for(const b of document.querySelectorAll(".brand button[data-native]"))b.innerHTML=icon(b.dataset.native,20);
+ for(const b of document.querySelectorAll("#pane112>section>h1,#memoryView h1"))b.insertAdjacentHTML("afterbegin",icon("spark",43));
+ for(const b of document.querySelectorAll(".find112"))b.insertAdjacentHTML("afterbegin",icon("search",27));
+ for(const [i,b] of Array.from($("toolGrid").children).entries()){
+   const pic=node("span","");pic.className="toolArt";
+   pic.style.backgroundPosition=(-(i%2?595:275))+"px -"+[235,405,577][i>>1]+"px";b.prepend(pic);
+ }
+ const extras=$("extras112");const x=node("button","",()=>{extras.classList.toggle("expanded");x.innerHTML=icon(extras.classList.contains("expanded")?"close":"more",24)});
+ x.title="Программы и игры, квоты, обучение и копия профиля";x.id="extrasLauncher";x.innerHTML=icon("more",24);$("toolsView").prepend(x);
+ extras.before(node("p",""));const none=extras.previousSibling;
+ $("toolQuery").oninput=()=>{
+   extras.classList.remove("expanded");x.innerHTML=icon("more",24);const q=$("toolQuery").value.toLowerCase().trim();let count=0;
+   for(const b of document.querySelectorAll("#toolGrid button,#extras112 button")){
+     b.hidden=!b.textContent.toLowerCase().includes(q);if(!b.hidden)count++;
+   }
+   none.textContent=count?"":"Такого инструмента нет.";
+ };
+ const show3D=()=>{root.classList.toggle("live112",localStorage.getItem("astra.3d")==="yes");if(root.classList.contains("live112"))loadScene112();$("scene112").setAttribute("aria-pressed",root.classList.contains("live112"));place()};
+ $("scene112").onclick=()=>{localStorage.setItem("astra.3d",root.classList.contains("live112")?"no":"yes");show3D()};
+ function welcome(empty){
+   empty.innerHTML='<div class="star112"><svg viewBox="0 0 300 210"><defs><linearGradient id="stone112" x2="1" y2="1"><stop stop-color="#f6fffe"/><stop offset=".45" stop-color="#45ffe3"/><stop offset=".6" stop-color="#06978d"/><stop offset="1" stop-color="#bbfff4"/></linearGradient><linearGradient id="trace112"><stop stop-color="#b797ff"/><stop offset=".4" stop-color="#7654ff" stop-opacity=".2"/><stop offset="1" stop-color="#81ffef"/></linearGradient></defs><g transform="rotate(-20 150 110)"><ellipse rx="140" ry="33" cx="150" cy="110" fill="none" stroke="url(#trace112)" stroke-width="2"/></g><g stroke="#cdfff3" stroke-width="1.5" fill="url(#stone112)"><path d="M150 14Q163 90 233 100Q163 112 150 189Q137 112 67 100Q137 90 150 14Z"/><path d="M150 14 150 100 67 100Q137 90 150 14M233 100 150 100 150 189Q163 112 233 100" fill="#c6fff7" opacity=".58"/></g><path fill="#adffef" d="M72 30q2 12 11 13-9 2-11 13-1-11-10-13 9-1 10-13M226 142q1 7 9 10-8 1-9 10-1-8-8-10 7-1 8-10"/></svg></div><h2>Привет!</h2><p>С чего начнём?</p>';
+   const quick=node("div","");quick.id="quick112";
+   for(const [k,label,fn] of [["browser","Открыть браузер",()=>open("browser")],["planner","Составить план",()=>open("planner")],["bell","Напомнить",()=>{open("planner");$("plNew")?.click()}]]){
+    const b=node("button",label,fn);b.insertAdjacentHTML("afterbegin",icon(k,22));quick.append(b)
+   }
+   empty.append(quick);
+   rpc("memory").then(r=>{
+    const name=r.enabled&&r.items?.find(x=>x.kind==="Имя")?.text.replace(/^(?:меня зовут|зови меня|обращайся ко мне(?: как)?|мене звати|my name is|call me) +/i,"");
+    if(name&&name.length<32)empty.querySelector("h2").textContent="Привет, "+name+"!";
+    if(r.name)txt("actorName",r.name.split(" ")[0].slice(0,16));
+   });
+ }
+ function title(row){
+   txt("title112",row?.title||"");$("headStar").hidden=!row;$("recentBox").hidden=true;
+ }
+ function illustrate(el,m){
+   const last=$("messages").lastElementChild;
+   if(last?.classList.contains("user")&&/праг[аеуи]/i.test(last.textContent)&&/карлов мост/i.test(m.text)){
+     const photo=node("div","");photo.className="praha112";photo.role="img";photo.ariaLabel="Карлов мост в Праге • иллюстрация";
+     el.append(photo,node("button","В план",()=>open("planner")));
+   }
+ }
+ function reveal(){
+  open("chat");show3D();AstraTour.offer();
+  const local=["commands","local"].includes(config.mode);
+  $("active").hidden=local;$("modelChoice112").hidden=!local;
+  $("modelChoice112").firstElementChild.textContent=config.mode==="local"?(config.localName||"Локально"):"Выбрать модель";
+ }
+ function open(k,live=false){
+   if(!(k in tabs))return;
+   if(view==="browser"&&k!=="browser")window.Browser112.close();
+   if(view==="planner"&&k!=="planner")window.AstraPlanner.close();
+   if(view==="settings"&&k!=="settings")endTest();
+   view=k;root.dataset.view=k;if(k==="settings")$("settingsView").scrollTop=0;
+   for(const id of Object.keys(tabs)){
+    $(id==="chat"?"conversation112":id+"View").hidden=k!==id;
+    $(tabs[id]).classList.toggle("here112",k===id);
+   }
+   $("recentBox").hidden=true;portrait.style.backgroundImage='url("art'+art[k]+'.png")';
+   $("notice").textContent="";
+   switch(k){
+    case "browser":window.Browser112.open(live);break;
+    case "planner":window.AstraPlanner.open();break;
+    case "settings":settings("audio112");break;
+    case "models":machines(false);break;
+    case "memory":onlyNotes=false;$("find112").value="";memory();break;
+    case "tools":$("toolQuery").value="";$("toolQuery").oninput();break;
+    case "chat":$("draft").focus();$("messages").scrollTop=$("messages").scrollHeight;break;
+   }
+   place();
+ }
+ const origNew=$("new").onclick;
+ $("new").onclick=()=>{open("chat");origNew()};
+ $("closeweb").onclick=()=>open("chat");
+ $("recents112").onclick=()=>{$("recentBox").hidden=!$("recentBox").hidden};
+ $("recents112").setAttribute("aria-label","История");
+ const pick=node("button","",()=>open("models"));pick.type="button";pick.id="modelChoice112";pick.title="Выбрать модель на ПК или подключить облачный API";
+ pick.innerHTML="<span></span>"+icon("chevron-right",15);$("active").before(pick);
+ $("nav112").appendChild($("prefs112"));
+ $("adapter111").remove();$("control112").prepend(adapter111);
+ $("see").addEventListener("click",()=>{if(!full)access()});
+ function access(){open("settings");settings("permission112")}
+ function edit(entry={}){
+   const box=modal(entry.id?"Изменить запись":"Новая запись");
+   const title=node("input",""),body=node("textarea",""),msg=node("p","");
+   title.placeholder="Тема";title.value=entry.kind||"Заметка";title.maxLength=40;
+   body.rows=5;body.maxLength=600;body.placeholder="Что запомнить?";body.value=entry.text||"";
+   const save=node("button","Сохранить на этом ПК",async()=>{
+    save.disabled=true;
+    const r=await rpc("memory",{note:{id:entry.id||"",kind:title.value.trim(),text:body.value.trim()}});
+    if(r.error){msg.textContent=r.error;save.disabled=false;return}
+    $("modal").close();if(view==="memory")memory();
+   });save.className="primary";
+   box.append(title,body,node("p","Только на этом компьютере. Пароли и ключи сюда не добавляй."),msg,save);
+   body.focus();
+ }
+ function draw(){
+  const q=$("find112").value.trim().toLowerCase(),list=$("records112");
+  list.replaceChildren();
+  for(const entry of entries){
+    if(onlyNotes&&entry.kind!=="Заметка"||!(entry.text+" "+entry.kind).toLowerCase().includes(q))continue;
+    const row=node("div",""),info=node("div","");
+    row.className="record112";row.innerHTML=icon(/имя|общение|подробность/i.test(entry.kind)?"chat":/путеш/i.test(entry.kind)?"pin":"star",40);
+    info.append(node("strong",entry.kind),node("p",entry.text));info.title=entry.text;row.append(info);
+    for(const [k,label,fn] of [["edit","Изменить",()=>edit(entry)],["more","Подробнее",()=>{
+      const box=modal(entry.kind);box.append(node("p",entry.text),node("small",entry.private===false?"Доступно для облачного контекста":"Только на этом ПК"),node("button","Удалить",async()=>{
+       if(!confirm("Удалить запись?"))return;
+       $("modal").close();await memory({remove:entry.id});
+      }));
+    }]]){
+     const b=node("button","",fn);b.title=label;b.innerHTML=icon(k,24);row.append(b);
+    }
+    list.append(row)
+  }
+  if(!list.children.length)list.append(node("p",q?"Совпадений нет.":onlyNotes?"Добавь первую заметку.":"Здесь появятся твои записи. Чтобы я запомнила предпочтение, скажи «Запомни, что я люблю пешие прогулки»."));
+ }
+ async function memory(data={}){
+   const r=await rpc("memory",data);
+   if(r.error){notice(r.error);return}
+   $("remember112").checked=r.enabled;entries=(r.items||[]).slice().reverse();draw();
+ }
+ $("find112").oninput=draw;$("remember112").onchange=()=>memory({enabled:$("remember112").checked});
+ $("add112").onclick=()=>edit(onlyNotes?{}:{kind:"Общение"});
+ $("detail112").onclick=()=>openProfile("memoryTab");
+ $("profileDialog").addEventListener("close",()=>{if(view==="memory")memory();if(view==="settings")settings("persona112")});
+ $("notes112").onclick=()=>{open("memory");onlyNotes=true;draw()};
+ $("album112").onclick=$("photos112").onclick=()=>openProfile("galleryTab");
+ $("editBio112").onclick=()=>openProfile();
+ $("catalog112").onclick=()=>window.AstraNative.catalog();
+ $("credits112").onclick=()=>$("credits").click();
+ $("timer112").onclick=()=>{
+   const box=modal("Таймер"),min=node("input",""),label=node("input",""),msg=node("p","");
+   min.type="number";min.min=1;min.max=1440;min.value=5;label.placeholder="Например, заварить чай";
+   box.append(node("label","Через сколько минут?"),min,label,msg,node("button","Запустить",async()=>{
+     if(!min.reportValidity()||!min.valueAsNumber)return;
+     const r=await rpc("chat",{sid,text:"Напомни через "+min.value+" минут "+(label.value.trim()||"Таймер")});
+     if(!r.session){msg.textContent=r.error||"Не удалось создать напоминание.";return}
+     sid=r.session.id;sessions=[r.session,...sessions.filter(s=>s.id!==sid)];render();
+     $("modal").close();open("planner");
+   }));
+ };
+ $("files112").onclick=$("attach112").onclick=()=>$("file112").click();
+ $("file112").onchange=async()=>{
+  const f=$("file112").files[0];$("file112").value="";
+  if(!f)return;if(f.size>1000000||!/\.(txt|md|log|csv|json)$/i.test(f.name))return notice("Выбери текстовый файл до 1 МБ.");
+  const box=modal(f.name),t=await f.text();
+  box.append(node("pre",t),node("button","Вставить в черновик",()=>{
+    if(t.length>8000)return alert("Вставь в чат нужный фрагмент вручную.");
+    $("modal").close();open("chat");$("draft").value+=t;
+  }));
+ };
+ function card(list,index,name,description,label,fn,selected=false){
+  const row=node("div",""),info=node("div",""),cube=node("span","");
+  cube.className="cube112";cube.style.backgroundPosition="-284px -"+[255,380,501][index%3]+"px";
+  row.className="machine112"+(selected?" selected112":"");info.append(node("strong",name),node("small",description));row.title=name;
+  row.append(cube,info,node("button",label,fn));list.append(row);
+ }
+ async function machines(cloud){
+  const seq=++scan;
+  choose(["onPC112","inCloud112"],cloud?"inCloud112":"onPC112");
+  $("chooseLocal112").hidden=cloud;$("providers112").hidden=!cloud;
+  if(cloud){
+   const list=$("slots112");list.replaceChildren();
+   for(const [i,n] of Object.keys(config.providers).entries()){
+    const b=node("button","Создать ключ ↗",()=>post("provider "+i)),row=node("div","");
+    row.append(node("strong",config.providers[n][0]),node("small",config.states[n]||"Не задан"),b);list.append(row);
+   }
+   return;
+  }
+  const list=$("machines112");list.replaceChildren();
+  const base=localReady&&/qwen3[-\s]*1[.,]7/i.test(config.localName);
+  card(list,0,"Qwen3 1.7B",base?"Локально · GGUF":"Для повседневных задач · 1,83 ГБ",base?"✓ Активна":progress.state==="paused"?"Продолжить":"Скачать ↓",()=>base?showModels():startModel(),base);
+  if(window.AstraTour?.active)return;
+  const r=await rpc("models");if(seq!==scan)return;
+  let i=1;
+  for(const m of r.models||[]){
+   if(base&&m.name===config.localName)continue;
+   const current=localReady&&m.name===config.localName;
+   card(list,i++,m.name,[m.kind,m.size?bytes(m.size):"",m.status].filter(Boolean).join(" · "),current?"✓ Активна":m.compatible?"Выбрать":"Подробнее",()=>current||!m.compatible?showModels():startModel(m.id),current);
+  }
+  if(r.error)list.append(node("p",r.error));
+ }
+ $("onPC112").onclick=()=>machines(false);$("inCloud112").onclick=()=>machines(true);
+ $("connect112").onclick=()=>$("keys").click();$("hybrid112").onclick=()=>{showModels(false);consentView(true)};
+ $("advanced112").onclick=$("findModels112").onclick=()=>showModels();
+ $("gguf112").onclick=()=>{showModels(false);if($("modelDialog").open)$("pickFile").click()};
+ function feedback(t){txt("feedback112",t||"")}
+ async function endTest(){
+  if(!testing)return;testing=false;txt("test112","Начать тест");$("mic112").classList.remove("testing112");
+  await astraWake.endTest();feedback("");
+ }
+ async function settings(tab){
+   choose(["audio112","permission112","persona112"],tab);
+   $("listen112").hidden=tab!=="audio112";$("control112").hidden=tab!=="permission112";$("traits112").hidden=tab!=="persona112";
+   if(tab!=="audio112")endTest();
+   if(tab==="persona112"){const r=await rpc("memory");txt("bio112",r.personality||r.error);return}
+   if(tab!=="audio112")return;
+   $("speaker112").replaceChildren(...Array.from($("speaker").options,o=>new Option(o.text,o.value)));
+   $("speaker112").value=$("speaker").value;
+   awake=await astraWake.settings();
+   $("device112").replaceChildren(...awake.devices.map(d=>new Option(d.label,d.id)));
+   $("device112").value=awake.device;$("wake112").checked=awake.auto;
+ }
+ for(const t of ["audio112","permission112","persona112"])$(t).onclick=()=>settings(t);
+ $("speaker112").onchange=()=>{$("speaker").value=$("speaker112").value;AstraVoice.save()};
+ $("sample112").onclick=()=>$("testSpeech").click();
+ paintButton("sound112","mic",72);
+ for(const side of $("mic112").querySelectorAll("span"))for(let j=0;j<27;j++){
+   const bar=node("b","");bar.style.height=(4+Math.exp(-Math.pow((j-18)/3,2))*94+Math.exp(-Math.pow((j-8)/3,2))*38+8*Math.sin(j/2))+"px";side.append(bar);
+ }
+ $("test112").onclick=$("sound112").onclick=async()=>{
+  if(testing)return endTest();
+  if(!awake)return;
+  testing=true;txt("test112","Остановить тест");$("mic112").classList.add("testing112");
+  const x=await astraWake.test({device:$("device112").value,threshold:awake.threshold});
+  if(!x.ok||view!=="settings"){await endTest();feedback(x.error)}
+ };
+ $("device112").onchange=$("wake112").onchange=async(e)=>{
+  await endTest();
+  const opts={device:$("device112").value,auto:$("wake112").checked};
+  if(e.target.id==="wake112")opts.enabled=opts.auto;
+  const x=await astraWake.configure(opts);
+  feedback(x.error);settings("audio112");
+ };
+ window.addEventListener("astra-mic",({detail:d})=>{
+  $("micBadge112").hidden=testing||d.mode==="off";
+  txt("micBadge112",d.mode==="talk"?"Слушаю · выключить":"Жду «Привет, Астра» · выключить");
+  if(testing&&!d.testing&&d.mode==="off"){endTest();return}if(testing){$("mic112").style.setProperty("--level",Math.max(.05,d.level/60));feedback(d.error||d.phrase||d.info||"Уровень "+d.level+"%")}
+ });
+ $("micBadge112").onclick=()=>astraWake.listen("off");
+ $("commands112").onclick=()=>window.AstraTour.commands();
+ $("guide112").onclick=$("again112").onclick=()=>window.AstraTour.offer(true);
+ $("notice").onclick=()=>{if(!full&&/доступ/i.test($("notice").textContent))access();else notice("")};
+ new MutationObserver(()=>{clearTimeout(timer);if(!working&&$("notice").textContent)timer=setTimeout(()=>{if(!working)notice("")},7500)}).observe($("notice"),{childList:true});
+ return {open,reveal,welcome,title,illustrate,access,get view(){return view}};
+})();

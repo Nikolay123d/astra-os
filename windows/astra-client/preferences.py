@@ -1,6 +1,6 @@
 """Profile preferences. The caller persists these fields inside the encrypted profile."""
 import base64, calendar, datetime, io, re, secrets
-from memory_store import SENSITIVE, PROFILE, FACT, EPISODE, WORK, SUMMARY
+from memory_store import SENSITIVE, PROFILE, FACT, EPISODE, WORK, SUMMARY, MANUAL, manual_note
 
 DEFAULTS=dict(
     persona="Ты Астра Левина, ИИ-помощница с характером молодой преподавательницы. Говори от первого лица в женском роде.",
@@ -31,6 +31,21 @@ def view(settings,memory=None):
             "photos":list(settings.get("album",[]))}
 def edit(settings,a):
     changes={}
+    replaced=None
+    if "note" in a:
+        if a.get("clear") or a.get("remove"):
+            raise ValueError("Нельзя одновременно удалить и изменить запись.")
+        note=manual_note(a["note"])
+        items=settings.get("preferences",[])
+        replaced=next((x for x in items if x["id"]==note["id"]),None)
+        if a["note"].get("id") and not replaced:
+            raise ValueError("Запись не найдена.")
+        if not replaced and len(items)>=40:
+            raise ValueError("В памяти уже 40 записей.")
+        changes["preferences"]=[x for x in items if x is not replaced]+[note]
+        # Client.handle persists settings first and passes the same request to
+        # MemoryStore.edit. Share the generated ID across both encrypted copies.
+        a["note"]=note
     if a.get("reset") is True:changes["persona"]={}
     for k,n in LIMITS.items():
         if k not in a:continue
@@ -44,9 +59,9 @@ def edit(settings,a):
     if "enabled" in a:changes["remember"]=a["enabled"] is True
     if a.get("clear") is True:changes["preferences"]=[]
     elif a.get("remove"):changes["preferences"]=[v for v in settings.get("preferences",[]) if v["id"]!=a["remove"]]
-    if a.get("remove") or a.get("clear") is True or a.get("enabled") is False:
+    if replaced or a.get("remove") or a.get("clear") is True or a.get("enabled") is False:
         # Preserve readable history, remove recalled data from future prompts.
-        target=next((x["text"].casefold() for x in settings.get("preferences",[])
+        target=replaced["text"].casefold() if replaced else next((x["text"].casefold() for x in settings.get("preferences",[])
                      if x["id"]==a.get("remove")),None)
         hide_all=not target or a.get("clear") is True or a.get("enabled") is False
         changes["sessions"]=[]
@@ -95,6 +110,7 @@ def observe(settings,text,local):
         elif re.match(r"^(?:я (?:люблю|предпочитаю|не люблю|люблю, когда)|мне нравится|мені подобається|i (?:like|prefer|love)) ",s,re.I):key="Предпочтение"
         elif explicit:key="По просьбе"
         if not key:continue
+        if any(x.get("source")==MANUAL and x["text"].casefold()==s.casefold() for x in items):continue
         contrast=re.fullmatch(r"я (?:не )?люблю (.+)",s,re.I)
         items=[x for x in items if x["text"].casefold()!=s.casefold() and not (key in ("Имя","Язык","Подробность") and x["kind"]==key)
                and not (contrast and re.fullmatch(r"я (?:не )?люблю "+re.escape(contrast[1]),x["text"],re.I))]

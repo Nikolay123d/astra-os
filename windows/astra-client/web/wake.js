@@ -16,7 +16,10 @@ globalThis.astraWake=(()=>{
  '<div class="wakeButtons"><button id="wakeLater" class="link">Настроить позже</button><button id="wakeSave" class="accent">Сохранить</button></div>';
  document.body.append(wizard);
  const device=$("wakeInput"),auto=$("wakeAuto"),connect=$("wakeConnect");
- let first=true,asked=false,testing=false,opening=false,remember={},speechHasControl=false;
+ let first=true,asked=false,testing=false,opening=false,remember={},echo=[];
+ let trial=null,trialTimer,trialEpoch=0;
+ const touring=()=>!!globalThis.AstraTour?.active;
+ const threshold=value=>Math.min(100,Math.max(0,Math.round(Number(value)||0)));
  let generation=0,pollBusy=false,changing=false,saving=false,desired="off",sequence=Date.now()*1024;
  const label={DISABLED:"Микрофон выключен",IDLE:"Микрофон на паузе",LISTENING_FOR_WAKE_WORD:"Жду «Привет, Астра»",LISTENING_FOR_COMMAND:"Слушаю команды",PROCESSING:"Работаю · можно сказать «Стоп»",SPEAKING:"Говорю",ERROR:"Проверь микрофон"};
  function blocked(){
@@ -25,6 +28,11 @@ globalThis.astraWake=(()=>{
  function status(r){
    const state=r.state||"DISABLED";
    const message=r.info||r.error||label[state];
+   globalThis.dispatchEvent(new CustomEvent("astra-mic",{detail:{
+     state,mode:listening,level:r.level||0,vad:!!r.vad,sampleRate:r.sampleRate||0,
+     woken:!!r.woken,phrase:r.phrase||"",info:r.info||"",error:r.error||"",testing,
+     threshold:r.threshold??threshold((trial||remember).threshold)
+   }}));
    $("ears").dataset.state=state;
    if($("ears").textContent!==message)txt("ears",message);
    $("mute").hidden=listening==="off";
@@ -38,6 +46,11 @@ globalThis.astraWake=(()=>{
    if(r.woken||r.phrase)txt("wakeHeard","Услышала «"+[r.woken?"Привет, Астра":"",r.phrase].filter(Boolean).join(", ")+"»");
  }
  function interrupt(){
+   if(touring()){
+     globalThis.AstraTour.stop();
+     silent();
+     return;
+   }
    silent();
    if(typeof browserBusy111!=="undefined"&&browserBusy111)routeBrowser111("Стоп");
    if(working)$("stop").click();
@@ -58,8 +71,11 @@ globalThis.astraWake=(()=>{
    let r;
    try{
      for(let attempt=0;attempt<5;attempt++){
-       r=await rpc("listen",{mode,approved:!automatic&&asked,auto:automatic,device:testing?device.value:remember.device,
-          muted:blocked()||wizard.open&&!testing,speaking:talking,processing:working,echo:speechHasControl,seq:++sequence});
+       const tour=touring()&&!testing;
+       r=await rpc("listen",{mode,approved:!automatic&&asked,auto:automatic,
+          device:trial?.device||(testing?device.value:remember.device)||"default",
+          threshold:threshold((trial||remember).threshold),tour,
+          muted:!testing&&!tour&&(blocked()||wizard.open),speaking:talking,processing:working,echo,seq:++sequence});
        if(epoch!==generation)return;
        if(!r.retry||poll)break;
        await new Promise(resolve=>setTimeout(resolve,200));
@@ -69,18 +85,23 @@ globalThis.astraWake=(()=>{
      if(epoch===generation){if(poll)pollBusy=false;else changing=false}
    }
    if(r.expired&&asked&&desired!=="off"&&!blocked())return listen(desired);
+   if(poll&&r.error&&!r.mode){
+     status({...r,state:"ERROR"});
+     return;
+   }
    listening=r.mode||"off";
    if(listening==="off"){asked=false;desired="off"}
    else desired=listening;
    status(r);
-   if(wizard.open)return;
+   if(wizard.open||testing)return r;
    if(previous!==listening){
      if(!working&&!talking)mood(listening==="talk"?"listening":"idle");
      post("desk-mode "+(listening==="talk"?"talk":"patrol"));
    }
    if(r.phrase==="стоп"||poll&&previous==="talk"&&listening!=="talk"&&!r.error)interrupt();
+   if(touring())return r;
    if(listening==="patrol"&&!automatic&&!keepWindow&&(previous!=="patrol"||mode==="patrol"))post("minimize");
-   if(!r.phrase||r.phrase==="стоп"||!active||blocked()||talking||listening!=="talk")return;
+   if(!r.phrase||r.phrase==="стоп"||!active||blocked()||talking||listening!=="talk")return r;
    if(typeof routeBrowser111==="function"&&routeBrowser111(r.phrase))return;
    if(working||connecting||$("modelDialog").open){
      if(!local(r.phrase))notice("Сначала завершу ответ. Чтобы прервать его, скажи «Астра, стоп».");
@@ -91,10 +112,65 @@ globalThis.astraWake=(()=>{
    $("send").requestSubmit();
    $("draft").value=draft;
  }
+ async function settings(){
+   const r=await rpc("listen",{mode:"devices"});
+   const saved=config?.wake||remember;
+   return {devices:r.devices||[],device:saved.device||"default",threshold:threshold(saved.threshold),
+     auto:saved.auto===true,configured:!!saved.configured,mode:listening,enabled:listening!=="off"&&!testing,
+     testing,error:r.error};
+ }
+ async function endTest(){
+   ++trialEpoch;
+   clearTimeout(trialTimer);
+   if(trial){
+     trial=null;
+     await listen("off");
+     testing=false;
+     status({state:"DISABLED"});
+   }
+ }
+ async function test(options={}){
+   if(wizard.open||changing)return {ok:false,error:"Заверши текущую проверку микрофона."};
+   clearTimeout(trialTimer);
+   const id=++trialEpoch;
+   if(listening!=="off")await listen("off");
+   if(id!==trialEpoch)return {ok:false};
+   trial={device:options.device||remember.device||"default",threshold:threshold(options.threshold??remember.threshold)};
+   testing=asked=true;
+   const r=await listen("patrol",false,true);
+   if(id!==trialEpoch)return {ok:false};
+   if(!r||r.mode==="off"){
+     await endTest();
+     return {ok:false,error:r?.error||r?.info||"Не удалось подключить микрофон."};
+   }
+   trialTimer=setTimeout(endTest,60000);
+   return {ok:true};
+ }
+ async function configure(options={}){
+   if(wizard.open||changing)return {ok:false,error:"Подожди завершения переключения микрофона."};
+   const saved=config?.wake||remember;
+   const newDevice=options.device||saved.device||"default";
+   if(trial)await endTest();
+   const requested=options.enabled===true?"patrol":options.enabled===false?"off":listening;
+   if(requested==="off"&&listening!=="off")await listen("off");
+   const r=await rpc("listen",{mode:"configure",device:newDevice,threshold:threshold(options.threshold??saved.threshold),
+     auto:options.auto===undefined?saved.auto===true:options.auto===true});
+   if(!r.wake)return {ok:false,error:r.error||"Не удалось сохранить выбор микрофона."};
+   remember=r.wake;
+   if(config)config.wake=remember;
+   if(listening!=="off"&&newDevice!==saved.device)await listen("off");
+   if(requested!=="off"&&requested!==listening){
+     asked=true;
+     const started=await listen(requested,false,true);
+     if(listening==="off")return {ok:false,error:started?.error||started?.info||"Не удалось включить микрофон."};
+   }
+   return {ok:true};
+ }
  async function open(){
    if(opening||wizard.open||document.querySelector("dialog[open]"))return;
    opening=true;
    try{
+     if(trial)await endTest();
      if(listening!=="off")await listen("off");
      testing=false;
      auto.checked=remember.auto===true;
@@ -137,7 +213,7 @@ globalThis.astraWake=(()=>{
      if(listening!=="off")await listen("off");
      testing=false;
      if(!later||!remember.configured){
-       const r=await rpc("listen",{mode:"configure",device:later?"default":device.value||"default",auto:!later&&auto.checked});
+       const r=await rpc("listen",{mode:"configure",device:later?"default":device.value||"default",auto:!later&&auto.checked,threshold:threshold(remember.threshold)});
        if(!r.wake){txt("wakeHeard",r.error||"Не удалось сохранить выбор.");return}
        config.wake=remember=r.wake;
      }
@@ -149,17 +225,23 @@ globalThis.astraWake=(()=>{
  $("wakeLater").onclick=()=>finish(true);
  wizard.oncancel=e=>{e.preventDefault();finish(true)};
  $("voiceSettings")?.addEventListener("click",open);
+ if($("patrol"))$("patrol").onclick=()=>listen("patrol");
  function ready(){
    if(!first||!active)return;
    first=false;
    remember=config.wake||{};
-   if(!remember.configured)open();
-   else if(remember.auto===true){asked=true;listen("patrol",true)}
+   globalThis.AstraTour?.offer?.();
+   if(remember.auto===true){asked=true;listen("patrol",true)}
  }
  function speech(s){
-   speechHasControl=/стоп|замолчи|хватит|микрофон|остановись|останови ответ|прекрати/iu.test(s);
-   if(listening!=="off")listen("poll");
+   // Suppress only the controls being quoted by Astra, not all interruption commands.
+   echo=[];
+   if(/стоп/iu.test(s))echo.push("stop");
+   if(/замолчи|хватит|остановись|останови ответ|прекрати/iu.test(s))echo.push("quiet");
+   if(/(?:выключи|отключи|закрой) (?:микрофон|голосовой)/iu.test(s))echo.push("off");
+   if(/(?:останови(?:ть)?|выключи|заверши|закрой|прекрати|прерви|пропусти) (?:обучени|рассказ|тур|инструкц)/iu.test(s))echo.push("tour");
+   if(listening!=="off")queueMicrotask(()=>listen("poll"));
  }
  queueMicrotask(ready);
- return {listen,ready,speech,open};
+ return {listen,ready,speech,open,settings,configure,test,endTest};
 })();
