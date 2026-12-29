@@ -1,0 +1,77 @@
+/* Aurora draws the wallpaper once behind all three panes. */
+:root{--wall:url(aurora.png);--lamp:1;--glass:.44;--aura:1;--ice:#78ffea;--sky:#57dfff;--line113:rgba(159,222,255,.62)}
+body{isolation:isolate;color:#f4f8ff}
+body[data-theme=aurora]{background:#030b21}
+body[data-theme=aurora]:before{content:"";position:fixed;inset:0;pointer-events:none;z-index:-3;background:var(--wall) center center/cover no-repeat;filter:brightness(var(--lamp))}
+body[data-theme=aurora]:has(#chat:is([data-view=planner],[data-view=browser],[data-view=tools])):not(.custom113){--wall:url(orbit.png)}
+body[data-theme=aurora] .brand{background:#03163738;border-bottom:1px solid #85c9f3a6}
+body[data-theme=aurora] #chat{background:transparent;padding:14px 6px 14px 5px;grid-template-columns:16.55vw minmax(0,1fr) 25.8vw;gap:6px}
+body[data-theme=aurora] #nav112,body[data-theme=aurora] #chat aside{border:1px solid var(--line113);border-radius:20px;box-shadow:inset 1px 0 15px #1adffe24,0 0 calc(12px * var(--aura)) #248aff30;background:rgba(4,22,56,var(--glass));backdrop-filter:blur(11px)}
+body[data-theme=aurora] #chat aside{background:rgba(3,14,48,calc(var(--glass) * .79));backdrop-filter:blur(6px)}
+body[data-theme=aurora] #nav112{padding-inline:6px}
+body[data-theme=aurora] #nav112 button{padding-inline:clamp(7px,1.45vw,27px);gap:clamp(7px,1.3vw,20px)}
+body[data-theme=aurora] #nav112 .here112{background:linear-gradient(100deg,#1196967d,#03556460);border:1px solid #46fddd;box-shadow:inset 0 0 calc(var(--aura)*18px) #39ffdb73,0 0 calc(var(--aura)*11px) #30ffd960}
+body[data-theme=aurora] #pane112{background:rgba(2,12,35,calc(var(--glass)*.17));margin:0;box-shadow:none}
+body[data-theme=aurora] #pane112:before,body[data-theme=aurora] #pane112:after,body[data-theme=aurora] #conversation112:before,body[data-theme=aurora] #modelsView:before{display:none}
+body[data-theme=aurora] #pane112>section,body[data-theme=aurora] #conversation112{background:transparent}
+body[data-theme=aurora] #pane112>section:not(#conversation112){border:1px solid #abcfff82;border-radius:20px;box-shadow:inset 1px 0 calc(var(--aura)*10px) #52f8ff7a}
+body[data-theme=aurora] #chat #send,body[data-theme=aurora] #voiceRow,body[data-theme=aurora] #patrol,body[data-theme=aurora] #quick112 button{background:linear-gradient(124deg,rgba(0,69,101,calc(.14 + var(--glass))),rgba(5,17,51,calc(.24 + var(--glass))));backdrop-filter:blur(12px);border:1px solid #a2dcffc9;box-shadow:inset 0 0 calc(var(--aura)*12px) #78ffea35,0 0 calc(var(--aura)*14px) #40dfff55}
+body[data-theme=aurora] #chat #send{margin:0 12px 19px;min-height:62px}
+body[data-theme=aurora] :is(#empty,#actorHead,#pane112 h1,#plannerView,#modelsView,#toolsView,#memoryView,#settingsView){text-shadow:0 2px 6px #000b22,0 1px 2px #00102c}
+body[data-theme=aurora] #messages section{background:rgba(4,24,55,calc(.28 + var(--glass)));backdrop-filter:blur(11px)}
+body[data-theme=aurora] #messages section.user{background:rgba(52,39,119,calc(.25 + var(--glass)))}
+#messages section{overflow-wrap:anywhere;max-width:96%}#messages section :is(pre,table){display:block;max-width:100%;overflow:auto;white-space:pre-wrap}#messages td,#messages th{padding:5px 9px;border-bottom:1px solid #65d8ff55;text-align:left}#messages :is(ul,ol){padding-left:22px;margin:.45em 0;white-space:normal}
+#messages .tools113{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;white-space:normal}
+#chat #messages .tools113 button{padding:5px 9px;min-height:28px;font-size:13px;border-radius:10px;overflow-wrap:anywhere;max-width:100%;height:auto;color:#b9fffa;background:#06233f99}
+#chat #messages .tools113 button:hover{border-color:var(--ice)}
+body[data-theme=aurora] #empty h2{color:#fff;font-size:clamp(30px,min(3.55vw,6.15vh),67px);line-height:1.16;letter-spacing:-.7px;max-width:100%;overflow-wrap:anywhere;background:linear-gradient(100deg,#fff 28%,#88fffe 54%,#e0b5ff 94%);background-clip:text;-webkit-text-fill-color:transparent;text-shadow:none;filter:drop-shadow(0 1px 5px #00326b)}
+body[data-theme=aurora] #empty p{color:#dbefff;font-size:clamp(18px,2vw,29px);margin-top:7px}
+body[data-theme=aurora] #messages #empty{padding-bottom:10vh;animation:hi113 .72s ease-out both}
+@keyframes hi113{from{transform:translateY(8px);opacity:.64}}
+.star112 svg>g:first-of-type{transform-origin:50% 50%;animation:orbit113 11s ease-in-out infinite alternate}
+@keyframes orbit113{from{transform:rotate(-26deg)}to{transform:rotate(-12deg)}}
+#chat.live112 #anchor{inset:4.7% 0 26%}
+body:has(#chat.live112[data-view=browser]) #avatar{visibility:visible!important;display:block!important}
+body:has(#chat.live112) #portrait112{visibility:hidden!important;display:none!important}
+#chat.live112 aside:before{content:"";position:absolute;inset:auto 5% 25.2%;height:6%;border-radius:50%;border:3px solid #92fff4;box-shadow:0 0 calc(19px * var(--aura)) #1dffeb,inset 0 0 calc(17px * var(--aura)) #01ffdc;background:radial-gradient(ellipse,#32ead04f,#46b0d500)}
+#chat.live112 aside:after{content:"";position:absolute;inset:25% 7% 43%;pointer-events:none;border-radius:50%;transform:skewY(-24deg);border-bottom:1.5px solid #bc9aff;border-top:2px solid #63ffea;filter:drop-shadow(0 1px 4px #5feaff);z-index:-1}
+#actorHead{z-index:4;position:relative;pointer-events:none}#actorHead button{pointer-events:auto}
+#look113{padding:11px 14px;display:grid;gap:12px;margin:0 auto;width:min(100%,650px);font-size:17px}
+#look113 label{display:flex;align-items:center;gap:12px;justify-content:space-between;color:#e5f7ff}#look113 input[type=range]{width:46%;accent-color:var(--ice)}
+#look113 input[type=checkbox]{accent-color:#58ffdd;width:21px;height:21px}#look113 .row{flex-wrap:wrap}
+#appearance113{font-size:clamp(12px,1.24vw,18px)}
+body[data-theme=aurora] dialog{background:linear-gradient(160deg,#051d43dc,#10184cde);border-color:#9adbff;backdrop-filter:blur(16px);box-shadow:inset 0 0 calc(20px * var(--aura)) #7fcbff38,0 0 calc(33px * var(--aura)) #677aff8a}
+body[data-theme=aurora] dialog::backdrop{background:#020c200d}
+body[data-theme=aurora] #pane112 :is(.machine112,.record112,.plCard,#traits112,#security){background-color:rgba(4,19,51,var(--glass))}
+body.noMotion113 *,body.noMotion113 *:before,body.noMotion113 *:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+body.eco113 *,body.eco113 *:before,body.eco113 *:after{backdrop-filter:none!important;filter:none!important;box-shadow:none!important}
+@media(min-width:1450px) and (min-height:870px){
+.brand{height:60px;font-size:25px}body #chat{height:calc(100vh - 60px);font-size:clamp(19px,1.29vw,25px)}
+#nav112 button{height:clamp(48px,5.9vh,72px);font-size:clamp(18px,1.38vw,26px)}
+#chat #quick112 button,#chat #draft{font-size:clamp(18px,1.3vw,25px)}
+#quick112{margin-top:4.7vh}
+}
+@media(max-width:1110px),(max-height:685px){
+body #chat,body[data-theme=aurora] #chat{grid-template-columns:17% minmax(0,1fr) 25%;font-size:15px;gap:4px;padding-block:5px}
+#chat #nav112 button,#quick112 button{font-size:14px!important;padding:5px!important;gap:5px!important;min-height:31px;height:6.4vh}
+#chat #nav112 svg,#quick112 svg{width:18px;flex-shrink:0}
+#chat #actorHead h3{font-size:20px}#chat #actorHead{left:7px;top:6px}
+body[data-theme=aurora] #messages #empty{min-height:0;padding:0}
+#quick112{gap:4px;margin-top:18px;flex-wrap:wrap;justify-content:center}
+#chat .star112{height:min(19vh,16vw)}
+#chat #send,body[data-theme=aurora] #chat #send{margin:0 3px 4px;padding:4px;gap:4px;min-height:46px}
+#chat #modelChoice112,#chat #active{max-width:13vw;font-size:12px}#chat #voiceRow,#chat #patrol{font-size:14px;padding:4px;height:7vh;min-height:30px}
+#settingsView .tabs112 button{font-size:13px!important;padding-inline:5px!important}
+#chat #empty h2{font-size:clamp(22px,3vw,32px)}
+}
+@media(max-width:940px){#chat #nav112 button{font-size:12px!important}#nav112 svg{width:15px!important}#chat #nav112{padding-inline:1px!important}#chat #quick112 button{font-size:12px!important}#chat #quick112 svg{display:none}}
+
+
+@media(max-width:980px){#chat .toolArt{transform:scale(.8);margin-block:-10px}}
+body[data-theme=aurora] #chat #nav112 #new{justify-content:center}
+body[data-theme=aurora] #actorHead{background:radial-gradient(ellipse at 38% 30%,#0613346b,transparent 74%)}
+#chat #actorHead{pointer-events:none}
+#chat #actorHead button{pointer-events:auto}
+#chat .star112 svg>g:first-of-type{transform-box:view-box}
+#conversation112:has(#empty) #messages{justify-content:center}
+body[data-theme=aurora] #chat #anchor{pointer-events:none}

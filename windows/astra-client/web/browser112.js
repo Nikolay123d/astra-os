@@ -3,6 +3,8 @@
  "use strict";
  const view=$("browserView"),bar=$("bar"),url=$("url"),go=$("go"),give=$("give"),resume=$("resume"),close=$("closeweb"),micButton=$("webmic");
  if(!view||!bar)return;
+ const separate=document.documentElement.classList.contains("window113");
+ let detached=false,dictating=false,loading113=false;
  function svg(name,size=20){
    const icon=window.icon112(name,size);
    if(typeof icon!=="string")return icon;
@@ -21,9 +23,39 @@
  const viewport=document.createElement("div"),search=document.createElement("form"),address=document.createElement("input"),logo=node("div",""),links=node("div",""),foot=document.createElement("form"),ask=document.createElement("input"),status=node("div","");
  const tools=node("div",""),agent=node("span","");
  for(const [el,id] of [[tabs,"browserTabs"],[nav,"browserNav"],[rail,"browserRail"],[group,"browserAddress"],[home,"browserHome"],[viewport,"browserViewport"],[search,"browserSearch"],[logo,"browserLogo"],[links,"browserLinks"],[foot,"browserAsk"],[status,"browserAlert"],[tools,"browserTools"]])el.id=id;
- let live=false,current="",selected=0,labels=["Новая вкладка"],saved=[];
- try{saved=JSON.parse(localStorage.getItem("astraBookmarks112")||"[]").filter(x=>typeof x==="string"&&/^https?:\/\/[^/]+\/$/i.test(x)).slice(0,8)}catch{}
- function persist(){try{localStorage.setItem("astraBookmarks112",JSON.stringify(saved))}catch{hint("Не удалось сохранить закладки.")}}
+ let live=false,current="",selected=0,labels=["Новая вкладка"],saved=[],recent=[];
+ // Never save page text, query strings, cookies, fragments or sign-in routes.
+ const BOOKS="astraBookmarks113",HISTORY="astraSites113";
+ function cleanURL(text){
+   try{
+     const parsed=new URL(text);
+     if(!/^https?:$/.test(parsed.protocol)||parsed.username||parsed.password||!parsed.hostname.includes(".")||parsed.hostname.endsWith(".local"))return "";
+     const path=parsed.pathname;
+     if(/password|auth|oauth|account|reset|verify|token|key|api|sso|sign.?in|log.?in|captcha|checkout|session|code|pin|otp|credential|payment|[0-9]{5,}|[\w-]{25,}/i.test(parsed.host+path))return parsed.origin+"/";
+     return parsed.origin+path;
+   }catch{return ""}
+ }
+ function records(key){
+   try{
+     let data=localStorage.getItem(key);
+     if(!data&&key===BOOKS)data=localStorage.getItem("astraBookmarks112");
+     return JSON.parse(data||"[]").map(x=>typeof x==="string"?{url:x}:x).filter(x=>x?.url&&cleanURL(x.url)===x.url)
+       .map(x=>({url:x.url,label:String(x.label||new URL(x.url).hostname).slice(0,56),time:Number(x.time)||0})).slice(0,key===HISTORY?60:24);
+   }catch{return []}
+ }
+ function read(){saved=records(BOOKS);recent=records(HISTORY)}
+ read();
+ function persist(key=BOOKS){
+   try{localStorage.setItem(key,JSON.stringify(key===BOOKS?saved:recent))}catch{hint("Не удалось сохранить данные браузера.")}
+   if(key===BOOKS){mark();shortcuts()}
+ }
+ function remember(){
+   const url=cleanURL(current);
+   if(!live||!url||recent[0]?.url===url)return;
+   recent=[{url,label:new URL(url).hostname,time:Date.now()},...recent.filter(x=>x.url!==url)].slice(0,60);
+   persist(HISTORY);
+ }
+ window.addEventListener("storage",e=>{if([BOOKS,HISTORY].includes(e.key)){read();mark();shortcuts()}});
  let timer;
  function hint(line){
    clearTimeout(timer);status.textContent=line;status.hidden=!line;
@@ -40,12 +72,12 @@
  const star=action("star","Добавить сайт в закладки",()=>{
    const value=currentSite();
    if(!value){address.focus();return}
-   if(saved.includes(value))saved=saved.filter(x=>x!==value);
-   else saved=[value,...saved].slice(0,8);
-   persist();mark();shortcuts();hint(saved.includes(value)?"Главная страница сайта добавлена в закладки.":"Закладка удалена.");
+   if(saved.some(x=>x.url===value))saved=saved.filter(x=>x.url!==value);
+   else saved=[{url:value,label:new URL(value).hostname},...saved].slice(0,24);
+   persist();hint(saved.some(x=>x.url===value)?"Сайт добавлен в закладки.":"Закладка удалена.");
  });
- function currentSite(){try{return new URL(current).origin+"/"}catch{return ""}}
- function mark(){star.setAttribute("aria-pressed",saved.includes(currentSite())?"true":"false");star.title=saved.includes(currentSite())?"Удалить закладку":"Добавить главную страницу сайта"}
+ function currentSite(){return cleanURL(current)}
+ function mark(){const selected=saved.some(x=>x.url===currentSite());star.setAttribute("aria-pressed",String(selected));star.title=selected?"Удалить закладку":"Добавить сайт в закладки"}
  function surface(on){
    live=on;
    home.hidden=on;viewport.hidden=!on;
@@ -102,18 +134,67 @@
  url.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();navigate(e,url.value)}if(e.key==="Escape")url.value=current};
  url.onfocus=()=>url.select();url.onblur=()=>{if(!url.value&&live)url.value=current};
  group.append(go,url,star);
- const more=action("more","Выбор браузера",()=>{
-   // A native child window covers HTML dialogs, so show the local start view first.
+ function panel(title){
    if(live)home112();
-   adapter111.click();
+   const d=document.createElement("dialog");d.className="browserLibrary";
+   const heading=node("div","");heading.append(node("h3",title),action("close","Закрыть",()=>d.close()));
+   d.append(heading);d.onclose=()=>d.remove();view.append(d);d.showModal();return d;
+ }
+ function edit(record=null){
+   const d=panel(record?"Изменить закладку":"Добавить сайт");
+   const form=document.createElement("form"),name=document.createElement("input"),entry=document.createElement("input");
+   name.placeholder="Название";name.maxLength=56;name.value=record?.label||"";name.setAttribute("aria-label",name.placeholder);
+   entry.placeholder="https://example.com";entry.required=true;entry.value=record?.url||"";entry.setAttribute("aria-label","Адрес сайта");
+   const note=node("p","Сохраняю ссылки без параметров запроса и данных входа.");
+   const save=node("button","Сохранить");save.type="submit";
+   form.onsubmit=e=>{
+     e.preventDefault();
+     const raw=entry.value.trim(),url=cleanURL(/^https?:\/\//i.test(raw)?raw:"https://"+raw);
+     if(!url||(!/^https?:\/\//i.test(raw)&&/^[^\/]*:/.test(raw))||/\s/.test(raw)){note.textContent="Проверь адрес сайта.";return}
+     const label=name.value.trim()||new URL(url).hostname;
+     saved=[{url,label},...saved.filter(x=>x!==record&&x.url!==url)].slice(0,24);persist();d.close();
+   };
+   form.append(name,entry,note,save);d.append(form);entry.focus();
+ }
+ function library(history){
+   const d=panel(history?"История сайтов":"Закладки");
+   const list=node("section","");
+   function render(){
+     list.replaceChildren();const group=history?recent:saved;
+     if(!group.length)list.append(node("p",history?"Нет недавних сайтов.":"Сохрани сайт со звёздочкой в адресной строке."));
+     for(const item of group){
+       const row=node("div",""),open=node("button","",e=>{d.close();navigate(e,item.url)});
+       open.append(node("strong",item.label),node("small",(history?new Date(item.time).toLocaleString("ru-RU")+" · ":"")+item.url));
+       row.append(open);
+       if(!history)row.append(action("edit","Изменить",()=>{d.close();edit(item)}));
+       row.append(action("trash","Удалить",()=>{group.splice(group.indexOf(item),1);persist(history?HISTORY:BOOKS);render()}));
+       list.append(row);
+     }
+   }
+   const extra=history?node("button","Очистить список",()=>{recent=[];persist(HISTORY);render()}):node("button","Добавить сайт",()=>{d.close();edit()});
+   d.append(list,extra);render();
+ }
+ const more=action("more","Закладки, история и браузеры",()=>{
+   const d=panel("Браузер");
+   function option(img,label,fn){const b=node("button","",()=>{d.close();fn()});b.append(svg(img),node("span",label));d.append(b)}
+   option("star","Закладки",()=>library(false));option("history","История сайтов",()=>library(true));
+   option("browser","Выбор браузера",()=>adapter111.click());
+   if(!separate)option("maximize","Открыть в отдельном окне",()=>post("window113 open"));
+   option("chat","В чат",()=>close.click());
  });
  const start=action("spark","Стартовая страница",home112,22);
- nav.append(back,forward,reload,group,start,more);
+ const expand=action("maximize","Отдельное окно",()=>post("window113 open"));
+ nav.append(back,forward,reload,group,start,...(separate?[]:[expand]),more);
  rail.setAttribute("aria-label","Вкладки браузера");
  logo.append(svg("spark",65),node("strong","ASTRA"));
- address.placeholder="Введите запрос или адрес";address.setAttribute("aria-label",address.placeholder);address.autocomplete="off";
+ address.placeholder=separate?"Найти в интернете":"Введите запрос или адрес";address.setAttribute("aria-label",address.placeholder);address.autocomplete="off";
  const searchButton=action("search","Найти",null,28);searchButton.type="submit";
- icon(micButton,"mic","Голосовой режим Астры",25);
+ icon(micButton,"mic","Продиктовать поисковый запрос",25);
+ micButton.onclick=e=>{
+   if(!e.isTrusted||dictating)return;
+   dictating=true;hint("Продиктуй запрос. Для поиска нажми Enter.");post("window113 dictate");
+   setTimeout(()=>{dictating=false},20000);
+ };
  search.append(searchButton,address,micButton);
  search.onsubmit=e=>{e.preventDefault();navigate(e,address.value)};
  function shortcuts(){
@@ -128,18 +209,11 @@
      const shortcut=node("button","",e=>navigate(e,target));shortcut.title=name;shortcut.setAttribute("aria-label",name);
      shortcut.innerHTML='<svg viewBox="0 0 40 40" width="40" height="40" aria-hidden="true">'+d+'</svg>';links.append(shortcut);
    }
-   links.append(action("plus","Добавить закладку",()=>{
-     const d=document.createElement("dialog"),form=document.createElement("form"),entry=document.createElement("input"),message=node("p","Сохранится только адрес главной страницы, без параметров.");
-     entry.placeholder="https://example.com";entry.required=true;entry.type="url";entry.setAttribute("aria-label","Адрес сайта");
-     const submit=node("button","Добавить");submit.type="submit";const cancel=node("button","Отмена",()=>d.close());cancel.type="button";
-     form.onsubmit=e=>{e.preventDefault();const valid=endpoint(entry.value);if(!valid||!/^https?:\/\//i.test(entry.value)){message.textContent="Нужен адрес HTTP или HTTPS.";return}
-       const value=new URL(valid).origin+"/";saved=[value,...saved.filter(s=>s!==value)].slice(0,8);persist();shortcuts();d.close()};
-     form.append(node("h3","Добавить сайт"),entry,message,cancel,submit);d.append(form);d.onclose=()=>d.remove();view.append(d);d.showModal();
-   },28));
+   links.append(action("plus","Добавить сайт",()=>edit(),28));
    if(saved.length){
      const custom=node("div","");
      for(const link of saved){
-       try{const button=node("button",new URL(link).hostname,e=>navigate(e,link));button.title=link;custom.append(button)}catch{}
+       const button=node("button",link.label,e=>navigate(e,link.url));button.title=link.url;custom.append(button);
      }
      links.append(custom);
    }
@@ -148,70 +222,90 @@
  ask.placeholder="Спросить Астру…";ask.setAttribute("aria-label",ask.placeholder);ask.autocomplete="off";
  const send=action("send","Отправить Астре",null,24);send.type="submit";
  foot.append(svg("spark",23),ask,send);
- foot.onsubmit=e=>{
-   e.preventDefault();const text=ask.value.trim();if(!text||working||browserBusy111)return;
+ function askAstra(text,fromWindow=false){
+   if(!text)return;
+   if(separate){post("window113 ask "+text);ask.value="";return}
+   if(working||browserBusy111){hint("Заверши текущую задачу и повтори вопрос.");return}
    const draft=$("draft").value;$("draft").value=text;$("send").requestSubmit();
-   if(!$("draft").value){ask.value="";if(!browserBusy111&&working)window.Shell112.open("chat")}
+   if(!$("draft").value){
+     ask.value="";
+     if(!browserBusy111&&working){
+       if(fromWindow)post("window113 chat");
+       window.Shell112.open("chat");
+     }
+   }
    $("draft").value=draft;
+ }
+ foot.onsubmit=e=>{
+   e.preventDefault();askAstra(ask.value.trim());
  };
  icon(close,"close","Закрыть браузер и вернуться в чат",17);
- tools.append(agent,barStatus111,give,resume,close);
+ if(separate){
+   const caption=$("caption113");
+   caption.querySelector(".space113").append(tabs);
+   close.replaceChildren(svg("chat",21),node("span","В чат"));
+   give.replaceChildren(svg("lock",19),node("span","Ручной вход"));
+   nav.append(close,give,resume);tools.append(agent,barStatus111);
+ }else tools.append(agent,barStatus111,give,resume,close);
  bar.replaceChildren(tabs,nav,tools);status.hidden=true;view.replaceChildren(bar,home,viewport,status,foot);
+ if(separate)$("caption113").querySelector(".space113").append(tabs);
  // The native layout is measured relative to this rectangle on every resize.
  new ResizeObserver(()=>{if(web&&live)AstraNative.bounds()}).observe(viewport);
  function control(){
    agent.textContent=!full?"Только ручное управление":resume.hidden?"Управляет Астра":"Управляешь ты";
    resume.disabled=!full;resume.title=full?"Вернуть управление Астре":"Сначала включи полный доступ";
-   give.disabled=!full;tools.hidden=!live;
+   give.disabled=false;tools.hidden=separate?barStatus111.hidden:!live;
  }
  host.addEventListener("message",e=>{
    const i=e.data.indexOf(" "),tag=e.data.slice(0,i),value=e.data.slice(i+1);
+   if(tag==="dictated113"&&dictating){
+     dictating=false;
+     if(value){address.value=value;address.focus();hint("Проверь запрос и нажми Enter.")}
+     else hint("Диктовка отменена или запрос не распознан.");
+   }
+   if(tag==="window113"&&!separate){
+     detached=value==="opened";
+     if(value==="chat"||value==="adapters"){
+       window.Shell112.open("chat");
+       if(value==="adapters")adapter111.click();
+     }
+   }
+   if(tag==="ask113"&&!separate)askAstra(value,true);
    if(tag==="tabs"){
      const parts=value.replace(/Новая вкладка/g,"Новая\u00a0вкладка").split(" ");
      selected=+parts.shift();labels=parts;drawTabs();
    }
    if(tag==="start112"&&web){current="";url.value="";surface(false);drawTabs();address.focus()}
-   if(tag==="url"){current=value;mark();if(!live)url.value="";else if(document.activeElement!==url)url.value=value}
+   if(tag==="url"){current=value;mark();if(!live)url.value="";else if(document.activeElement!==url)url.value=value;if(!loading113)remember()}
    if(tag==="nav"){
      back.disabled=value[0]!=="1";forward.disabled=value[1]!=="1";reload.disabled=false;
+     loading113=value[2]==="1";
      icon(reload,value[2]==="1"?"close":"reload",value[2]==="1"?"Остановить загрузку":"Обновить страницу",20);
    }
    if(["control","access","nav","url"].includes(tag))control();
+   if(tag==="control"&&value==="HANDOFF_TO_USER"&&!live){
+     address.focus();hint("Управляешь ты. Введи адрес сайта и выполни вход вручную.");
+   }
    if(web&&["error","appstatus"].includes(tag))hint(value);
  });
- function paintStars(){
-   const w=stars.width=1200,h=stars.height=900,c=stars.getContext("2d");
-   let seed=112;
-   const rnd=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
-   c.globalCompositeOperation="lighter";
-   for(let i=0;i<670;i++){
-     c.fillStyle="rgba(176,231,255,"+(.08+rnd()*.7)+")";
-     const x=rnd()*w,y=rnd()*h,r=.4+rnd()**5*2.15;
-     c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.fill();
-     if(r>2.42){c.fillRect(x-7,y-.45,14,.9);c.fillRect(x-.45,y-7,.9,14)}
-   }
-   function arc(x,y,rx,ry,angle,start,end,color){
-     const map=t=>[x+rx*Math.cos(t)*Math.cos(angle)-ry*Math.sin(t)*Math.sin(angle),y+rx*Math.cos(t)*Math.sin(angle)+ry*Math.sin(t)*Math.cos(angle)];
-     const tint=c.createLinearGradient(...map(start),...map(end));
-     tint.addColorStop(0,color+"00");tint.addColorStop(.33,color);tint.addColorStop(.70,color);tint.addColorStop(1,color+"00");
-     c.lineCap="round";
-     for(let i=0;i<18;i++){
-       const t=i===0?0:(rnd()-.5)*110;
-       c.beginPath();c.ellipse(x,y,rx+t,ry+t*.6,angle+.0007*t,start,end);
-       c.shadowColor=color;c.shadowBlur=i===0?26:0;c.strokeStyle=tint;
-       c.lineWidth=i===0?5:1+rnd()*6;c.globalAlpha=i===0?.88:.06+rnd()*.12;c.stroke();
-     }
-   }
-   arc(560,410,739,458,-.28,.12,2.1,"#22e2e8");
-   arc(717,303,734,482,-.16,1.33,3.4,"#8a43eb");
-   arc(567,526,944,537,.32,4.42,5.91,"#934ee5");
- }
- paintStars();
+ // Use the packaged wallpaper. The CSS background also works offline.
+ stars.remove();
  function open(on=false){
    web=true;bar.hidden=false;surface(on);control();drawTabs();
    if(on){url.value=current;AstraNative.bounds()}
    else{url.value="";post("hide");address.focus()}
  }
  function leave(){web=false;bar.hidden=true;post("hide");surface(false)}
- window.Browser112=Object.freeze({open,close:leave});
+ window.addEventListener("keydown",event=>{
+   if(!web||!event.ctrlKey||event.altKey||document.querySelector("dialog[open]"))return;
+   switch(event.code){
+    case "KeyL": url.focus();url.select();break;
+    case "KeyT": addTab(event);break;
+    case "KeyH": library(true);break;
+    case "KeyD": if(live)star.click();else library(false);break;
+    default:return;
+   }
+   event.preventDefault();
+ });
+ window.Browser112=Object.freeze({open,close:leave,isDetached:()=>detached,history:()=>library(true),bookmarks:()=>library(false)});
 })();

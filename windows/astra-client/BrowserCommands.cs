@@ -15,6 +15,7 @@ internal sealed partial class ChatWindow {
     string dom111;
     void RevokeBrowsers(){
         browserGeneration++;
+        if(child113!=null)child113.browserGeneration++;
         if(service!=null&&!service.HasExited)service.StandardInput.WriteLine("{\"op\":\"browser111-revoke\",\"i\":-3}");
     }
 
@@ -23,12 +24,14 @@ internal sealed partial class ChatWindow {
         public BrowserError(string message,string state="FAILED"):base(message){State=state;}
     }
     void Guard111(int epoch){
-        if(!entered||!full||userControl||epoch!=browserGeneration||IsDisposed)
+        if(!entered||!full||userControl||epoch!=browserGeneration||IsDisposed||
+            parent113!=null&&(!Visible||!parent113.entered||!parent113.full||parent113.userControl))
             throw new BrowserError("Управление остановлено. Верни управление Астре.","CANCELLED");
     }
     async void Browser111(Dictionary<string,object> req){
         object id=req["i"];
-        if(browserRunning){Notify("reply",wire.Serialize(new{i=id,state="FAILED",message="Дождись завершения первого действия."}));return;}
+        var channel=parent113??this;
+        if(browserRunning){channel.Notify("reply",wire.Serialize(new{i=id,state="FAILED",message="Дождись завершения первого действия."}));return;}
         browserRunning=true;
         string state="VERIFIED",message="";
         int epoch=browserGeneration;
@@ -45,7 +48,8 @@ internal sealed partial class ChatWindow {
            !Allowed(page.CoreWebView2.Source)&&!busy&&!userControl){
             requested=false;page.Visible=false;Notify("start112","1");
         }
-        Notify("reply",wire.Serialize(new{i=id,state=state,message=message,count=tabs.Count}));
+        if(parent113!=null&&!IsDisposed)Notify("appstatus",message);
+        channel.Notify("reply",wire.Serialize(new{i=id,state=state,message=message,count=tabs.Count}));
     }
 
     async Task<Dictionary<string,object>> Dev111(CoreWebView2 core,string method,object args,int epoch){
@@ -67,6 +71,7 @@ internal sealed partial class ChatWindow {
             contextId=isolated["executionContextId"],returnByValue=true,userGesture=action=="play"||action=="fullscreen"
         },epoch);
         var result=(Dictionary<string,object>)((Dictionary<string,object>)answer["result"])["value"];
+        if(result.ContainsKey("requiresLogin")&&true.Equals(result["requiresLogin"]))Handoff();
         if((string)result["state"]!="VERIFIED")throw new BrowserError((string)result["message"],(string)result["state"]);
         return result;
     }
@@ -85,6 +90,11 @@ internal sealed partial class ChatWindow {
                 Controls.Add(next);
                 try{await CreatePage(next);Guard111(epoch);}catch{next.Dispose();throw;}
                 index=tabs.Count;tabs.Add(next);
+            }else if(action=="ordinal"){
+                int ordinal;
+                if(!int.TryParse(arg,out ordinal)||ordinal<1||ordinal>tabs.Count)
+                    throw new BrowserError("Такой вкладки нет. Уточни номер.","NEEDS_CLARIFICATION");
+                index=ordinal-1;
             }else if(action=="tab"){
                 var matched=tabs.Where(t=>t.CoreWebView2.DocumentTitle.IndexOf(arg,StringComparison.CurrentCultureIgnoreCase)>=0).ToArray();
                 if(matched.Length!=1)throw new BrowserError("Уточни название открытой вкладки.","NEEDS_CLARIFICATION");
@@ -124,7 +134,7 @@ internal sealed partial class ChatWindow {
         if(!page.Visible||page.CoreWebView2==null)throw new BrowserError("Не получилось показать браузер.");
         State();
         if(action=="open")return "Открыла встроенный браузер.";
-        if(action=="new"||action=="next"||action=="prev"||action=="tab"||action=="close"||action=="video"){
+        if(action=="new"||action=="next"||action=="prev"||action=="tab"||action=="ordinal"||action=="close"||action=="video"){
             await Switch111(action,arg,epoch);
             return action=="new"?"Открыла новую вкладку.":action=="close"?"Закрыла вкладку.":"Перешла на вкладку.";
         }
@@ -173,7 +183,7 @@ internal sealed partial class ChatWindow {
             if(action=="fullscreen"&&!insideFull)InsideScreen(true);
             if(action=="exitfull"&&insideFull)InsideScreen(false);
         }
-        if(action=="play"||action=="pause"||action=="volume"||action=="fullscreen")media111=page;
+        if(new[]{"play","pause","volume","fullscreen","mute","unmute","louder","softer","exitfull"}.Contains(action))media111=page;
         return (string)result["message"];
     }
 }

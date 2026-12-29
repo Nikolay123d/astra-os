@@ -15,7 +15,7 @@ SAMPLES = KIT/"tour"
 out = Path(sys.argv[3]).resolve() if len(sys.argv)>3 else HERE/"wake-results.json"
 sys.path[:0]=[str(HERE),str(BASE),str(RUNTIME/"speech")]
 import listener
-assert Path(listener.__file__).resolve()==BASE/"listener.py" and hasattr(listener,"threshold"),"Need Windows rc2 listener.py"
+assert Path(listener.__file__).resolve()==BASE/"listener.py" and hasattr(listener,"threshold"),"Need Windows listener.py"
 listener.ROOT=RUNTIME
 import test_voice_audio as suite
 from test_voice_audio import l, r, listener, np, transcripts
@@ -98,7 +98,7 @@ if __name__=="__main__":
         complete=True
     finally:
         r.close()
-        result=dict(version="1.1.1-rc2",os=platform.platform(),cpu=platform.processor(),decoder="vosk-model-small-ru-0.22",
+        result=dict(version=(RUNTIME/"version.txt").read_text("utf8").strip(),os=platform.platform(),cpu=platform.processor(),decoder="vosk-model-small-ru-0.22",
                     microphone=False,generated="Piper Irina and Silero recordings",llm=0,controls_checked=complete,
                     source=hashlib.sha256((BASE/"listener.py").read_bytes()).hexdigest(),results=transcripts)
         out.write_text(json.dumps(result,ensure_ascii=False,indent=2),"utf8")

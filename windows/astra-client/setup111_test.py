@@ -1,9 +1,9 @@
 """Isolated Windows setup tests. Never install to the real app or desktop."""
 from pathlib import Path
-import hashlib,shutil,os,zipfile,subprocess,sys,http.server,threading
+import hashlib,shutil,os,zipfile,subprocess,sys,http.server,threading,time
 C=Path(__file__).resolve().parent
 transactions="--transactions" in sys.argv
-O=C/"out"/("setup111net" if "--network" in sys.argv else "setup111tx" if transactions else "setup111")
+O=C/"out"/("setup113net" if "--network" in sys.argv else "setup113tx" if transactions else "setup113")
 O.mkdir(parents=True,exist_ok=True)
 old=C/"dist"/"AstraOS-1.1.0-Windows-x64.exe"
 chess=C/"dist"/"AstraOS-1.1.0-Chess.zip"
@@ -29,6 +29,12 @@ def check(exe,*args):
             self.end_headers()
             with chess.open("rb") as f:
                 f.seek(start)
+                # Put actual elapsed time between chunks so the installer can measure
+                # throughput and ETA without a clock stub or timing a cached transfer.
+                for _ in range(4):
+                    self.wfile.write(f.read(24576))
+                    self.wfile.flush()
+                    time.sleep(.42)
                 shutil.copyfileobj(f,self.wfile,1024*1024)
     with http.server.ThreadingHTTPServer(("127.0.0.1",0),Fixture) as server:
         env["SETUP_QA_URL"]="http://127.0.0.1:%s/chess"%server.server_port
@@ -80,8 +86,9 @@ else:
     (O/"test.cs").write_text(template+"\npartial class Setup{static Blob[] parts={"+code+"};}","utf8")
     compiler=Path(r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe")
     stub=O/"stub.exe"
-    resources={"manifest.tsv":O/"manifest.tsv","hero.png":C/"out"/"win110"/"core"/"web"/"logo.png"}
-    wave=C/"out"/"win111"/"music.wav"
+    resources={"manifest.tsv":O/"manifest.tsv","hero.png":C/"web/aurora.png",
+               "orbit.png":C/"web/orbit.png","portrait.png":C/"logo.png"}
+    wave=C/"out"/"win113"/"music.wav"
     if wave.exists():resources["music.wav"]=wave
     subprocess.run([compiler,"/nologo","/optimize+","/codepage:65001","/platform:x64","/target:winexe","/define:SETUP_QA","/win32icon:Astra.ico","/out:"+str(stub),*["/r:"+n+".dll" for n in ("System.Drawing","System.Windows.Forms","System.IO.Compression","System.IO.Compression.FileSystem","System.Core","Microsoft.CSharp")],*["/resource:"+str(p)+","+n for n,p in resources.items()],str(O/"test.cs")],cwd=C,check=True)
     with f.open("wb") as w:

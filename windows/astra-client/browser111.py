@@ -14,7 +14,7 @@ import time
 from urllib.parse import urlsplit, parse_qs, quote_plus
 
 DOM=(Path(__file__).parent/"web/intent_dom.js").read_text("utf8")
-ACTIONS=set("open new next prev tab close refresh back forward video search searchNew navigate find result resultNew click color focus type top bottom up down play pause volume louder softer mute unmute fullscreen exitfull".split())
+ACTIONS=set("open new next prev tab ordinal close refresh back forward video search searchNew navigate find result resultNew click color focus type top bottom up down play pause volume louder softer mute unmute fullscreen exitfull".split())
 clients={}
 registry=threading.RLock()
 operation=threading.Lock()
@@ -177,10 +177,14 @@ class Browser:
             if not tabs:raise Stop("Открой вкладку в выделенном окне Астры.")
             t=self.visible(tabs)
             tid=t["targetId"]
-            if action in ("next","prev","video","tab"):
+            if action in ("next","prev","video","tab","ordinal"):
                 if action=="video":
                     dest=self.video
                     if not dest or not any(r["targetId"]==dest for r in tabs):raise Stop("Не нашла вкладку с видео.")
+                elif action=="ordinal":
+                    if not re.fullmatch(r"[0-9]{1,2}",arg) or not 1<=int(arg)<=len(tabs):
+                        raise Stop("Такой вкладки нет. Уточни номер.","NEEDS_CLARIFICATION")
+                    dest=tabs[int(arg)-1]["targetId"]
                 elif action=="tab":
                     matches=[r["targetId"] for r in tabs if arg.casefold() in r["title"].casefold()]
                     if len(matches)!=1:raise Stop("Уточни название открытой вкладки.","NEEDS_CLARIFICATION")
@@ -235,7 +239,7 @@ class Browser:
             if action in ("play","fullscreen","exitfull"):
                 time.sleep(.55)
                 result=self.evaluate(sid,{"play":"checkplay","fullscreen":"checkfull","exitfull":"checkexit"}[action],result.get("time",""))
-            if action in ("play","pause","fullscreen","volume"):self.video=tid
+            if action in ("play","pause","fullscreen","volume","mute","unmute","louder","softer","exitfull"):self.video=tid
             return result["message"]
         finally:
             if self.closed:raise Stop("Управление остановлено.","CANCELLED")

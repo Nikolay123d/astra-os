@@ -113,3 +113,51 @@
  #browserView #browserHome{gap:19px;padding-bottom:15px}
  #browserView #browserAsk{height:41px;margin-bottom:8px}
 }
+/* Aurora · shared new-tab background, library and browser-only window. */
+#browserHome{background:#03172f url("orbit.png") center/100% 100% no-repeat}
+#browserView .browserLibrary{width:min(490px,90vw);border-color:#5599b6;background:linear-gradient(145deg,#102942,#051526);box-shadow:0 12px 60px #010817bb}
+#browserView .browserLibrary button{margin:0;padding:10px 13px;border:1px solid #335571;font-size:15px;gap:12px}
+#browserView .browserLibrary h3{margin:0}
+#browserView .browserLibrary>div,#browserView .browserLibrary section>div{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:8px}
+#browserView .browserLibrary>button{width:100%;margin-top:7px;justify-content:flex-start}
+#browserView .browserLibrary section{max-height:48vh;overflow-y:auto}
+#browserView .browserLibrary section button:first-child{flex:1;align-items:flex-start;flex-direction:column;gap:5px;text-align:left;overflow:hidden}
+#browserView .browserLibrary :is(strong,small){max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.35}
+#browserView .browserLibrary small{color:#9fc4d7}
+#browserView .browserLibrary input{margin-top:8px;font-size:15px}
+#browserView .browserLibrary p{color:#adc9dd}
+.window113 body{width:100vw;height:100vh;overflow:hidden;margin:0;display:grid;grid-template-rows:46px minmax(0,1fr);background:#031325 url("orbit.png") center/100% 100% no-repeat;color:#f5fbff;font-family:"Segoe UI",sans-serif}
+.window113 #browserView:not([hidden]){grid-row:2;background:transparent;border:0;border-radius:0;box-shadow:none}
+.window113 #browserHome{background:transparent;padding:0 0 6vh;gap:clamp(20px,4.7vh,46px)}
+.window113 #browserLogo{font-size:clamp(38px,4.5vw,62px)}
+.window113 #browserLogo svg{width:clamp(56px,6.6vw,90px)!important;height:auto!important}
+.window113 #browserView #bar{padding:0 8px;border:1px solid #6384a6;border-inline:0;border-radius:0 0 18px 18px;background:linear-gradient(90deg,#051d3bdd,#102460cf,#071a35e0);box-shadow:inset 0 0 12px #9dcfff32}
+.window113 #browserAddress{margin:0 5px;background:linear-gradient(96deg,#0b2d49ac,#253367a6);border-color:#7f9ec4}
+.window113 #browserNav{padding:7px 4px;gap:6px}
+.window113 #browserNav :is(#closeweb,#give,#resume){flex:0 0 auto;gap:8px;padding:0 15px;white-space:nowrap;background:linear-gradient(135deg,#405d9b40,#b99eff26);border:1px solid #87a7be;border-radius:30px}
+.window113 #browserNav :is(#give,#resume):disabled{opacity:.7}
+.window113 #browserSearch{width:min(740px,80vw);height:clamp(54px,8.5vh,72px);font-size:clamp(19px,1.9vw,25px);background:linear-gradient(115deg,#082d4f,#131f54) padding-box,linear-gradient(90deg,#a1faff,#fffffc,#8ca4ff) border-box;box-shadow:0 0 8px #69e2ff,0 0 24px #497cffb8,inset 0 0 15px #5585efaa}
+.window113 #browserLinks{gap:clamp(14px,2.1vw,32px)}
+.window113 #browserLinks>button{width:clamp(57px,6.4vw,85px);border-radius:23px;background:linear-gradient(145deg,#184578b5,#0e2545da);border-color:#649ec9}
+.window113 #browserLinks>div{max-width:min(760px,88%)}
+.window113 #browserAsk{justify-self:center;width:min(820px,85vw);margin:0 0 20px;height:53px;border-radius:32px;background:linear-gradient(105deg,#0a3044db,#111f50ed);padding:0 22px}
+.window113 #browserView.live112 #browserAsk{height:44px;margin:6px 0}
+#caption113{display:flex;align-items:center;gap:0;grid-row:1;grid-column:1;user-select:none;background:linear-gradient(90deg,#031831ce,#05163232,#041634cb);font-size:16px}
+#caption113 .brand113{display:flex;align-items:center;gap:12px;padding:0 16px 0 25px;font-size:20px;letter-spacing:.5px;font-weight:650}
+#caption113 .brand113 svg,#caption113 .spark{fill:#63f7e6;stroke:none;color:#63f7e6;filter:drop-shadow(0 0 9px #0df7e4c7)}
+#caption113 .space113{flex:1;min-width:0}
+#caption113 button{padding:0;border:0;display:inline-flex;align-items:center;justify-content:center;box-shadow:none;background:none;cursor:pointer}
+#caption113 button:hover{background:#628ec633}
+#caption113 button[data-native]{height:43px;width:50px;border-radius:5px}
+#caption113 button[data-native=close]:hover{background:#c52651}
+#caption113 #browserTabs{display:flex;align-items:center;gap:8px;border:0;padding:2px 6px 0;width:100%}
+#caption113 #browserRail{display:flex;min-width:0;max-width:calc(100% - 60px);align-items:center}
+#caption113 #browserRail>div:only-child{width:min(39vw,260px)}
+#caption113 #browserRail>div{flex:1 0 184px}
+#caption113 #browserRail span{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+@media(max-width:980px){
+ .window113 #browserNav{gap:1px}
+ .window113 #browserNav :is(#closeweb,#give,#resume){padding:0 9px;font-size:14px}
+ .window113 #browserNav :is(#closeweb,#give) svg{display:none}
+ .window113 #browserNav button{flex-basis:33px}
+}

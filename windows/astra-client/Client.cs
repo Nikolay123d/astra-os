@@ -56,12 +56,12 @@ internal sealed partial class ChatWindow {
         service.OutputDataReceived+=(s,a)=>{
             if(IsDisposed||!IsHandleCreated)return;
             try{BeginInvoke((Action)delegate{
-                if(a.Data==null){entered=full=false;Notify("fatal","Локальный модуль остановлен. Перезапусти приложение.");return;}
+                if(a.Data==null){entered=full=false;SyncWindow113();Notify("fatal","Локальный модуль остановлен. Перезапусти приложение.");return;}
                 var msg=wire.Deserialize<Dictionary<string,object>>(a.Data);
                 if(msg.ContainsKey("picked")){Notify("model-picked",(bool)msg["picked"]?"1":"0");return;}
                 if(msg.ContainsKey("entered")){
                     entered=(bool)msg["entered"];
-                    if(!entered){if(full){StopOpera();RevokeBrowsers();}full=false;SyncSprite();}
+                    if(!entered){if(full){StopOpera();RevokeBrowsers();}full=false;SyncSprite();SyncWindow113();}
                 }
                 Notify("reply",a.Data);
             });}catch(InvalidOperationException){}
@@ -102,19 +102,29 @@ internal sealed partial class ChatWindow {
             if(line.Length!=0)speech.SpeakAsync(line.Substring(0,Math.Min(2500,line.Length)));
         }catch{Notify("appstatus","Проверь голосовой пакет Windows.");}
     }
+    bool dictating113;
     void Listen(){
         try{
             if(mic==null){
                 mic=new SpeechRecognitionEngine(new System.Globalization.CultureInfo("ru-RU"));
                 mic.SetInputToDefaultAudioDevice();
                 mic.LoadGrammar(new DictationGrammar());
-                mic.RecognizeCompleted+=(s,e)=>{Notify("dictated",e.Error==null&&!e.Cancelled&&e.Result!=null?e.Result.Text:"");};
+                mic.RecognizeCompleted+=(s,e)=>{
+                    string tag=dictating113?"dictated113":"dictated";
+                    dictating113=false;
+                    Notify(tag,e.Error==null&&!e.Cancelled&&e.Result!=null?e.Result.Text:"");
+                };
             }
             mic.RecognizeAsync(RecognizeMode.Single);
-        }catch{Notify("appstatus","Русская диктовка недоступна. Можно использовать Win + H в поле сообщения.");}
+        }catch{dictating113=false;Notify("appstatus","Русская диктовка недоступна. Можно использовать Win + H в поле сообщения.");}
     }
     bool ClientCommand(string cmd,string value){
         if(cmd=="window112"){Window112(value);return true;}
+        if(cmd=="remote113"){if(parent113==null)Remote113(value);return true;}
+        if(cmd=="window113"){Window113(value);return true;}
+        // The separate browser shell never receives the account, model, app,
+        // settings or desktop-command bridges of the main client.
+        if(parent113!=null&&!Regex.IsMatch(cmd,@"^(manual112|hide|viewport112|bounds|handoff|resume-control)$"))return true;
         if(cmd=="pick-model"){
             string path=null;
             if(value=="file"){
@@ -136,11 +146,17 @@ internal sealed partial class ChatWindow {
             string op=(string)req["op"];
             if(op=="browser111-revoke")return true;
             if(op=="browser111"){
-                if(!full||!entered||userControl){
+                if(!full||!entered||userControl||(child113!=null&&child113.userControl)){
                     Notify("reply",wire.Serialize(new {i=req["i"],state="PERMISSION_REQUIRED",message="Нужен полный доступ и управление Астры."}));
                     return true;
                 }
-                if(Convert.ToString(req["browser"])=="webview"){Browser111(req);return true;}
+                if(Convert.ToString(req["browser"])=="webview"){
+                    if(Detached113){
+                        child113.Notify("live113","1");
+                        child113.Browser111(req);
+                    }else Browser111(req);
+                    return true;
+                }
             }
             if(op=="native-add")return true;
             bool chess=op=="opera-match" && (!req.ContainsKey("mode")||Convert.ToString(req["mode"])!="stop");
@@ -172,16 +188,23 @@ internal sealed partial class ChatWindow {
         if(cmd=="access"){
             full=value=="on" && MessageBox.Show(this,"Разрешить Астре по твоим командам управлять браузером, окнами и программами, видеть экран и нажимать кнопки до отключения или выхода из приложения?","Полный доступ · Astra OS",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)==DialogResult.Yes;
             if(!full){StopOpera();RevokeBrowsers();allowedWindows.Clear();selected=null;requested=false;page.Visible=false;InvalidatePlan();}
-            Notify("access",full?"on":"off");return true;
+            SyncWindow113();Notify("access",full?"on":"off");return true;
         }
         if(cmd=="speak"){Speak(value);return true;}
         if(cmd=="mic"){Listen();return true;}
         if(cmd=="minimize"){WindowState=FormWindowState.Minimized;return true;}
         if(cmd=="viewport112"){Viewport112(value);return true;}
         if(cmd=="manual112"){ManualBrowser112(value);return true;}
+        if(cmd=="handoff"&&!full){Handoff();return true;}
         if(cmd=="hide"||cmd=="bounds")return false;
         if(!full){Notify("appstatus","Для этого действия включи полный доступ.");return true;}
-        if(cmd=="resume-control"){Resume112();return true;}
+        if(cmd=="resume-control"){
+            if(lock113&&child113!=null&&child113.userControl){
+                if(!Detached113)Window113("open");
+                child113.Resume112();
+            }else Resume112();
+            return true;
+        }
         if(cmd=="program"||cmd=="catalog112"||cmd=="refresh112"){
             if(userControl){Notify("appstatus","Верни управление Астре.");return true;}
             if(cmd=="program")Launch112(value);
@@ -196,6 +219,74 @@ internal sealed partial class ChatWindow {
         return false;
     }
     internal static void MapSprite(CoreWebView2 core){Map(core);}
+
+    ChatWindow child113,parent113;
+    bool lock113,ready113;
+    bool Detached113{get{return child113!=null&&!child113.IsDisposed&&child113.Visible&&child113.ready113;}}
+    void SyncWindow113(){
+        if(child113==null||child113.IsDisposed)return;
+        if(!entered){child113.Close();return;}
+        child113.full=full;
+        if(!full)child113.RevokeBrowsers();
+        child113.Notify("access",full?"on":"off");
+    }
+    void Window113(string command){
+        if(!entered)return;
+        if(command=="dictate"){
+            if(mic==null&&MessageBox.Show(this,"Распознать поисковый запрос микрофоном Windows? Проверь текст перед отправкой.","Голосовой поиск",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes){
+                Notify("dictated113","");return;
+            }
+            dictating113=true;Listen();return;
+        }
+        if(parent113!=null){
+            var main=parent113;
+            if(main.IsDisposed||!main.entered)return;
+            if(command=="ready"){
+                ready113=true;
+                Text="Astra · Браузер";
+                main.SyncWindow113();main.Notify("window113","opened");return;
+            }
+            if(command=="lock"&&userControl&&!main.userControl){
+                main.lock113=true;main.userControl=true;
+                main.StopOpera();main.RevokeBrowsers();main.InvalidatePlan();
+                main.Notify("control","HANDOFF_TO_USER");return;
+            }
+            if(command=="chat"||command=="adapters"){
+                if(insideFull)InsideScreen(false);
+                if(page.CoreWebView2!=null)page.CoreWebView2.IsMuted=true;
+                RevokeBrowsers();Hide();
+                main.Notify("window113",command);
+                if(main.WindowState==FormWindowState.Minimized)main.WindowState=FormWindowState.Normal;
+                main.Activate();return;
+            }
+            if(command.StartsWith("ask ",StringComparison.Ordinal)&&command.Length<=4200)
+                main.Notify("ask113",command.Substring(4));
+            return;
+        }
+        if(command=="chat"&&child113!=null){child113.Window113("chat");return;}
+        if(command!="open"&&command!="focus")return;
+        if(child113==null||child113.IsDisposed){
+            if(command=="focus")return;
+            var child=new ChatWindow("https://astra.local/browser113.html",false);
+            child113=child;child.parent113=this;child.testProfile=testProfile;
+            child.entered=true;child.full=full;
+            child.ShowInTaskbar=true;
+            FormClosedEventHandler cleanup=delegate{if(!child.IsDisposed)child.Close();};
+            FormClosed+=cleanup;
+            child.FormClosed+=delegate{
+                FormClosed-=cleanup;
+                child.RevokeBrowsers();
+                if(child.mic!=null)child.mic.Dispose();
+                child113=null;lock113=false;
+                if(!IsDisposed)Notify("window113","closed");
+            };
+        }
+        child113.Show();
+        if(child113.WindowState==FormWindowState.Minimized)child113.WindowState=FormWindowState.Normal;
+        if(child113.page.CoreWebView2!=null)child113.page.CoreWebView2.IsMuted=testProfile!=null;
+        child113.Activate();
+        if(child113.ready113){SyncWindow113();Notify("window113","opened");}
+    }
 
     // The local UI emits this channel only for trusted clicks or key presses.
     // An external page has neither a host object nor web-message privileges.
@@ -241,15 +332,22 @@ internal sealed partial class ChatWindow {
         var core=page.CoreWebView2;
         int epoch=browserGeneration;
         try{
+            if(parent113!=null&&parent113.userControl&&!parent113.lock113){
+                Notify("appstatus","Сначала верни управление в основном окне.");return;
+            }
             if(core!=null&&Allowed(core.Source)){
                 var url=core.Source;
-                if(busy||LoginSite(url)||await core.ExecuteScriptAsync(@"!!document.querySelector('input[type=password],input[autocomplete=one-time-code],iframe[src*=captcha],iframe[src*=challenges],.g-recaptcha,#challenge-form')")!="false"){
+                if(busy||LoginSite(url)||await core.ExecuteScriptAsync(@"!!document.querySelector('input[type=password],input[autocomplete=one-time-code],input[name*=otp i],input[autocomplete^=""cc-""],iframe[src*=captcha],iframe[src*=challenges],.g-recaptcha,#challenge-form')")!="false"){
                     Handoff();Notify("appstatus","Заверши вход или перейди на обычную страницу, затем верни управление.");return;
                 }
                 if(core!=page.CoreWebView2||url!=core.Source||busy)return;
             }
             if(!entered||!full||IsDisposed||epoch!=browserGeneration)return;
             userControl=false;Notify("control","AGENT_CONTROL");State();
+            if(parent113!=null&&parent113.lock113){
+                parent113.lock113=false;
+                parent113.Resume112();
+            }
         }catch(Exception){if(!IsDisposed)Notify("appstatus","Не удалось проверить страницу. Управление остаётся у тебя.");}
     }
 

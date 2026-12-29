@@ -7,6 +7,16 @@ class Skill:
     permission:str
     argument:str
     proof:str
+    timeout:float=4.0
+    platforms:tuple=("win32",)
+    def contract(self,name,capabilities):
+        return dict(name=name,purpose=PURPOSE[name],schema=dict(type="string",pattern=self.argument,maxLength=160),
+                    permission=self.permission,timeout=self.timeout,platforms=self.platforms,
+                    available=self.permission in capabilities,success=self.proof)
+PURPOSE=dict(open_browser="Открыть браузер",open_application="Запустить приложение из каталога",window_control="Выбрать окно",
+    search_web="Найти в браузере",chess_control="Прочесть шахматную позицию",get_time="Проверить время",
+    calculator="Вычислить выражение",memory_search="Найти воспоминание",memory_update="Сохранить предпочтение",
+    reminders="Создать напоминание",patrol_mode="Ожидать активацию",conversation_mode="Начать разговор")
 SKILLS={
     "open_browser":Skill("full","","navigation"),
     "open_application":Skill("full",r"блокнот|калькулятор|opera|chrome|edge|notepad|calculator","process"),

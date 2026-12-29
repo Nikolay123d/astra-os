@@ -32,7 +32,7 @@ window.Shell112=(()=>{
    }
    none.textContent=count?"":"Такого инструмента нет.";
  };
- const show3D=()=>{root.classList.toggle("live112",localStorage.getItem("astra.3d")==="yes");if(root.classList.contains("live112"))loadScene112();$("scene112").setAttribute("aria-pressed",root.classList.contains("live112"));place()};
+ const show3D=()=>{root.classList.toggle("live112",localStorage.getItem("astra.3d")!=="no");if(root.classList.contains("live112"))loadScene112();$("scene112").setAttribute("aria-pressed",root.classList.contains("live112"));place()};
  $("scene112").onclick=()=>{localStorage.setItem("astra.3d",root.classList.contains("live112")?"no":"yes");show3D()};
  function welcome(empty){
    empty.innerHTML='<div class="star112"><svg viewBox="0 0 300 210"><defs><linearGradient id="stone112" x2="1" y2="1"><stop stop-color="#f6fffe"/><stop offset=".45" stop-color="#45ffe3"/><stop offset=".6" stop-color="#06978d"/><stop offset="1" stop-color="#bbfff4"/></linearGradient><linearGradient id="trace112"><stop stop-color="#b797ff"/><stop offset=".4" stop-color="#7654ff" stop-opacity=".2"/><stop offset="1" stop-color="#81ffef"/></linearGradient></defs><g transform="rotate(-20 150 110)"><ellipse rx="140" ry="33" cx="150" cy="110" fill="none" stroke="url(#trace112)" stroke-width="2"/></g><g stroke="#cdfff3" stroke-width="1.5" fill="url(#stone112)"><path d="M150 14Q163 90 233 100Q163 112 150 189Q137 112 67 100Q137 90 150 14Z"/><path d="M150 14 150 100 67 100Q137 90 150 14M233 100 150 100 150 189Q163 112 233 100" fill="#c6fff7" opacity=".58"/></g><path fill="#adffef" d="M72 30q2 12 11 13-9 2-11 13-1-11-10-13 9-1 10-13M226 142q1 7 9 10-8 1-9 10-1-8-8-10 7-1 8-10"/></svg></div><h2>Привет!</h2><p>С чего начнём?</p>';
@@ -43,7 +43,7 @@ window.Shell112=(()=>{
    empty.append(quick);
    rpc("memory").then(r=>{
     const name=r.enabled&&r.items?.find(x=>x.kind==="Имя")?.text.replace(/^(?:меня зовут|зови меня|обращайся ко мне(?: как)?|мене звати|my name is|call me) +/i,"");
-    if(name&&name.length<32)empty.querySelector("h2").textContent="Привет, "+name+"!";
+    const display=window.astraDisplayName?.()||(name&&name.length<32?name:"");empty.querySelector("h2").textContent=display?"Привет, "+display+"!":"Привет! Я Астра.";
     if(r.name)txt("actorName",r.name.split(" ")[0].slice(0,16));
    });
  }
@@ -54,7 +54,7 @@ window.Shell112=(()=>{
    const last=$("messages").lastElementChild;
    if(last?.classList.contains("user")&&/праг[аеуи]/i.test(last.textContent)&&/карлов мост/i.test(m.text)){
      const photo=node("div","");photo.className="praha112";photo.role="img";photo.ariaLabel="Карлов мост в Праге • иллюстрация";
-     el.append(photo,node("button","В план",()=>open("planner")));
+     el.append(photo);
    }
  }
  function reveal(){
@@ -68,7 +68,7 @@ window.Shell112=(()=>{
    if(view==="browser"&&k!=="browser")window.Browser112.close();
    if(view==="planner"&&k!=="planner")window.AstraPlanner.close();
    if(view==="settings"&&k!=="settings")endTest();
-   view=k;root.dataset.view=k;if(k==="settings")$("settingsView").scrollTop=0;
+   view=k;root.dataset.view=k;window.Aurora113?.scene(k);if(k==="settings")$("settingsView").scrollTop=0;
    for(const id of Object.keys(tabs)){
     $(id==="chat"?"conversation112":id+"View").hidden=k!==id;
     $(tabs[id]).classList.toggle("here112",k===id);

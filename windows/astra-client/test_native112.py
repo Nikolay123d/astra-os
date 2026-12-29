@@ -162,7 +162,7 @@ def run_wv():
         refs+=[str(d/"WPF"/s) for s in ("UIAutomationClient","UIAutomationTypes","WindowsBase","System.Speech")]
         refs+=[str(tmp/("Microsoft.Web.WebView2."+x)) for x in ("Core","WinForms")]
         args=[d/"csc.exe","/nologo","/optimize+","/codepage:65001","/platform:x64","/main:Runner","/target:exe","/out:"+str(tmp/"Runner.exe"),*["/r:"+n+".dll" for n in refs],SRC/"Client.cs",*tmp.glob("*.cs")]
-        subprocess.run(args,cwd=tmp,check=True)
+        subprocess.run([*args,SRC/"Remote113.cs"],cwd=tmp,check=True)
         (tmp/"Proof.cs").write_text('class Proof { static void Main(string[] args){System.IO.File.WriteAllText("launched.txt",args.Length==0?"ok":"failed");}}')
         subprocess.run([d/"csc.exe","/nologo","/target:winexe","/out:Proof.exe","Proof.cs"],cwd=tmp,check=True)
         p=subprocess.run([tmp/"Runner.exe"],cwd=tmp,timeout=175,capture_output=True,creationflags=subprocess.CREATE_NO_WINDOW)

@@ -311,5 +311,5 @@ window.AstraPlanner = (() => {
     if(marker&&alarm)marker.replaceWith(alarm);
     marker=null;view.hidden=true;
   }
-  return {open,close,refresh};
+  return {open,close,refresh,compose:text=>edit(null,text)};
 })();

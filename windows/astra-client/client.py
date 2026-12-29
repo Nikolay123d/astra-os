@@ -7,6 +7,7 @@ import expert_api as api
 import preferences
 import skills_core as core
 import planner112
+import research113 as lookup
 from memory_store import MemoryStore
 import datetime
 from local_engine import Local
@@ -220,6 +221,26 @@ class Client:
                     recollection=preferences.recall(self.settings,text,self.home,self.memory)
                     step=None if recollection else core.deterministic(text,self.settings,self.save)
             result=("memory",recollection) if recollection else ("core",step[1]) if step else None
+            sources=[]
+            if not result and a.get("online") is True:
+                inquiry=lookup.check(text, turns, self.cancel,lambda:self.stream and self.stream(a["i"],dict(searching=True)))
+                if self.cancel.is_set():return dict(error="Остановлено")
+                if inquiry:
+                    summary,refs,evidence=inquiry
+                    sources=lookup.citations(refs)
+                    result=("core",summary)
+                    if evidence and sources and mode!="commands":
+                        prompt=lookup.prompt(text,evidence)
+                        if mode in ("local","hybrid"):
+                            try:
+                                local=self.local.reply(prompt,self.cancel)
+                                if lookup.supported(local,evidence):result=(None,local)
+                            except Exception:pass
+                        if result[0]=="core" and mode in ("cloud","hybrid") and not self.cancel.is_set() and self.order():
+                            try:
+                                cloud=self.s.answer(json.dumps(prompt,ensure_ascii=False),"client",lambda x:None,self.cancel.is_set,accept=lambda x:lookup.supported(x,evidence))
+                                if cloud and lookup.supported(cloud[1],evidence):result=cloud
+                            except Exception:pass
             if not result and mode=="commands":
                 return dict(error="Сейчас доступны локальные команды. Для беседы выбери модель в разделе «Модели ИИ».")
             if not result and mode in ("local","hybrid"):
@@ -251,7 +272,7 @@ class Client:
                 private=result[0] in (None,"memory","core")
                 today=datetime.date.today().isoformat()
                 hidden=not self.settings.get('remember',True)
-                turns=[*turns,dict(role="user",text=text,private=private,date=today,memoryHidden=hidden),dict(role="assistant",text=answer,model=label,private=private,date=today,memoryHidden=hidden,ms=round(1000*(time.monotonic()-t)))][-120:]
+                turns=[*turns,dict(role="user",text=text,private=private,date=today,memoryHidden=hidden),dict(role="assistant",text=answer,model=label,sources=sources,private=private,date=today,memoryHidden=hidden,ms=round(1000*(time.monotonic()-t)))][-120:]
                 row=dict(row,messages=turns)
                 before=self.settings
                 self.settings=dict(before,sessions=[row]+[r for r in sessions if r["id"]!=sid][:59],preferences=preferences.observe(before,text,private))
@@ -278,7 +299,9 @@ class Client:
             import browser111
             browser111.revoke()
             return dict(ok=True)
-        if op=="models":return dict(models=self.local.list(),progress=self.local.progress)
+        if op=="models":
+            from local_engine import ram, supported, weights
+            return dict(models=self.local.list(),progress=self.local.progress,ram=ram(),qwen=supported(weights.SIZE))
         if op=="mode":return self.set_mode(a.get("mode"))
         if op in ("download","connect-model"):
             with self.lock:

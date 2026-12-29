@@ -73,13 +73,13 @@ def _parse(text, now, selected):
     text = PREFIX.sub("", " ".join(text.split())).strip(" ,.!?")
     # Preserve sub-minute precision for existing voice commands.
     match = re.fullmatch(r"через\s+(?:(\d{1,4}|[а-яё]+(?: [а-яё]+)?)\s+)?"
-                         r"(секунд[уы]?|минут[уы]?|час(?:а|ов)?|полчаса)[, ]+(.+)", text, re.I)
+                         r"(секунд[уы]?|минут[уы]?|час(?:а|ов)?|полчаса)(?:[, ]+(.+))?", text, re.I)
     if match:
         n = _number(match[1]) if match[1] else 1
         seconds = n * {"сек": 1, "мин": 60, "час": 3600, "пол": 1800}[match[2][:3].lower()]
         if not 1 <= seconds <= 2678400:
             raise Invalid("Укажи интервал от секунды до 31 дня.")
-        return _title(match[3]), int(now) + seconds + 1
+        return _title(match[3] or "Напоминание"), int(now) + seconds + 1
     if re.match(r"^через\b", text, re.I):
         raise Invalid("Укажи интервал, например «Через пять минут сделать перерыв».")
     today = dt.datetime.fromtimestamp(now).date()

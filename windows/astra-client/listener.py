@@ -12,6 +12,17 @@ FRAME=1600  # 50 ms, mono PCM16
 NAME=r"(?:астра|astra|астро|остра|а стра|ас тра|аст ра|астры|(?:а стая|астрея)(?= (?:найди|открой|покажи|включи|посмотри|перейди) ))"
 HI=r"(?:(?:ну|эй|да|а) )?привет"
 WAKE=re.compile(r"^"+HI+r" ?"+NAME+r"(?= |$)")
+# Use the grammar to confirm an acoustic near miss only. Never accept names
+# or commands invented by this small vocabulary. Preserve the free ASR tail.
+NEAR=re.compile(r"(?:(?:ну|эй|да|а) )?(?:привет|привед|ривет|привит|при вет) "
+                r"(?:астра|астру|астре|астрая|астраа|астро|остро|астр|астра и|аста|аса|аст ар|астора|астрою|"
+                r"астор|астара|астрал|а стро|а стра|а ст ре|аст ра|а строю|а сто|ас тра|а стая|стая|стра|остра|острою|астрея)"
+                r"(?: (?P<tail>.+))?")
+GRAMMAR=json.dumps(["привет астра","привет","привет настя","привет андрей","привет саша",
+    "привет алиса","привет ира","привет ассистент","привет мастер","привет кастро",
+    "привет астрахань","привет завтра","привет всем","привет астронавт","привет друзья",
+    "привет алекс","привет как дела","астра","здравствуйте","костя","дима","алло","[unk]"],ensure_ascii=False).encode("utf8")
+OTHER=re.compile(r"привет (?:настя|андрей|саша|алиса|ира|ассистент|мастер|кастро|астрахань|завтра|всем|астронавт|друзья|алекс|как дела|костя|дима)(?: |$)")
 PATROL=re.compile(r"^(?:(?:астра|astra) )?(?:(?:перейди|переходи|вернись|возвращайся|уходи|уйди|включи) )?(?:в |на )?(?:режим )?(?:охот[аыу]|патрулировани[ея]|патруль|дежурство|ожидани[ея])$")
 OFF=re.compile(r"^(?:(?:астра|astra) )?(?:выключи|отключи|закрой) (?:микрофон|голосовой (?:режим|чат))$")
 LESSON=r"(?:останови|остановить|выключи|заверши|закрой|прекрати|прерви|пропусти) (?:обучени[ея]|рассказ|тур|инструкцию)"
@@ -119,6 +130,7 @@ class Decoder:
         self.listener=l
         self.recheck=recheck
         self.lib=l.lib
+        self.keyword=None
         self.rec=l.lib.vosk_recognizer_new(l.model,RATE)
         if not self.rec:raise RuntimeError("decoder")
         self.level=0
@@ -126,22 +138,76 @@ class Decoder:
         self.gain=1.
         self.reset()
     def close(self):
+        if self.keyword:self.lib.vosk_recognizer_free(self.keyword);self.keyword=None
         if self.rec:self.lib.vosk_recognizer_free(self.rec);self.rec=None
     def reset(self):
         self.lib.vosk_recognizer_reset(self.rec)
+        self.greeting=[]
         self.frames=[]
         self.live=False
         self.silence=self.elapsed=0.
         self.hit=""
         self.floor=[]
+    def keyphrase(self,frames,*,split=False,strict=False):
+        # A second recognizer shares the same acoustic model. Lazy allocation,
+        # no second continuous stream and at most 4.5 seconds per check.
+        if not frames or self.listener.speaking:return False
+        try:
+            if not self.keyword:
+                make=self.lib.vosk_recognizer_new_grm
+                make.restype=c.c_void_p
+                make.argtypes=[c.c_void_p,c.c_float,c.c_char_p]
+                words=self.lib.vosk_recognizer_set_words
+                words.restype=None;words.argtypes=[c.c_void_p,c.c_int]
+                self.keyword=make(self.listener.model,RATE,GRAMMAR)
+                if not self.keyword:return False
+                words(self.keyword,1)
+            self.lib.vosk_recognizer_reset(self.keyword)
+            raw=b"".join(frames[:90])
+            if self.lib.vosk_recognizer_accept_waveform(self.keyword,raw,len(raw))<0:return False
+            result=json.loads(self.lib.vosk_recognizer_final_result(self.keyword))
+            found=result.get("result") or []
+            if split:
+                # This result is still subject to the live greeting deadline in _hear.
+                return bool(found and found[0]["word"]=="астра" and
+                            found[0].get("conf",0)>=.87 and found[0]["end"]-found[0]["start"]>=.24)
+            if [x.get("word") for x in found[:2]]!=["привет","астра"]:return False
+            return (min(x.get("conf",0) for x in found[:2])>=(.92 if strict else .80) and
+                    found[1]["end"]-found[1]["start"]>=.20 and
+                    found[1]["end"]-found[0]["start"]>=.46 and
+                    found[1]["start"]-found[0]["end"]<1.75)
+        except (AttributeError,KeyError,ValueError,TypeError,OSError):return False
     def confirm(self,text):
         frames,self.frames=self.frames,[]
         # A near miss is not a wake word. Re-decode locally at lower gain,
         # only for a greeting immediately followed by navigation. The second
         # pass must hear the same command with a supported form of Astra.
+        greeting,self.greeting=self.greeting,[]
         if not frames or self.listener.mode!="patrol":return text
-        m=re.fullmatch(r"привет (?:[а-я]{0,2}астр[аоы]|стая) ((?:открой|найди|покажи|перейди) .+)",clean(text))
-        if not m or WAKE.match(clean(text)):return text
+        phrase=clean(text)
+        if re.fullmatch(HI,phrase):
+            self.greeting=frames[:46]
+        if WAKE.match(phrase):return text
+        if self.listener.prefix_until and not re.fullmatch(HI,phrase):
+            part=NEAR.fullmatch("привет "+phrase)
+            alt=re.fullmatch(r"(?:австрия|австра|а строя|а сто|остров|остро)(?: (?P<tail>.+))?",phrase)
+            if (part or alt) and not re.match(NAME+r"(?= |$)",phrase):
+                # Give the grammar the acoustic greeting, even when Vosk cut
+                # at a pause. Only _hear can authorize a still-current split.
+                if (greeting and self.keyphrase(greeting+frames)) or self.keyphrase(frames,split=True):
+                    return ("астра "+((part or alt)["tail"] or "")).strip()
+        near=NEAR.fullmatch(phrase)
+        if near and self.keyphrase(frames):
+            return ("привет астра "+(near["tail"] or "")).strip()
+        # Free dictation can omit a soft name or substitute a different word.
+        # A second acoustic pass must independently find BOTH words. Recover
+        # activation only, never execute a guessed command or an uncertain tail.
+        if (not near and not OTHER.match(phrase) and
+            re.fullmatch(r"привет(?: [а-я]{1,14}){0,2}",phrase) and
+            self.keyphrase(frames,strict=True)):
+            return "привет астра"
+        m=re.fullmatch(r"привет (?:[а-я]{0,2}астр[аоы]|стая) ((?:открой|найди|покажи|перейди) .+)",phrase)
+        if not m:return text
         expected="привет астра "+m[1]
         try:
             with closing(Decoder(self.listener,False)) as other:
@@ -150,15 +216,19 @@ class Decoder:
                     if heard:
                         matched=clean(heard)==expected
                         if clean(text).startswith("привет стая "):
-                            matched=decide("patrol",heard)==("talk",m[1])
+                            matched=decide("patrol",heard)==("talk",expected.removeprefix("привет астра "))
                         return expected if matched else text
         except (RuntimeError,ValueError,OSError):pass
         return text
     def feed(self,data,priority=False):
         if not data:return ""
+        if self.greeting and (self.listener.mode!="patrol" or self.listener.prefix_until<time.monotonic()):
+            self.greeting=[]
         if self.recheck and self.listener.mode=="patrol":
-            self.frames.append(data)
-            if len(self.frames)>220:self.frames.pop(0)
+            # Keep the greeting even for a long command. Drop idle pre-roll
+            # instead of overwriting the first words with the command's end.
+            if not self.live and len(self.frames)>7:del self.frames[:-7]
+            if len(self.frames)<220:self.frames.append(data)
         else:self.frames.clear()
         pcm=array("h",data)
         dt=len(pcm)/RATE
@@ -169,11 +239,12 @@ class Decoder:
         # indefinitely. Track a stable low-energy floor even during an utterance.
         self.floor.append(rms)
         if len(self.floor)>6:self.floor.pop(0)
-        if len(self.floor)==6 and max(self.floor)<450 and max(self.floor)<1.22*min(self.floor):
+        if len(self.floor)==6 and max(self.floor)<1800 and max(self.floor)<1.19*min(self.floor):
             self.noise=sum(self.floor)/len(self.floor)
         limit=self.listener.threshold
-        voice=self.level>=limit if limit else rms>max(12,self.noise*2.15)
-        if not voice:self.noise+=min(1,dt*1.3)*(min(300,rms)-self.noise)
+        following=self.listener.mode=="patrol" and self.listener.prefix_until>time.monotonic()
+        voice=self.level>=limit if limit else rms>max(9 if following else 12,self.noise*(1.60 if following else 2.15))
+        if not voice:self.noise+=min(1,dt*1.3)*(min(1800,rms)-self.noise)
         else:
             self.live=True
             self.gain+=(min(18,2200/rms)-self.gain)*min(1,dt*10)
@@ -202,9 +273,11 @@ class Decoder:
                     return partial
                 self.hit=partial
             else:self.hit=""
-        if self.live and (self.silence>=.72 or self.elapsed>=16):
+        if self.live and (self.silence>=(1.1 if self.listener.mode=="patrol" else .72) or self.elapsed>=16):
             text=self.confirm(json.loads(self.lib.vosk_recognizer_final_result(self.rec)).get("text",""))
+            saved=self.greeting
             self.reset()
+            self.greeting=saved
             return text
         if not self.live and self.elapsed>=8:self.reset()
         return ""
@@ -226,6 +299,7 @@ class Listener:
         self.sequence=0
         self.threshold=0
         self.tour=False
+        self.trial=False
         self.level=self.generation=self.failures=0
         self.speaking=self.processing=self.vad=self.woken=self.echo=self.expired=False
     def load(self):
@@ -251,9 +325,10 @@ class Listener:
         # Vosk sometimes drops the leading consonant in the single word "стоп".
         if self.tour and text in ("топ","астра топ"):text="стоп"
         if self.tour:
-            if not (STOP.fullmatch(text) or OFF.fullmatch(text)):return
             if OFF.fullmatch(text):mode,phrase="off",""
-            else:mode,phrase=self.mode,"стоп"
+            elif STOP.fullmatch(text):mode,phrase=self.mode,"стоп"
+            elif self.trial and not self.speaking:mode,phrase=None,""
+            else:return
         else:
             mode,phrase=None,""
         if self.mode=="patrol":
@@ -380,21 +455,22 @@ class Listener:
         echo=a.get("echo")
         return self.control(action,bool(a.get("muted")),speaking=bool(a.get("speaking")),
                             processing=bool(a.get("processing")),echo=echo if isinstance(echo,list) else bool(echo),
-                            tour=a.get("tour") is True,limit=threshold(a.get("threshold",cfg.get("threshold"))),
+                            tour=a.get("tour") is True,trial=a.get("trial") is True,limit=threshold(a.get("threshold",cfg.get("threshold"))),
                             device=a.get("device") if a.get("approved") is True else cfg.get("device"),seq=a.get("seq"))
 
-    def control(self,action,muted=False,*,speaking=False,processing=False,echo=False,device=None,seq=None,tour=False,limit=0):
+    def control(self,action,muted=False,*,speaking=False,processing=False,echo=False,device=None,seq=None,tour=False,trial=False,limit=0):
         with self.lock:
             if isinstance(seq,int):
                 if seq<=self.sequence:return dict(mode=self.mode,state=self.status())
                 self.sequence=seq
             self.last=time.monotonic()
-            if self.muted!=muted or self.speaking!=speaking or self.tour!=tour or self.threshold!=limit:
+            if self.muted!=muted or self.speaking!=speaking or self.tour!=tour or self.trial!=trial or self.threshold!=limit:
                 self.generation+=1
                 self.prefix_until=0
                 self.level=0
                 if self.speaking and not speaking:self.until=self.last+.24
-                if muted or self.tour!=tour:self.pending=""
+                if muted or self.tour!=tour or self.trial!=trial:self.pending=""
+            self.trial=trial
             self.tour,self.threshold=tour,limit
             self.muted,self.processing,self.speaking,self.echo=muted,processing,speaking,echo
             if action=="off":

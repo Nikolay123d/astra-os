@@ -19,7 +19,11 @@ function place(){
  const box=$($("gate").hidden?"anchor":"intro").getBoundingClientRect();
  Object.assign($("avatar").style,{left:box.left+"px",top:box.top+"px",height:box.height+"px",width:box.width+"px"});
 }
-new ResizeObserver(place).observe($("anchor"));new ResizeObserver(place).observe($("intro"));
+let pendingPlace=0;
+const observeAvatar=new ResizeObserver(()=>{
+ if(!pendingPlace)pendingPlace=requestAnimationFrame(()=>{pendingPlace=0;place()});
+});
+observeAvatar.observe($("anchor"));observeAvatar.observe($("intro"));
 window.onresize=place;$("gate").onscroll=place;document.querySelector("aside").onscroll=place;
 let reactionTimer,restTimer,deferredMood="";
 function react(name,ms=1750){
@@ -91,6 +95,7 @@ async function say(s,preview=false){
   if(epoch!==voiceEpoch)return;
   if(!r.wav){AstraVoice.issue(r.error||"Проверь установку Silero.");return}
   player=new Audio("data:audio/wav;base64,"+r.wav);
+  window.Aurora113?.level(player,r.wav);
   player.preservesPitch=true;
   player.defaultPlaybackRate=player.playbackRate=AstraVoice.rate(line,clear,voice.rate);
   mood("speaking");
@@ -119,6 +124,7 @@ host.addEventListener("message",async e=>{
  if(tag==="reply"){
    const msg=JSON.parse(v),entry=pending.get(msg.i);
    if(!entry)return;
+   if(msg.searching){if(!stopping){const line="Секундочку, проверяю информацию в интернете.";notice(line);if($("voice").checked)say(line)}return}
    if(typeof msg.delta==="string"){entry.onDelta?.(msg.delta,!!msg.restart);return}
    pending.delete(msg.i);entry.finish(msg);return;
  }
@@ -163,7 +169,7 @@ host.addEventListener("message",async e=>{
   if(tag==="state-plan"&&full)post("state-apply "+[obj.id,a.token||"",a.label||"",a.state_hash||""].join("|"));
  }
 });
-setInterval(()=>{if(talking){const s="speaking "+(.48+.42*Math.sin(performance.now()/90));post("desk-state "+s);actor(s)}},90);
+setInterval(()=>{if(talking){const s="speaking "+(player?.amplitude?.()??0);post("desk-state "+s);actor(s)}},90);
 function keep(){
  if(selected)values[selected]={key:$("key").value};
 }
@@ -293,7 +299,7 @@ function render(){
 }
 function message(m){
  const el=node("section","");el.className=m.role;
- m.text.split("\x60\x60\x60").forEach((part,i)=>el.append(i%2?node("pre",part):document.createTextNode(part)));
+ window.Aurora113.format(el,m);
  if(m.model)window.Shell112?.illustrate(el,m);
  if(m.model){const label=m.model+" · "+(m.ms/1000).toFixed(2)+" с";el.append(node("small",label));txt("latency",label)}
  const area=$("messages");area.append(el);area.scrollTop=area.scrollHeight;
@@ -407,6 +413,14 @@ function recordToolStatus(line){
 }
 let stopping=false;
 const adapters111={webview:"WebView2",chrome:"Chrome",opera:"Opera"};
+// Per task only. No raw arguments, URLs, titles, document text or model output.
+let lastTask113=null;
+function taskContext113(){
+ return {access:full,manual:!$("resume").hidden,mode:config?.mode||"commands",activeModel:$("active").value,
+   connected:adapter111.dataset.state==="VERIFIED"?target111:null,
+   tabCount:document.querySelectorAll("#browserView [role=tab]").length||null,
+   state:lastTask113&&{...lastTask113,steps:lastTask113.steps.map(x=>({...x}))}};
+}
 let target111="webview",epoch111=0,browserBusy111=false,last111="",lastTime111=0;
 const adapter111=node("button","WebView2 · отключён");
 adapter111.id="adapter111";
@@ -440,6 +454,7 @@ function routeBrowser111(text){
  const route=window.AstraIntent?.parse(text);
  if(!route)return false;
  if(route.state==="CANCELLED"){
+   if(lastTask113?.state==="RUNNING")lastTask113.state="CANCELLED";
    if(browserBusy111){resetBrowser111();post("browser-cancel")}
    else if(working)$("stop").click();
    browserState111(route.state,route.message);return true;
@@ -447,11 +462,13 @@ function routeBrowser111(text){
  if(!route.steps){browserState111(route.state,route.message);return true}
  if(!active||!full||!$("resume").hidden){browserState111("PERMISSION_REQUIRED","Для управления браузером включи «Полный доступ» и верни управление Астре.");return true}
  if(browserBusy111){notice("Ещё выполняю действие. Для отмены скажи «Стоп».");return true}
+ if(route.steps.length>6){notice("Раздели команду на группы до шести действий.");return true}
  const signature=JSON.stringify(route.steps);
  if(last111===signature&&performance.now()-lastTime111<850){notice("Повторную команду пропустила.");return true}
  last111=signature;lastTime111=performance.now();
  browserBusy111=true;
  const token=++epoch111;
+ const job=lastTask113={id:token,state:"RUNNING",steps:route.steps.map(x=>({action:x.action,state:"WAITING",attempts:0}))};
  adapter111.dataset.state="RECOGNIZED";
  react("working",3200);
  if(!working)$("stop").hidden=false;
@@ -460,12 +477,23 @@ function routeBrowser111(text){
    for(const step of route.steps){
      if(!full||!$("resume").hidden||token!==epoch111)break;
      const browserId=step.browser||target111;
+     const item=job.steps[route.steps.indexOf(step)];
+     item.browser=browserId;item.state="RUNNING";
      if(browserId==="webview"){
-        window.Shell112.open("browser",true);
+        if(!window.Browser112?.isDetached?.())window.Shell112.open("browser",true);else post("window113 focus");
         
      }else if(web)browser(false);
      browserState111("EXECUTING",step.action.startsWith("search")?"Ищу информацию…":step.action==="open"?"Открываю браузер…":"Проверяю действие…");
-     result=await rpc("browser111",{browser:browserId,action:step.action,arg:step.arg||""});
+     const began=performance.now();
+     // Only transient read-only lookups may repeat. Never replay a navigation or a click.
+     do{
+       item.attempts++;
+       result=await rpc("browser111",{browser:browserId,action:step.action,arg:step.arg||""});
+       if(token!==epoch111||!full||!$("resume").hidden)break;
+       if(result.state!=="FAILED"||!["find","findField"].includes(step.action)||item.attempts>=2||performance.now()-began>2400)break;
+       await new Promise(resolve=>setTimeout(resolve,230));
+     }while(token===epoch111&&full&&$("resume").hidden);
+     item.ms=Math.round(performance.now()-began);item.state=result.state||"FAILED";
      if(token!==epoch111)return;
      if(result.state!=="VERIFIED"){
         if(result.error)post("browser-cancel");
@@ -478,6 +506,7 @@ function routeBrowser111(text){
    if(token!==epoch111)return;
    browserBusy111=false;
    if(!working)$("stop").hidden=true;
+   job.state=job.steps.every(s=>s.state==="VERIFIED")?"VERIFIED":result?.state==="HANDOFF_TO_USER"?"HANDOFF_TO_USER":"STOPPED";
    const line=result?.message||result?.error||"Действие остановлено.";
    browserState111(result?.state||"FAILED",line);
    if(!working&&!talking&&listening==="talk")say(line);
@@ -562,7 +591,7 @@ $("stop").onclick=()=>{if(browserBusy111){routeBrowser111("Стоп");if(!workin
 $("draft").onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();$("send").requestSubmit()}};
 $("send").onsubmit=async e=>{
  e.preventDefault();const text=$("draft").value.trim();if(!text||!active||!$("gate").hidden||$("profileDialog").open)return;
- if(globalThis.AstraTour?.handle(text)||window.AstraNative?.route(text)||routeBrowser111(text)){$("draft").value="";return}
+ if(globalThis.AstraTour?.handle(text)||window.Aurora113?.route(text)||window.AstraNative?.route(text)||routeBrowser111(text)){$("draft").value="";return}
  if(working||connecting||$("modelDialog").open)return;
  $("draft").value="";notice("");if(local(text))return;
  working=true;stopping=false;deferredMood="";silent();work(true);
@@ -570,7 +599,7 @@ $("send").onsubmit=async e=>{
  $("empty")?.remove();message({role:"user",text});notice("Готовлю ответ…");
  const area=$("messages");
  let partial=null;
- const r=await rpc("chat",{text,sid},(delta,restart)=>{
+ const r=await rpc("chat",{text,sid,online:window.astraInternetAllowed?.()===true},(delta,restart)=>{
    if(stopping)return;
    if(restart){partial?.remove();partial=null;notice("Проверяю другой вариант…")}
    if(!delta)return;

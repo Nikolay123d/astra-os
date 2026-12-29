@@ -26,6 +26,7 @@ function harness(wake){
      const text=phrase;phrase="";
      return {mode,phrase:text,woken:!!text};
    }};
+ d.window=d;
  vm.runInNewContext(fs.readFileSync(require("path").join(process.argv[2]||".","web","wake.js"),"utf8"),d);
  return {d,$,lines,events,posts,route,cmd,emit:async(s)=>{phrase=s;await d.astraWake.listen("poll")}};
 }

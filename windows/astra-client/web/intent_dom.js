@@ -9,7 +9,8 @@
  const sensitive=/войти|логин|регистрац|парол|капч|оплат|плат[её]ж|купить|заказ|подтверд|удалить|скачать|отправить|sign.?in|log.?in|password|captcha|checkout|billing|payment|purchase|buy|bank|credit.card|one.time|authoriz|delete|download|submit|send/i;
  const blocked=()=>fail("Здесь нужен человек. Выполни действие самостоятельно.","PERMISSION_REQUIRED");
  const meta=e=>[e.name,e.id,e.autocomplete,e.getAttribute("aria-label"),e.placeholder,e.title].join(" ");
- if(!["https:","http:","about:"].includes(location.protocol)||sensitive.test(location.pathname)||all('input[type=password],input[autocomplete=one-time-code],iframe[src*="captcha"],[id*="captcha"],input[autocomplete^="cc-"]').some(visible))return blocked();
+ const credential='input[type=password],input[autocomplete=one-time-code],iframe[src*="captcha"],iframe[src*=challenges],[id*="captcha"],#challenge-form,input[autocomplete^="cc-"],input[name*="otp" i],input[autocomplete=current-password],input[autocomplete=new-password]';
+ if(!["https:","http:","about:"].includes(location.protocol)||sensitive.test(location.pathname)||all(credential).some(visible))return {...blocked(),requiresLogin:true};
  if(a==="inspect")return ok("Страница доступна.",{ready:document.readyState!=="loading",active:document.visibilityState==="visible",title:document.title.slice(0,200)});
  if(a==="find"){
    const found=window.find(q,false,false,true,false,false,false);
@@ -31,7 +32,7 @@
    e.focus();
    if(document.activeElement!==e)return fail("Не получилось выбрать поле.");
    if(a==="focus")return ok("Выбрала поле поиска.");
-   if(!q||sensitive.test(q))return blocked();
+   if(!q||sensitive.test(q)||/cookie|api[ _-]?key|\botp\b|\d{6}/i.test(q))return blocked();
    if(e.value&&e.value!==q)return fail("В поле уже есть текст. Очисти его вручную.","NEEDS_CLARIFICATION");
    e.value=q;
    e.dispatchEvent(new Event("input",{bubbles:true}));
@@ -49,6 +50,11 @@
    const label=norm(e.innerText||e.value||e.getAttribute("aria-label")||e.title);
    if(!label||sensitive.test(label+" "+e.getAttribute("aria-label")+" "+e.title)||e.closest("a[download]")||
      e.form&&e.type==="submit"&&(!/^(поиск|найти|search|go)$/i.test(label)||e.form.method!=="get"||sensitive.test(e.form.action)))return blocked();
+   const box=e.getBoundingClientRect();
+   if(box.y<0||box.bottom>innerHeight||box.x<0||box.right>innerWidth)e.scrollIntoView({block:"center",inline:"center",behavior:"instant"});
+   const target=e.getBoundingClientRect();
+   const pointed=document.elementFromPoint(target.left+target.width/2,target.top+target.height/2);
+   if(!pointed||!e.contains(pointed))return fail("Кнопка перекрыта другим элементом.");
    const before=document.body.innerText,original=e.outerHTML;
    e.click();
    return !e.isConnected||e.outerHTML!==original||before!==document.body.innerText?ok("Кнопка изменила страницу."):fail("Нажала один раз. Изменение страницы не подтверждено, повторять не буду.");
