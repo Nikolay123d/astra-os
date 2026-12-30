@@ -62,6 +62,12 @@ const AstraVoice=(()=>{
       }
     }
     if (segment) result.push(segment);
+    // Let the first natural clause play while the synthesizer prepares the rest.
+    if(result[0]?.length>84){
+      const first=result[0];
+      const cut=first.slice(0,82).match(/^.{23,76}?(?:[,;:!?]|\s[—–])(?=\s)/u)?.[0].length;
+      if(cut)result.splice(0,1,first.slice(0,cut),first.slice(cut).trimStart());
+    }
     return result;
   }
 

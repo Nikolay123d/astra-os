@@ -90,7 +90,25 @@ def close(timer=False):
             except subprocess.TimeoutExpired:proc.kill();proc.wait()
             proc.stdout.close()
             proc=None
-def audio(line,speaker="kseniya"):
+def prime(speech):
+    """Keep the one local synthesizer ready. No playback and no user text."""
+    if not speech.get("enabled") or not speech.get("installed") or speech.get("speaker") not in SPEAKERS:
+        return False
+    try:
+        import ctypes
+        mem=(ctypes.c_ulonglong*8)()
+        mem[0]=ctypes.sizeof(mem)
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(mem)) or mem[2]<640*1024**2:
+            return False
+    except (AttributeError,OSError):return False
+    # Never block the interactive IPC pool waiting on a busy speaker.
+    if not guard.acquire(False):return False
+    try:
+        if proc and proc.poll() is None:return True
+    finally:guard.release()
+    return bool(audio("Привет, я слушаю.",speech["speaker"],_prime=True).get("wav"))
+
+def audio(line,speaker="kseniya",*,_prime=False):
     global proc,alarm
     if speaker not in SPEAKERS or not isinstance(line,str) or len(line)>420:
         return dict(error="Выбери доступный голос в настройках озвучки.")
@@ -100,6 +118,7 @@ def audio(line,speaker="kseniya"):
     clip=prompt(line,speaker)
     if clip:return clip
     with guard:
+        if _prime and proc and proc.poll() is None:return {}
         if alarm:alarm.cancel()
         try:
             if not MODEL.is_file():raise OSError()

@@ -68,3 +68,19 @@ body:has(#tour112[open],#tourCard112:not([hidden])) #empty{visibility:hidden}
  .glass113 #tourPause{display:none}
  .glass113 .grid113{grid-template-columns:1fr}
 }
+#consent118{display:flex;flex-direction:column;justify-content:center;gap:18px;min-width:0;padding:clamp(22px,4.2vw,52px) 12px clamp(22px,4.2vw,52px) clamp(22px,4.2vw,52px);min-height:min(536px,78vh)}
+#consent118 h1{font-size:clamp(30px,3.8vw,48px);font-weight:650;letter-spacing:-.03em;line-height:1.1;margin:0}
+#consent118 h1 em{font-style:normal;color:#66f3e8}
+#consent118 p,#consent118 small{margin:0;color:#c5d6e5;line-height:1.45}
+#consent118 small{font-size:14px}
+#consent118 .eyebrow{letter-spacing:.13em;color:#6cefe8}
+#consent118 label{display:flex;align-items:flex-start;gap:14px;font-size:16px;line-height:1.45;padding:16px;color:#eff8ff;border-radius:16px;background:#13354d75;border:1px solid #39637b;cursor:pointer}
+#consent118 label:has(:checked){background:#123d4377;border-color:#51ded2}
+#consent118 label:focus-within{outline:2px solid #72fbf2;outline-offset:3px}
+#consent118 input{width:20px;height:20px;flex:none;margin:2px 0 0;accent-color:#54ecda}
+#consent118 .primary{min-height:46px;font-size:17px}
+#consent118 .primary:disabled{opacity:.5;cursor:not-allowed}
+#consent118 #accessMessage118{color:#ffcca0;font-size:14px}
+#accessMessage118:empty{display:none}
+@media(max-height:650px){#consent118{padding-block:20px;gap:12px}}
+@media(max-width:720px){#card:has(#consent118:not([hidden])){grid-template-columns:1fr}#consent118{padding:22px}#consent118:not([hidden])~#intro{display:none}}

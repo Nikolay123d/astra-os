@@ -108,12 +108,20 @@ window.Aurora113=(()=>{
     });
     b.className="file117";b.title=f.name;tools.append(b);
   }
-  if(m.draft&&m.remaining>0)tools.append(node("button","Следующая глава",e=>{
+  const latest=()=>sessions.find(s=>s.id===sid)?.messages.at(-1);
+  function submitDocument(e,phrase){
     if(!e.isTrusted||working)return;
-    if(sessions.find(s=>s.id===sid)?.messages.findLast(x=>x.draft)?.draft!==m.draft)return notice("Открой последний черновик этого чата.");
-    if(m.needsTopic){if(!$("draft").value)$("draft").value="Добавь главу о ";$("draft").focus();return}
-    const draft=$("draft").value;$("draft").value="Продолжи следующую главу";$("send").requestSubmit();$("draft").value=draft;
-  }));
+    if(latest()!==m)return notice("Открой последний ответ этого чата.");
+    const field=$("draft"),before=field.value;
+    try{field.value=phrase;$("send").requestSubmit()}finally{field.value=before}
+  }
+  if(m.draftOffer===true&&latest()===m){
+    tools.append(node("button","Сделать черновик без источников",e=>submitDocument(e,"Да, сделай черновик без источников")));
+  }else if(m.draft&&m.remaining>0){
+    const uk=m.language==="uk";
+    tools.append(node("button",uk?"Наступний розділ":"Следующая глава",e=>
+      submitDocument(e,uk?"Напиши наступний розділ":"Продолжи следующую главу")));
+  }
   if(m.pictures?.length){
     const row=node("div","");row.className="images117";
     for(const pic of m.pictures){
@@ -130,7 +138,9 @@ window.Aurora113=(()=>{
     el.append(row);
   }
   for(const r of m.sources||[]){
-    const b=node("button","↗ "+r.title,e=>go(r.url,e));b.title=r.url;tools.append(b)
+    const b=node("button","↗ "+r.title,e=>go(r.url,e));
+    if(r.note)b.append(node("small"," · "+r.note));
+    b.title=r.url;tools.append(b)
   }
   if(/\bPrague\b|праг[аеуи]/i.test(user)&&/маршрут|мост|парк|площад|посетить|турист|прогул/i.test(m.text)){
    tools.append(node("button","Открыть карту",e=>go("https://www.openstreetmap.org/search?query="+encodeURIComponent("Praha "+(m.text.match(/Карлов мост/i)?.[0]||"")),e)),

@@ -43,7 +43,7 @@ class Client:
         home.mkdir(parents=True,exist_ok=True)
         def guard(path):
             if path.parent!=home or home.is_symlink() or home.is_junction() or path.is_symlink():raise ValueError()
-        self.s=api.Store(SimpleNamespace(root=home/"memory",guard=guard))
+        self.s=works117.ClientStore(SimpleNamespace(root=home/"memory",guard=guard))
         self.path=home/"profile.dpapi"
         self.lock=threading.RLock()
         self.settings=self.read(self.path) if self.path.exists() else {"order":list(REGISTRY),"sessions":[]}
@@ -77,7 +77,7 @@ class Client:
         states={k:("OK" if k in self.valid else self.results.get(k,"Сохранён" if settings.get(k) else "Не задан")) for k in REGISTRY}
         q=self.s.ledger.report(LABELS,{n:"READY" if api.credential(n) in self.valid else "NO_KEY" for n in SLOTS},set())
         import voice
-        return dict(providers=REGISTRY,order=self.settings["order"],states=states,entered=self.unlocked,reminders=True,
+        return dict(providers=REGISTRY,access118=self.access_state118(),order=self.settings["order"],states=states,entered=self.unlocked,reminders=True,
                     speech=voice.settings(self.settings),wake=self.settings.get("wake",{}),
                     mode=self.mode,localName=self.local.name,savedModel=bool(self.settings.get("localTarget")),progress=self.local.progress,
                     ready=bool(self.valid),quotas=q,modules={**{x:(ROOT/x).is_dir() for x in ["chess_lib","vision","local-ai","tools"]},
@@ -197,8 +197,11 @@ class Client:
             return reply
     def chat(self,a):
         text=a["text"].strip()
-        if not 0<len(text)<=5000 or re.search(r"nvapi-|gsk_|sk-or-|AIza|sk-(?:proj-)?[\w-]{15,}|gh[pours]_|(?:пароль|password|api.?key|токен|bearer)\s*[:= ]\s*\S+",text,re.I):
-            return dict(error="Проверь длину запроса и убери секретные данные.")
+        if not 0<len(text)<=5000:return dict(error="Нужен запрос от 1 до 5000 символов.")
+        rule=lookup.privacy_rule(text)
+        if rule:
+            self.s.metric(event="privacy_block",rule=rule)
+            return dict(error="Убери конфиденциальные данные из сообщения. Проверка: "+rule,privacyRule=rule)
         with self.lock:
             if self.active is not None:return dict(error="Уже отвечаю")
             self.active=a["i"]
@@ -235,10 +238,10 @@ class Client:
                 if self.cancel.is_set():return dict(error="Остановлено")
                 if work:
                     content,extra=work
-                    result=("core",content)
+                    result=(extra.pop("_model","core"),content)
                     sources=extra.pop("sources",[])
             if not result and a.get("online") is True:
-                inquiry=lookup.check(text, turns, self.cancel,lambda:self.stream and self.stream(a["i"],dict(searching=True)))
+                inquiry=lookup.check(text, turns, self.cancel,lambda:self.stream and self.stream(a["i"],dict(searching=True)),model=mode!="commands")
                 if self.cancel.is_set():return dict(error="Остановлено")
                 if inquiry:
                     summary,refs,evidence=inquiry
@@ -275,16 +278,16 @@ class Client:
                     if self.stream:self.stream(a["i"],dict(delta="",restart=True))
                 finally:self.local.on_delta=None
             if not result and mode in ("cloud","hybrid") and not self.cancel.is_set() and self.order():
-                public=[r for r in turns if not r.get("private",False) and not r.get("memoryHidden")]
+                public=[r for r in turns if not r.get("private",False) and not r.get("memoryHidden") and not r.get("file") and not r.get("draft") and not lookup.privacy_rule(r["text"])]
                 prompt=preferences.instructions(self.settings,False)+"\nОтветь на последний вопрос.\n"+json.dumps(
                     [[r["role"],r["text"][:1000]] for r in public[-6:]]+[["user",text]],ensure_ascii=False)
-                result=self.s.answer(prompt,"client",lambda x:None,self.cancel.is_set,accept=lambda answer:bool(answer.strip()))
+                result=self.s.answer(works117.chat_prompt(prompt,text),"client",lambda x:None,self.cancel.is_set,accept=lambda answer:bool(answer.strip()))
             if self.cancel.is_set():return dict(error="Остановлено")
             if result:label,answer=("Память · локально" if result[0]=="memory" else "Astra Core" if result[0]=="core" else LABELS[result[0]] if result[0] else self.local.name+" · локально"),result[1]
             else:return dict(error="Нет доступной текстовой модели. Проверь квоты или подключи текстовый ключ.")
             if self.cancel.is_set():return dict(error="Остановлено")
             with self.lock:
-                private=result[0] in (None,"memory","core")
+                private=bool(extra.pop("_private",False)) or result[0] in (None,"memory","core")
                 today=datetime.date.today().isoformat()
                 hidden=not self.settings.get('remember',True)
                 turns=[*turns,dict(role="user",text=text,private=private,date=today,memoryHidden=hidden),dict(role="assistant",text=answer,model=label,sources=sources,private=private,date=today,memoryHidden=hidden,ms=round(1000*(time.monotonic()-t)))][-120:]
@@ -300,6 +303,55 @@ class Client:
                 if step and step[0]=="reminders" and answer.startswith("Напомню"):self.memory.event(step[0],answer)
                 return dict(session=row)
         finally:self.active=None
+    def access_state118(self):
+        stored=self.settings.get("access118")
+        if not isinstance(stored,dict):stored={}
+        accepted=stored.get("accepted") is True
+        return dict(accepted=accepted,pc=accepted and stored.get("pc") is True,
+                    internet=accepted and stored.get("internet") is True)
+    def access118(self,a):
+        with self.lock:
+            before=self.access_state118()
+            fail=dict(error="Подтверди изменение доступа в приложении.",access118=before)
+            if a.get("confirmed") is not True:return fail
+            if a.get("action")=="accept":
+                # Replayed acceptance must never undo a later revocation.
+                if before["accepted"]:return dict(access118=before)
+                new=dict(accepted=True,pc=True,internet=True)
+            elif a.get("action")=="set" and before["accepted"]:
+                keys=[k for k in ("pc","internet") if k in a]
+                if len(keys)!=1 or type(a[keys[0]]) is not bool:return fail
+                new={**before,keys[0]:a[keys[0]]}
+            else:return fail
+            previous=self.settings
+            self.settings=dict(previous,access118=new)
+            try:self.save()
+            except Exception:
+                # A failed grant never takes effect. A failed revocation still
+                # disables the tool for this process and explicitly warns the user.
+                if any(before[k] and not new[k] for k in ("pc","internet")):
+                    return dict(access118=new,error="Доступ снят до выхода. Не удалось сохранить отзыв. Повтори перед закрытием.")
+                self.settings=previous
+                return dict(access118=before,error="Не удалось сохранить доступ. Попробуй ещё раз.")
+            return dict(access118=new)
+    def dispatch118(self,a):
+        # Every actual IPC call, including native-add, passes this boundary.
+        # Low-level tests using Client.handle directly need no onboarding profile.
+        op=a.get("op")
+        if op=="access118":return self.access118(a)
+        rights=self.access_state118()
+        stopping=(op in ("opera-match","listen") and a.get("mode") in ("stop","off"))
+        if not rights["accepted"] and op not in ("init","browser111-revoke","stop") and not stopping:
+            return dict(error="Сначала подтверди доступ при первом входе.")
+        if op=="native-add":return dict(picked=self.local.add_path(a["path"]))
+        if not rights["pc"] and not stopping and op in ("browser111","opera-match","vision","state-plan","state-result","state-invalidate"):
+            return dict(error="Доступ к ПК отключён. Включи его в настройках доступа.",state="PERMISSION_REQUIRED")
+        if op=="chat" and not rights["internet"]:a=dict(a,online=False)
+        if op=="listen" and a.get("mode") in ("patrol","talk") and a.get("trial") is not True:
+            wake=self.settings.get("wake") or {}
+            if wake.get("consent",wake.get("auto")) is not True:
+                return dict(mode="off",error="Разреши доступ к микрофону.")
+        return self.handle(a)
     def handle(self,a):
         op=a["op"]
         if op=="init":return self.describe()
@@ -385,6 +437,9 @@ class Client:
             if self.local.worker and self.local.worker.is_alive() and not planner112.is_command(a.get("text","")):
                 return dict(error="Модель ещё запускается.")
             return self.chat(a)
+        if op=="warm-voice118":
+            import voice
+            return dict(warm=voice.prime(voice.settings(self.settings)))
         if op=="voice":
             import voice
             return voice.audio(a["line"],voice.settings(self.settings)["speaker"])
@@ -416,9 +471,7 @@ if __name__=="__main__":
     client.stream=emit
     def run(a):
         try:
-            if a.get("op")=="native-add":
-                emit(a["i"],dict(picked=client.local.add_path(a["path"])))
-            else:emit(a["i"],client.handle(a))
+            emit(a["i"],client.dispatch118(a))
         except Exception:emit(a.get("i",0),dict(error="Не удалось выполнить запрос. Проверь настройки и доступ."))
     pool=ThreadPoolExecutor(8)
     # On Windows, blocking CRT stdin can stall native imports in the worker.

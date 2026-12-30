@@ -16,7 +16,17 @@
 <div class="brand" data-native="drag"><span id="brandSpark"></span><img src="logo.png" alt=""> ASTRA OS <i></i><small id="status">Запускаю локальный модуль…</small><button data-native="minimize" title="Свернуть"></button><button data-native="maximize" title="Развернуть"></button><button data-native="close" title="Закрыть"></button></div>
 <main id="gate">
 <section id="card">
-<div id="home">
+<section id="consent118" aria-labelledby="accessTitle118">
+<small class="eyebrow">ПЕРВЫЙ ВХОД</small>
+<h1 id="accessTitle118">Доступ для <em>Астры</em></h1>
+<p>По твоей команде я смогу читать экран, нажимать кнопки, вводить текст и отправлять поисковые запросы в интернет.</p>
+<label><input id="allow118" type="checkbox" required autocomplete="off" disabled>
+<span>Разрешаю Астре искать в интернете и управлять окнами, браузерами и приложениями на этом ПК.</span></label>
+<button id="accept118" type="button" class="primary" disabled>Принять</button>
+<small>Оба разрешения нужны для первого входа. Потом каждое можно отключить в «Настройки → Доступ». Микрофон подключается отдельно.</small>
+<p id="accessMessage118" role="status"></p>
+</section>
+<div id="home" hidden>
 <small class="eyebrow">ПЕРВЫЙ ЗАПУСК</small>
 <h1>Привет, я <em>Астра</em></h1>
 <p>Выбери, где я буду отвечать на вопросы.</p>
@@ -67,7 +77,7 @@
 <button type="button" id="attach112" title="Открыть текстовый файл"></button>
 <textarea id="draft" rows="1" placeholder="Напиши Астре…" aria-label="Сообщение"></textarea>
 <select id="active" aria-label="Основной провайдер"></select>
-<button type="button" id="mic" title="Начать разговор"></button>
+<button type="button" id="mic" title="Сказать одну команду без приветствия" aria-label="Сказать одну команду без приветствия"></button>
 <button class="primary" id="submit" title="Отправить"></button><button type="button" id="stop" hidden>Стоп</button>
 </form>
 </article>
@@ -107,7 +117,7 @@
 <div class="smallButtons"><button id="voiceSettings">Чувствительность</button><button id="speechSettings">Темп речи</button><button id="commands112">Команды</button><button id="again112">Обучение</button></div></div>
 <div id="traits112" hidden><h2>Личность Астры</h2><p id="bio112"></p><button id="editBio112">Изменить характер и биографию</button><button id="photos112">Открыть альбом</button></div>
 <div id="control112" hidden><div class="row" id="security"><strong id="permission">Только чат</strong><button id="access">Полный доступ</button></div>
-<p>Разреши управление окнами, приложениями и браузером до выхода из Астры. Во время ручного входа управление остаётся у тебя.</p>
+<p>Астра может по команде читать экран, нажимать кнопки и управлять окнами, приложениями и браузерами. Во время ручного входа управление остаётся у тебя. Выбор сохраняется на этом ПК до отзыва.</p>
 <button id="catalog112">Программы и игры</button><button id="hunt">Режим охоты</button><button id="mute" hidden>Отключить микрофон</button><small id="ears" aria-live="polite">Микрофон выключен</small><button id="credits112">Авторы и лицензии</button></div>
 </section>
 <div id="reminder" role="status" hidden><div><strong>Напоминание</strong><p id="reminderText"></p></div><button id="reminderOk">Понятно</button></div>

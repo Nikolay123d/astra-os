@@ -249,7 +249,7 @@ window.Shell112=(()=>{
   revoke117.textContent=error?"Повторить отзыв доступа":"Отозвать доступ к микрофону";
   $("micInfo").textContent=error||(granted?
    "Доступ к микрофону сохранён. Остановка разговора не отменяет разрешение.":
-   "Разреши доступ при первом разговоре. Тест использует микрофон только на время проверки.");
+   "Микрофон возле ввода принимает одну команду без приветствия. Для беседы нажми «Голосовой режим». Доступ запрошу один раз.");
  }
  window.addEventListener("astra-mic-permission",e=>showPermission117(e.detail.allowed,e.detail.error));
  revoke117.onclick=async()=>{
@@ -304,14 +304,14 @@ window.Shell112=(()=>{
  talk117.innerHTML=icon("mic",22);
  talk117.append(talkLabel117);
  talk117.hidden=false;
- function showTalk117(mode,trial){
-  const active=mode==="talk"&&!trial;
-  const line=trial?"Проверка микрофона":active?"Остановить разговор":mode==="patrol"?"Жду «Привет, Астра»":"Голосовой режим";
-  if(talkLabel117.textContent===line)return;
+ function showTalk117(mode,trial,manual=false){
+  const active=mode==="talk"&&!trial&&!manual;
+  const line=trial?"Проверка микрофона":active?"Остановить разговор":"Голосовой режим";
+  if(talkLabel117.textContent===line&&talk117.dataset.mode===(manual?"manual":mode))return;
   talk117.disabled=trial;
-  talk117.dataset.mode=trial?"test":mode;
+  talk117.dataset.mode=trial?"test":manual?"manual":mode;
   talk117.setAttribute("aria-pressed",String(active));
-  talk117.title=trial?"Заверши проверку в настройках":active?"Остановить разговор и выключить микрофон":"Начать разговор с Астрой";
+  talk117.title=trial?"Заверши проверку в настройках":active?"Остановить разговор и выключить микрофон":mode==="patrol"?"Жду «Привет, Астра». Нажми для разговора без приветствия":"Начать разговор с Астрой";
   talkLabel117.textContent=line;
  }
  showTalk117("off",false);
@@ -322,7 +322,7 @@ window.Shell112=(()=>{
   finally{talk117.disabled=talk117.dataset.mode==="test"}
  };
  window.addEventListener("astra-mic",({detail:d})=>{
-  showTalk117(d.mode,d.testing);
+  showTalk117(d.mode,d.testing,d.manual);
   if(testing&&!d.testing&&d.mode==="off"){if(!startingTest)endTest();return}if(testing){$("mic112").style.setProperty("--level",Math.max(.05,d.level/60));if(sample)calibrate(d);else{if(d.phrase||d.woken)lastHeard=d.phrase||"Привет, Астра";feedback(d.error||d.info||lastHeard||"Уровень "+d.level+"%")}}
  });
  $("commands112").onclick=()=>window.AstraTour.commands();

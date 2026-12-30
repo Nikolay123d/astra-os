@@ -344,8 +344,50 @@ def _exchange(q):
     if re.fullmatch(r'fx_[A-Z]{3}_[A-Z]{3}',kind or ''):return research.quote(kind)
     return 'Уточни пару валют, например евро и чешская крона.',[]
 
-def check(text,turns,cancel,started=None):
-    if not text or cancel.is_set():return
+_NEGATIVE_SEARCH=re.compile(
+    r"\b(?:не (?:надо |нужно |треба |нужно мне )?(?:ищи|шука[йти]+|гугли|поищи|искать|проверяй|перевіряй|пошукай|собирай источники|подбирай источники|"
+    r"ходи в (?:интернет|сеть)|обращайся к (?:сети|интернету|источникам)|используй (?:поиск|гугл|интернет|сеть|источники)|"
+    r"(?:давай|добавляй|приводи|вставляй|додавай|наводь) (?:ссылки|посилання|источники|джерела))|"
+    r"без (?:интернета|інтернету|мережі|источников|джерел|сети|пошуку|поиска|ссылок|посилань)|"
+    r"не делай подборку (?:выдержек|цитат)|do not (?:search|browse)|no web search)\b",re.I)
+_REQUIRE_SEARCH=re.compile(
+    r"\b(?:с (?:указанием )?(?:источник\w*|ссылк\w*)|со ссылками|из открытых источников|(?:найди|укажи|добавь|приведи|проверь|знайди|додай|вкажи) "
+    r"(?:проверенные |официальные )?(?:ссылк\w*|источник\w*|джерел\w*|посилання|данны\w*|факт\w*|информаци\w*)|"
+    r"(?:з|із|зі) (?:посиланнями|джерелами)|по (?:данным|источникам)|в интернете|в сети|в інтернеті|у мережі|"
+    r"проверь (?:в|по)|поищи|гугли|новост\w*|новини|актуальн\w* данн\w*|search (?:online|the web)|with sources)\b",re.I)
+
+def no_search(text):
+    return bool(_NEGATIVE_SEARCH.search(text))
+
+def wants_sources(text):
+    return bool(not no_search(text) and _REQUIRE_SEARCH.search(text))
+
+def privacy_rule(text):
+    # Separate actual values from words like "private", "token" or "я".
+    # This gate never relaxes the stricter allow-list for a search query.
+    import documents117 as docs
+    culprit=docs.secret_rule(text)
+    if culprit:return culprit
+    for rule,pattern in (
+        ("local_path",r"(?:\b[A-Z]:[\\/]|\\\\[^\\\s]+\\|/(?:Users|home)/[^/\s]+/|file://)"),
+        ("email",r"[\w.+-]+@[\w.-]+\.[a-z]{2,}\b"),
+        ("phone",r"(?<!\w)\+\d(?:[\s()-]*\d){9,14}\b"),
+        ("private_number",r"\b(?:паспорт\w*|снилс|телефон\w*|номер (?:карт\w*|рахунку|сч[её]та))\s*[:№= ]+\s*[\d()+ -]{5,}"),
+        ("address",r"\b(?:мой|мій|my|домашний|домашня)\s+(?:адрес\w*|address)\s*[:=]\s*\S+")
+    ):
+        if re.search(pattern,text,re.I):return rule
+    return ""
+
+def prefer_model(text):
+    if no_search(text):return True
+    if wants_sources(text) or _weather_intent(text):return False
+    return bool(len(text)>175 or "\n" in text or re.search(
+        r"\b(?:runtime governance|напиши|подготовь|поясни|сформулируй|разбери|объясни|придумай|ответь|"
+        r"розбери|підготуй|відповідай|по пунктам|пункт[аовиі]*|в чате|только текст)\b",text,re.I))
+
+def check(text,turns,cancel,started=None,*,model=False):
+    if not text or cancel.is_set() or no_search(text):return
+    if model and prefer_model(text):return
     previous=next((x.get('text','') for x in turns[-2:] if x.get('role')=='user'),'') if turns and turns[-1].get('sources') else ''
     query,follow=research.resolve(text,previous)
     contextual=weather_context(text,turns)
@@ -355,6 +397,9 @@ def check(text,turns,cancel,started=None):
             len(text)>62 and research.QUESTION.search(text) and not re.search(r'код|напиши|придумай|стих|документ',text,re.I)):return
     q=_public(query or text)
     if not q or PRIVATE.search(text) or web.PRIVATE.search(text):
+        if model and not privacy_rule(text):
+            if not wants_sources(text):return
+            return 'Для поиска укажи короткую общедоступную тему без адресов и личных данных. Запрос не отправлен.',[],None
         if QUESTION.search(text) and not (REQUEST.search(text) or web.EXPLICIT.search(text)):return
         return 'Сформулируй публичный вопрос без личных данных.',[],None
     if started:started()

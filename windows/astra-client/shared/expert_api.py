@@ -762,7 +762,7 @@ def call(name,key,question,probe=False,timeout=12,instruction=None,stats=None):
         answer=msg["content"].strip()
         if not answer or msg.get("tool_calls") or result["choices"][0].get("finish_reason")=="length" or re.search(r"<think|<script|nvapi-|gsk_|sk-or-",answer,re.I):
             return "","Нет подходящего ответа."
-        return answer[:1800],""
+        return answer,""
     except HTTPError as exc:
         if stats is not None:
             stats["http"]=exc.code

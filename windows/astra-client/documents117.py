@@ -22,14 +22,21 @@ import zipfile
 _LOCK = threading.RLock()
 _LIMIT = 2_000_000
 _DRAFT_LIMIT = 12_000_000
-_KEY = re.compile(
-    r"парол|pass(?:word|phrase)|api[\s_-]*(?:key|ключ)|"
-    r"(?:ключ|токен)\s+(?:api|от|для)|секретн\w* (?:ключ|код)|приватн\w* ключ|"
-    r"(?:код (?:подтверждения|підтвердження|доступа|доступу)|(?:pin|п[иі]н)[\s-]*код|cvv|cvc)\b|"
-    r"\bbearer\s+|\b(?:gsk_|nvapi-|sk-(?:or-|proj-)?|AIza|gh[pousr]_|github_pat_)[a-z0-9_-]{8}|"
-    r"-----BEGIN [\w ]*PRIVATE KEY|(?:^|[\s?&;])(?:auth|authorization|access_token|token|key|"
-    r"pwd|pass|cookie|secret|signature|sig|sessionid|токен|секрет|x-amz-signature)\s*[=:]|"
-    r"https?://[^/\s?#]*@", re.I)
+_SECRETS = (
+    ("provider_key",re.compile(r"(?<!\w)(?:gsk_|nvapi-|sk-(?:or-|proj-)?|AIza|gh[pousr]_|github_pat_)[a-z0-9_-]{8,}",re.I)),
+    ("private_key",re.compile(r"-----BEGIN [\w ]*PRIVATE KEY|\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]+")),
+    ("auth_url",re.compile(r"https?://[^/\s?#]*@|[?&](?:auth|authorization|token|key|pwd|pass|cookie|secret|signature|sig|sessionid|x-amz-signature)=[^\s&]+",re.I)),
+    ("credential_assignment",re.compile(r"""(?ix)(?<!\w)(?:пароль|pass(?:word|phrase)|pwd|api[ _-]?(?:key|ключ)|ключ[ _-]?api|auth(?:orization)?|access[_ -]?token|токен|token|secret|cookie|sessionid|п[иі]н[ -]?код|pin|cvv|cvc|код (?:подтверждения|підтвердження|доступ[ау]))["']?\s*[:=]\s*["']?[^\s,;"']+""")),
+    ("credential_value",re.compile(r"""(?ix)\bbearer\s+[a-z0-9._+/=-]{8,}|\b(?:мой|мій|my|вот)\s+(?:пароль|password|ключ|токен|token)\s+\S+|
+        \b(?:пароль|password|api[ _-]?key|токен|token|п[иі]н[ -]?код|pin|cvv|cvc|код\s+(?:подтверждения|підтвердження|доступ[ау]))\s+(?:\d{3,}|(?=[^\s]{5,})(?=[^\s]*\d)[^\s]*[a-zа-яіїє]\S*|["'][^"']+["'])""")),
+)
+
+def secret_rule(text):
+    """Return a stable diagnostic label, never the matching text."""
+    for candidate in (text,unquote(text)) if "%" in text else (text,):
+        for rule,pattern in _SECRETS:
+            if pattern.search(candidate):return rule
+    return ""
 _INVALID = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff\u202a-\u202e\u2066-\u2069]")
 _TXT = {
     "ru": ("Источники","Глава","Черновик","Подготовлено глав"),
@@ -45,14 +52,14 @@ def _require(ok, message="Проверь данные документа."):
 def _text(value, limit=_LIMIT, line=False):
     _require(isinstance(value, str) and 0 < len(value) <= limit and value.strip(),
              "Проверь длину и содержимое текста.")
-    _require(not _KEY.search(value) and ("%" not in value or not _KEY.search(unquote(value))),
+    _require(not secret_rule(value),
              "Убери пароли, ключи и данные для входа перед сохранением.")
     _require(not _INVALID.search(value), "Недопустимые символы в тексте.")
     return " ".join(value.split()) if line else value.strip().replace("\r\n","\n").replace("\r","\n")
 
 
 def _format(fmt):
-    _require(isinstance(fmt,str) and fmt.lower() in ("docx","txt"),"Доступны DOCX и TXT.")
+    _require(isinstance(fmt,str) and fmt.lower() in ("docx","txt","md"),"Доступны DOCX, Markdown и TXT.")
     return fmt.lower()
 
 
@@ -60,7 +67,8 @@ _DOC = (r"документ\w*|файл\w*|реферат\w*|отч[её]т\w*|з
         r"курсов\w*|дипломн\w*|диссертаци\w*|дисертаці\w*|исследовани\w*|дослідженн\w*|"
         r"книг[ауи]|рукопис\w*|эссе|есе|стать[юя]|статт[яю]|черновик\w*|чернетк\w*")
 _PLAIN = r"txt|тхт|текстов(?:ый|ом|ий|ому)\s+(?:файл|документ)\w*"
-_FORMAT = r"docx?|word|ворд[аеі]?|док[сх]|"+_PLAIN
+_MARKDOWN = r"markdown|маркдаун|маркдовн|md"
+_FORMAT = r"docx?|word|ворд[аеі]?|док[сх]|"+_MARKDOWN+"|"+_PLAIN
 _CREATE = (r"создай|создать|подготовь|подготовить|сделай|составь|собери|напиши|оформи|"
            r"сформируй|сгенерируй|створи|зроби|підготуй|склади|сформуй|хочу|нужен|нужна|треба|потріб\w+")
 _EXPORT = r"сохрани|сохранить|экспортируй|выгрузи|скачай|перенеси|збережи|експортуй|завантаж|запиши"
@@ -83,6 +91,14 @@ _LENGTH = re.compile(
     r"(?P<unit>страниц\w*|сторін\w*|стр|стор|глав\w*|раздел\w*|розділ\w*|слов\w*|слів|слівця)\b\.?",re.I)
 
 
+def chat_only(text):
+    return bool(re.search(
+        r"(?i)\b(?:без (?:создания |створення |отдельного )?(?:файл\w*|документ\w*|вложени\w*|вкладен\w*|сохранени\w*|збереженн\w*)|"
+        r"(?:файл\w*|документ\w*) (?:мне |мені )?не (?:нуж\w*|потріб\w*|надо|треба|созда\w*|створ\w*|дела\w*|сохраня\w*)|"
+        r"не (?:надо |нужно |треба |нужно мне |стоит )?(?:созда\w*|створ\w*|дела\w*|роби\w*|готов\w*|формир\w*|сохра\w*|збер\w*|делай|пиши|добавляй|прилож\w*|прикреп\w*|експортуй|экспортируй)(?:\s+[\w-]+){0,4}\s+(?:файл\w*|документ\w*|вложени\w*|docx|txt|markdown|отч[её]т\w*)|"
+        r"(?:ответь|отвечай|напиши|пришли|пиши|відповідай|відповідь|выведи|покажи|виведи|лише|только|просто)\s+(?:(?:прямо|сразу|здесь|тут|только|лише|сам текст|текст|мне|мені)\s+){0,3}(?:[ву] чат[еі]?|здесь|тут)|"
+        r"(?:только|лише) (?:связный |звичайний )?текст|do not create (?:a )?file|no file)\b",text))
+
 def parse_request(text):
     """Return a structured intent or None. A missing size is 0, not an estimate."""
     if not isinstance(text,str) or not text.strip() or len(text)>12000:
@@ -90,27 +106,35 @@ def parse_request(text):
     phrase=" ".join(text.replace("’","'").split())
     def has(pattern):
         return re.search(r"\b(?:"+pattern+r")\b",phrase,re.I)
-    if has(r"не\s+(?:"+_CREATE+"|"+_EXPORT+r"|продолжай|продовжуй|добавляй)") or re.match(
+    if chat_only(phrase) or has(r"не\s+(?:"+_CREATE+"|"+_EXPORT+r"|продолжай|продовжуй|добавляй (?:главу|раздел))") or re.match(
             r"(?i)^(?:астра[,! ]+)?(?:как|як|почему|чому|что такое|що таке|где|де)\s+",phrase):
         return None
     fmt=has(_FORMAT)
     doc=has(_DOC) or (has(r"работу|роботу") and (has(r"тем[уе]|темою|по главам|за розділами") or _LENGTH.search(phrase)))
     exp=has(_EXPORT)
     portion=has(_CHAPTER)
-    if portion and has(r"статус|прогресс|прогрес|готов[оыі]|написано|які розділи вже є|сколько глав осталось|скільки розділів залишилось"):
+    explicit_part=has(r"глав[ауыіе]?|раздел(?:ы|а|ов)?|розділ(?:и|у|ів)?|черновик\w*|чернет\w*|документ\w*|книг[ауи]|работу|роботу")
+    if portion and explicit_part and has(r"статус|прогресс|прогрес|готов[оыі]|написано|які розділи вже є|сколько глав осталось|скільки розділів залишилось") and not has(_CREATE):
         action="status"
-    elif portion and has(r"продолжи|продолжай|продовжуй|продовж|допиши|добавь|додай|напиши следующ\w*|напиши наступн\w*"):
+    elif portion and explicit_part and has(r"продолжи|продолжай|продовжуй|продовж|допиши|добавь|додай|напиши следующ\w*|напиши наступн\w*") and not has(r"создай|сделай|подготовь|собери|створи|зроби|підготуй"):
         action="append"
     elif (exp and (doc or fmt or has(r"ответ|відповідь|черновик|чернетку|результат"))) or (
             (doc or fmt) and has(_CREATE) and has(r"из (?:этого|предыдущего|последнего) ответа|"
                 r"(?:последний|этот|предыдущий) ответ|(?:з|із) (?:цієї|попередньої) відповіді|цю відповідь|сохрани это|оформи это")):
         action="export"
     elif (fmt or doc) and (has(_CREATE) or re.match(r"(?i)^(?:реферат|отчёт|звіт|документ) (?:о |про |на тему )",phrase)):
+        # A document as the subject of a question is not an output request.
+        subject=r"(?!про\b|о\b|об\b|почему\b|як\b|как\b|что\b|що\b|зачем\b|поясн\w*|пример\w*|функци\w*|код\b|структур\w*)[\w-]+"
+        deliverable=(r"документ|файл|реферат|отч[её]т|звіт|доклад|доповідь|курсовую|курсову|дипломную|дипломну|"
+                     r"(?:мини-|міні-)?(?:диссертацию|дисертацію)|исследование|дослідження|книгу|рукопись|рукопис|эссе|есе|статью|статтю|черновик|чернетку|работу|роботу")
+        if not re.search(r"(?i)\b(?:"+_CREATE+r")\b(?:[ \t,:-]+"+subject+r"){0,6}[ \t,:-]+(?:"+deliverable+r"|"+_FORMAT+r")\b|"
+                         r"^(?:реферат|отчёт|звіт|документ) (?:о |про |на тему )|\b(?:в|у) (?:один |єдиний )?(?:файл|документ|(?:формате |форматі )?(?:"+_FORMAT+r"))\b",phrase):
+            return None
         action="create"
     else:
         return None
     uk=bool(has(r"українськ\w*|украинск\w*|створи|підготуй|зроби|збережи|проєкт\w*|джерел\w*|сторін\w*|розділ\w*|слів|зві\w*|чернет\w*|продовж\w*|додай|відповідь"))
-    kind="txt" if has(_PLAIN) and not has(r"docx?|word|ворд[аеі]?") else "docx"
+    kind="md" if has(_MARKDOWN) else "txt" if has(_PLAIN) and not has(r"docx?|word|ворд[аеі]?") else "docx"
     counts=dict(words=0,pages=0,chapters=0)
     def size(match):
         raw=match["count"].lower()
@@ -136,6 +160,8 @@ def parse_request(text):
             topic=re.sub(r"(?i)\b(?:"+_CREATE+"|"+_EXPORT+r"|мне|мені|для меня|для мене|в формате|у форматі)\b"," ",topic)
             topic=re.sub(r"(?i)\b(?:(?:курсов\w*|дипломн\w*) (?:работу|роботу)|"+_DOC+r"|работ[ау]|робот[ау])\b"," ",topic,count=1)
             topic=re.sub(r"(?i)^\W*(?:по|за|на|для|в|у)\s+","",topic)
+        topic=re.sub(r"(?i)\b(?:без (?:интернета|ссылок|пошуку|пошука|поиска|источников|джерел)|по (?:главам|источникам)|"
+                     r"(?:не ищи|не добавляй|не шукай|не додавай) (?:ссылки|источники|джерела|посилання))\b"," ",topic)
         topic=" ".join(topic.split()).strip(" .,:;!?–—-")
     if action=="status" or (action=="append" and not quote and not re.search(r"(?i)\b(?:на тему|про|о|об)\b",phrase)) or (
             action=="export" and has(r"ответ\w*|відповід\w*|этот|це|это|результат\w*")):
@@ -159,11 +185,27 @@ def _citations(sources):
             if not re.fullmatch(r"(?:[a-z0-9-]+\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]+)",domain) or domain.endswith((".local",".internal",".localhost",".lan",".home",".invalid")):
                 continue
             ref={"title":_text(row.get("title") or domain,400,True),"url":_text(url,2048)}
+            if row.get("note"):
+                ref["note"]=_text(row["note"],200,True)
         except (ValueError,UnicodeError):
             continue
         refs.setdefault(url,ref)
         _require(len(refs)<=100,"Слишком много источников в одном разделе.")
     return list(refs.values())
+
+
+def annotate_sources(sources,language="ru",chapter=0):
+    """Keep provenance tied to the actual section, including legacy drafts."""
+    _require(language in _TXT and type(chapter) is int and 0<=chapter<=200)
+    refs=_citations(sources)
+    for ref in refs:
+        note=ref.get("note") or ("Підготовка тексту" if language=="uk" else "Подготовка текста")
+        # A source used in more than one chapter has a separate use in each.
+        if chapter:
+            note=re.sub(r"(?i)^(?:глава|розділ) \d+ · ","",note)
+            note=f"{_TXT[language][1]} {chapter} · {note}"
+        ref["note"]=note[:200].rstrip()
+    return refs
 
 
 def _dir(home):
@@ -186,7 +228,7 @@ def _regular(path,maximum):
 
 
 def resolve_file(home,name,sha256):
-    _require(isinstance(name,str) and re.fullmatch(r"[\w -]{1,60}-[0-9a-f]{16}\.(?:docx|txt)",name))
+    _require(isinstance(name,str) and re.fullmatch(r"[\w -]{1,60}-[0-9a-f]{16}\.(?:docx|txt|md)",name))
     _require(isinstance(sha256,str) and re.fullmatch("[0-9A-Fa-f]{64}",sha256))
     path=_dir(home)/name
     _regular(path,32_000_000)
@@ -332,13 +374,28 @@ def _lines(title,parts,language,planned):
             yield kind,line,None,False
         if part["sources"]:
             yield "Heading2",sources,None,False
-            for ref in part["sources"]:
+            for ref in annotate_sources(part["sources"],language,i if planned else 0):
                 url=ref["url"]
                 yield "Link",ref["title"]+"  ·  "+url,url,False
+                yield "Note",ref["note"],None,False
 
 
 def _words(text):
     return sum(1 for _ in re.finditer(r"\w+(?:[-'’]\w+)*",text))
+
+def _markdown(lines):
+    # A model cannot supply raw tags, inline images or file/action links. Only
+    # the separately validated URL field may generate Markdown link syntax.
+    for kind,line,url,_ in lines:
+        if url:line=line.removesuffix(url).rstrip().removesuffix("·").rstrip()
+        line=re.sub(r"([\\\[\]<>])",r"\\\1",line)
+        if url:
+            yield "["+line+"](<"+url+">)"
+        elif kind=="Title":yield "# "+line
+        elif kind=="Heading1":yield "## "+line
+        elif kind=="Heading2":yield "### "+line
+        elif line.startswith("• "):yield "- "+line[2:]
+        else:yield line
 
 
 def _export(home,title,parts,fmt,language,planned=0):
@@ -350,6 +407,8 @@ def _export(home,title,parts,fmt,language,planned=0):
     _require(len(lines)<=30000 and sum(len(row[1]) for row in lines)<=4_000_000,"Слишком много разделов.")
     if fmt=="docx":
         data=_docx(lines,language)
+    elif fmt=="md":
+        data=("\n\n".join(_markdown(lines))+"\n").encode("utf-8")
     else:
         data=("\r\n\r\n".join(line for _,line,_,_ in lines)+"\r\n").encode("utf-8-sig")
     expected=hashlib.sha256(data).hexdigest()
@@ -418,13 +477,14 @@ def _status(state):
                 next=plan[completed] if completed<len(plan) else "",words=state["words"])
 
 
-def start_draft(home,title,chapters,fmt="docx",language="ru"):
+def start_draft(home,title,chapters,fmt="docx",language="ru",*,research=False,offline=False):
     _require(language in _TXT)
     if type(chapters) is int and 1<=chapters<=200:
         chapters=[f"{_TXT[language][1]} {i+1}" for i in range(chapters)]
     _require(isinstance(chapters,(list,tuple)) and 1<=len(chapters)<=200,"Нужен план от 1 до 200 глав.")
     state=dict(schema=1,id=secrets.token_hex(16),title=_text(title,240,True),language=language,
-               chapters=[_text(ch,240,True) for ch in chapters],format=_format(fmt),parts=[],words=0)
+               chapters=[_text(ch,240,True) for ch in chapters],format=_format(fmt),parts=[],words=0,
+               research=bool(research),offline=bool(offline))
     with _LOCK:
         _persist(home,state,True)
         return _status(state)
@@ -433,6 +493,44 @@ def start_draft(home,title,chapters,fmt="docx",language="ru"):
 def draft_status(home,draft_id):
     with _LOCK:
         return _status(_load(home,draft_id))
+
+def draft_options(home,draft_id):
+    """Only explicit public research intent persists. Never return prior chapter contents."""
+    with _LOCK:
+        state=_load(home,draft_id)
+        return bool(state.get("research",True)),bool(state.get("offline",False))
+
+
+def draft_context(home,draft_id):
+    """Local only. Caller must still enforce mode, network consent and draft_options."""
+    from research113 import privacy_rule
+    with _LOCK:
+        state=_load(home,draft_id)
+    parts=state["parts"]
+    lang=state["language"]
+    recent=parts[-2:]
+    snippets=[]
+    sources=[]
+    for i,part in enumerate(recent,len(parts)-len(recent)+1):
+        refs=annotate_sources(part["sources"],lang,i)
+        # Fail closed on the complete section, even if the private data falls
+        # outside the excerpt. Never include a filename or the draft ID.
+        if any(privacy_rule(s) for s in (part["title"],part["text"])) or any(
+                privacy_rule(s) or privacy_rule(unquote(s)) for ref in refs for s in ref.values()):
+            raise ValueError("Убери конфиденциальные данные из предыдущих глав.")
+        name=part["title"]
+        if not re.match(r"(?i)^(?:глава|розділ|раздел)\s+\d+",name):
+            name=f"{_TXT[lang][1]} {i}. {name}"
+        body=" ".join(part["text"].split())
+        budget=1198//len(recent)-len(name)-1
+        if len(body)>budget:
+            head=(budget-3)//2
+            body=body[:head]+" … "+body[-(budget-head-3):]
+        snippets.append(name+"\n"+body)
+        sources.extend(refs)
+    prior="\n\n".join(snippets)
+    _require(not privacy_rule(prior),"Убери конфиденциальные данные из предыдущих глав.")
+    return {"prior":prior,"sources":sources}
 
 
 def add_chapter(home,draft_id,title,text,sources=()):

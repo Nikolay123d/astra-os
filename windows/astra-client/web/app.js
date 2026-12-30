@@ -71,6 +71,13 @@ function work(on){
  }
 }
 let voiceEpoch=0,player=null;
+let warmed118=-Infinity;
+function warmVoice118(){
+ if(!active||!config?.speech?.enabled||config.speech.speaker==="windows"||talking||performance.now()-warmed118<90000)return;
+ warmed118=performance.now();
+ rpc("warm-voice118").catch(()=>{});
+}
+$("draft").addEventListener("input",warmVoice118);
 function silent(){
  ++voiceEpoch;talking=false;
  if(player){player.pause();player=null}
@@ -115,7 +122,7 @@ async function say(s,preview=false){
 function notice(s){txt("notice",s)}
 function permission(){
  $("security").classList.toggle("full",full);
- txt("permission",full?"●　Полный доступ до выхода":"◇　Только чат");
+ txt("permission",full?"●　Управление ПК разрешено":"◇　Управление ПК выключено");
  txt("access",full?"Отключить":"Полный доступ");
 }
 function browser(on){window.Shell112.open(on?"browser":"chat",on)}
@@ -140,6 +147,10 @@ host.addEventListener("message",async e=>{
  if(tag==="listen-tick"&&listening!=="off")listen("poll");
  if(tag==="desk-render")window.spriteStatus=v;
  if(tag==="desk-talk"&&active)listen("talk");
+ if(tag==="dictate118"){
+   await window.astraWake.ensurePermission();
+   post(v==="child"?"window113 dictate-child":"window113 dictate-main");return;
+ }
  if(tag==="dictated"){
    mood("idle");
    if(full&&/^(?:астра[, ]+)?(?:бери|забери|верни|возьми) управление(?: астре)?[.!? ]*$/i.test(v)&&!$("resume").hidden){$("resume").click();return}
@@ -230,8 +241,11 @@ function updateActive116(){
  txt("status",modeText());
 }
 function reveal(){
+ if(!window.AstraAccess118.ready)return;
+ post("access resume");
  if($("modelDialog").open)$("modelDialog").close();
  $("gate").hidden=true;$("chat").hidden=false;active=true;place();render();
+ setTimeout(warmVoice118,450);
  updateActive116();
  restSoon();
  pollReminders();
@@ -274,7 +288,7 @@ function showKeys(hybrid=false){
  loadScene112();
  if(working||connecting)return;
  enterHybrid=hybrid;
- if(full)post("access off");
+ if(full)post("access pause");
  if($("modelDialog").open)$("modelDialog").close();
  silent();$("chat").hidden=true;$("gate").hidden=false;$("home").hidden=true;$("setup").hidden=false;
  txt("first",hybrid?"ОБЛАЧНЫЙ РЕЗЕРВ":active?"УПРАВЛЕНИЕ КЛЮЧАМИ":"ОБЛАЧНЫЙ РЕЖИМ");
@@ -303,13 +317,14 @@ function render(){
 }
 function message(m){
  const el=node("section","");el.className=m.role;
- window.Aurora113.format(el,m);
+ const latestDraft118=sessions.find(r=>r.id===sid)?.messages?.at(-1);
+ window.Aurora113.format(el,m.draft && (latestDraft118!==m || !m.file || m.failedDocument) ? {...m,remaining:0}:m);
  if(m.model)window.Shell112?.illustrate(el,m);
  if(m.model){const label=m.model+" · "+(m.ms/1000).toFixed(2)+" с";el.append(node("small",label));txt("latency",label)}
  const area=$("messages");area.append(el);area.scrollTop=area.scrollHeight;
 }
 $("new").onclick=()=>{if(!working){sid="";render();notice("");$("draft").focus()}};
-$("access").onclick=()=>post("access "+(full?"off":"on"));
+$("access").onclick=()=>window.AstraAccess118.set("pc",!full);
 
 $("voice").onchange=()=>{if(!$("voice").checked)silent();AstraVoice.save()};
 let listening="off",polling=false,consent=false,epoch=0;
@@ -347,7 +362,7 @@ async function listen(mode){
  }
 }
 setInterval(()=>{if(listening!=="off")listen("poll")},190);
-$("mic").onclick=()=>listen(listening==="off"?"talk":"off");
+$("mic").onclick=()=>window.astraWake.manual();
 $("hunt").onclick=()=>listen("patrol");
 $("mute").onclick=()=>listen("off");
 $("web").onclick=()=>routeBrowser111("Открой браузер");
@@ -605,11 +620,12 @@ $("send").onsubmit=async e=>{
  if(globalThis.AstraTour?.handle(text)){$("draft").value="";return}
  if(!working&&!connecting&&!browserBusy111)text=Clarify117.resolve(text);
  if(!text){$("draft").value="";return}
+ if(window.AstraNative?.closeRoute?.(text)){$("draft").value="";return}
  const information=Clarify117.info(text);
  if(!information&&(window.Aurora113?.route(text)||window.AstraNative?.route(text)||routeBrowser111(text))){$("draft").value="";return}
  if(working||connecting||$("modelDialog").open)return;
  $("draft").value="";notice("");if(!information&&local(text))return;
- working=true;stopping=false;deferredMood="";silent();work(true);
+ working=true;stopping=false;deferredMood="";silent();work(true);warmVoice118();
  $("submit").hidden=true;$("stop").hidden=false;$("active").disabled=true;
  $("empty")?.remove();message({role:"user",text});notice("Готовлю ответ…");
  const area=$("messages");
@@ -633,7 +649,8 @@ $("send").onsubmit=async e=>{
  if(r.error||!r.session?.messages?.length){work(false);react("surprised");notice(r.error||"Не получила ответ. Попробуй ещё раз.");if(!$("draft").value)$("draft").value=text;render();return}
  sid=r.session.id;sessions=[r.session,...sessions.filter(s=>s.id!==sid)];render();notice("");
  deferredMood=["playful","surprised","happy"].includes(r.emotion)?r.emotion:/шутк|анекдот|рассмеши|joke/i.test(text)?"playful":"happy";
- if($("voice").checked)say(r.session.messages.at(-1).text);else work(false);
+ const reply=r.session.messages.at(-1);
+ if($("voice").checked)say(reply.speech||reply.text);else work(false);
 };
 function modal(title){txt("modalTitle",title);$("inside").replaceChildren();$("modal").showModal();return $("inside")}
 $("closemodal").onclick=()=>$("modal").close();
@@ -1026,6 +1043,8 @@ $("acceptHybrid").onclick=()=>{consentView(false);changeMode("hybrid")};
  if(document.readyState==="loading"||!window.Shell112)await new Promise(r=>document.addEventListener("DOMContentLoaded",r,{once:true}));
  place();config=await rpc("init");
  if(config.error)return txt("status",config.error);
+ if(!config.access118?.accepted)loadScene112();
+ await window.AstraAccess118.ensure(config);
  AstraVoice.init();
  $("onlyCommands").disabled=false;
  order=config.order.slice();

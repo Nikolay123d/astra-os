@@ -40,30 +40,80 @@
    e.dispatchEvent(new Event("change",{bubbles:true}));
    return e.isConnected&&visible(e)&&e.value===q?ok("Проверила текст в поле."):fail("Поле не приняло текст.");
  }
- if(a==="click"||a==="color"){
-   const matches=all('button,[role="button"],input[type="button"],input[type="submit"]').filter(e=>visible(e)&&!e.disabled&&e.getAttribute("aria-disabled")!=="true").filter(e=>{
-     if(a==="click")return [e.innerText,e.value,e.getAttribute("aria-label"),e.title].some(x=>norm(x)===norm(q));
-     const [r,g,b]=(getComputedStyle(e).backgroundColor.match(/\d+/g)||[]).map(Number);
-     return ({blue:b>100&&b-r>45&&b-g>20,red:r>100&&r-g>45&&r-b>35,green:g>80&&g-r>30&&g-b>15,yellow:r>150&&g>130&&b+65<Math.min(r,g)})[q];
-   });
+ const names=e=>[e.innerText,e.value,e.getAttribute("aria-label"),e.title,
+   (e.getAttribute("aria-labelledby")||"").split(/\s+/).map(id=>document.getElementById(id)?.textContent).join(" "),
+   e.querySelector("img[alt]")?.alt].map(norm).filter(Boolean);
+ const eligible=e=>visible(e)&&!e.matches(":disabled")&&!e.closest('[inert],[hidden],[aria-hidden=true],[aria-disabled=true]')&&
+   getComputedStyle(e).pointerEvents!=="none"&&(!e.checkVisibility||e.checkVisibility({opacityProperty:true,visibilityProperty:true}));
+ const mark=e=>JSON.stringify([names(e),...["aria-expanded","aria-pressed","aria-checked","aria-selected","data-state","aria-disabled","disabled"].map(k=>e.getAttribute(k))]);
+ const center=e=>{const box=e.getBoundingClientRect();return {x:Math.floor(box.left+box.width/2),y:Math.floor(box.top+box.height/2)}};
+ const hit=(e,p)=>document.visibilityState==="visible"&&e.contains(document.elementFromPoint(p.x,p.y));
+ const aliases=[
+   ["принять все","принимаю все","прийняти все","прийняти всі","accept all","accept all cookies","принять все файлы cookie","принять все cookie","принять все куки"],
+   ["воспроизвести","play","грати","відтворити"],["поиск","найти","search","знайти","пошук"]
+ ];
+ const color=e=>{
+   const style=getComputedStyle(e),m=style.backgroundColor.match(/^rgb\((\d+),\s*(\d+),\s*(\d+)\)$/);
+   if(!m||style.backgroundImage!=="none")return "";
+   const [,r,g,b]=m.map(Number);
+   return Math.max(r,g,b)<=50?"black":b>100&&b-r>45&&b-g>20?"blue":r>100&&r-g>45&&r-b>35?"red":g>80&&g-r>30&&g-b>15?"green":r>150&&g>130&&b+65<Math.min(r,g)?"yellow":"";
+ };
+ if(a==="click"||a==="color"||a==="link"){
+   const [shade,label]=a==="color"?q.split("|",2):["",q],wanted=norm(label);
+   if(!wanted&&!shade)return fail("Уточни надпись или цвет.","NEEDS_CLARIFICATION");
+   const candidates=all(a==="link"?"a[href]":'button,[role="button"],input[type="button"],input[type="submit"]').filter(e=>eligible(e)&&(!shade||color(e)===shade));
+   const group=aliases.find(g=>g.includes(wanted));
+   let matches=candidates.filter(e=>!wanted||names(e).includes(wanted));
+   if(!matches.length&&group&&a!=="link")matches=candidates.filter(e=>names(e).some(n=>group.includes(n)));
+   if(!matches.length)return fail(a==="link"?"Не нашла ссылку с такой надписью.":"Не нашла доступную кнопку на странице.");
    const e=one(matches);
    if(e.state)return e;
-   const label=norm(e.innerText||e.value||e.getAttribute("aria-label")||e.title);
-   if(!label||sensitive.test(label+" "+e.getAttribute("aria-label")+" "+e.title)||e.closest("a[download]")||
-     e.form&&e.type==="submit"&&(!/^(поиск|найти|пошук|знайти|search|go)$/i.test(label)||e.form.method!=="get"||sensitive.test(e.form.action)))return blocked();
-   const box=e.getBoundingClientRect();
-   if(box.y<0||box.bottom>innerHeight||box.x<0||box.right>innerWidth)e.scrollIntoView({block:"center",inline:"center",behavior:"instant"});
-   const target=e.getBoundingClientRect();
-   const pointed=document.elementFromPoint(target.left+target.width/2,target.top+target.height/2);
-   if(!pointed||!e.contains(pointed))return fail("Кнопка перекрыта другим элементом.");
-   const before=document.body.innerText,original=e.outerHTML;
-   e.click();
-   return !e.isConnected||e.outerHTML!==original||before!==document.body.innerText?ok("Кнопка изменила страницу."):fail("Нажала один раз. Изменение страницы не подтверждено, повторять не буду.");
+   const labels=names(e),anchor=e.closest("a[href]"),form=e.form||e.closest("form");
+   if(!labels.length||sensitive.test(labels.join(" ")+" "+(anchor?.href||""))||anchor&&(anchor.hasAttribute("download")||!/^https?:/.test(anchor.href))||
+      form&&(sensitive.test(form.action)||e.type==="submit"&&(!aliases[2].includes(labels[0])||form.method!=="get"||e.hasAttribute("formaction")||e.hasAttribute("formmethod"))))return blocked();
+   if(!hit(e,center(e)))e.scrollIntoView({block:"center",inline:"center",behavior:"instant"});
+   const p=center(e);
+   if(!eligible(e)||!hit(e,p))return fail("Элемент перекрыт или за пределами экрана.");
+   if(a==="link")return ok("Нашла ссылку.",{link:e.href});
+   // The reference exists in the named isolated world only. Never reuse a stale coordinate.
+   const before=globalThis.__astraPointer118;
+   if(before)document.removeEventListener("click",before.listener,true);
+   const item=globalThis.__astraPointer118={e,p,mark:mark(e),shade,href:anchor?.href,play:labels.some(n=>aliases[1].includes(n)),media:new Map(all("video,audio").map(v=>[v,{time:v.currentTime,paused:v.paused}]))};
+   item.listener=event=>{item.trusted=event.isTrusted&&e.contains(event.target)};
+   document.addEventListener("click",item.listener,{once:true,capture:true});
+   return ok("Нашла кнопку.",p);
+ }
+ if(a==="pointerCheck"||a==="pointerOutcome"){
+   const item=globalThis.__astraPointer118;
+   if(!item||document.visibilityState!=="visible")return fail("Вкладка изменилась.");
+   const {e,p}=item;
+   if(a==="pointerCheck"){
+     if(!eligible(e)||!hit(e,p)||mark(e)!==item.mark||item.shade&&color(e)!==item.shade||item.href!==e.closest("a[href]")?.href)
+       return fail("Кнопка изменилась или перекрыта. Остановилась.");
+     return ok("Проверила кнопку.");
+   }
+   const started=all("video,audio").some(v=>visible(v)&&!v.paused&&!v.ended&&v.readyState>=2&&
+     (!item.media.has(v)||item.media.get(v).paused)&&v.currentTime>(item.media.get(v)?.time||0));
+   const changed=!e.isConnected||!visible(e)||mark(e)!==item.mark;
+   const confirmed=!!item.trusted&&(started||!item.play&&changed);
+   if(confirmed||q==="last"){
+     document.removeEventListener("click",item.listener,true);
+     delete globalThis.__astraPointer118;
+   }
+   if(!confirmed&&q==="last")return fail("Нажала один раз. Не смогла подтвердить результат, повторять не буду.");
+   return ok(started?"Проверила воспроизведение.":confirmed?"Нажала и проверила изменение кнопки.":"Проверяю результат.",{confirmed});
  }
  if(["up","down","top","bottom"].includes(a)){
-   const y=scrollY,delta=Math.round(innerHeight*(q==="small"?.24:.8));
-   scrollTo({top:a==="top"?0:a==="bottom"?document.documentElement.scrollHeight:y+(a==="up"?-delta:delta),behavior:"instant"});
-   return (a==="top"?scrollY===0:a==="bottom"?scrollY+innerHeight>=document.documentElement.scrollHeight-2:a==="down"?scrollY>y:scrollY<y)?ok("Прокрутила страницу.",{y:scrollY}):fail("Дальше прокрутить не удалось.");
+   let root=document.scrollingElement||document.documentElement;
+   if(root.scrollHeight<=root.clientHeight+1){
+     const panes=all("main,section,div,article,ul,[role=region]").filter(e=>visible(e)&&e.clientHeight>=120&&e.scrollHeight>e.clientHeight+1&&/^(auto|scroll)$/.test(getComputedStyle(e).overflowY)&&hit(e,center(e)));
+     if(panes.length>1)return fail("Вижу несколько областей прокрутки. Выбери нужную вручную.","NEEDS_CLARIFICATION");
+     if(panes.length===1)root=panes[0];
+   }
+   const y=root.scrollTop,delta=Math.round(root.clientHeight*(q==="small"?.24:.8));
+   root.scrollTo({top:a==="top"?0:a==="bottom"?root.scrollHeight:y+(a==="up"?-delta:delta),behavior:"instant"});
+   const now=root.scrollTop;
+   return (a==="top"?now===0:a==="bottom"?now+root.clientHeight>=root.scrollHeight-2:a==="down"?now>y:now<y)?ok("Прокрутила страницу.",{y:now}):fail("Дальше прокрутить не удалось.");
  }
  if(a==="exitfull"){
    if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});

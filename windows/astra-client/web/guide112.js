@@ -1,7 +1,73 @@
 "use strict";
-// This preference only authorises Astra's web research. API, model downloads,
-// desktop access and microphone consent keep their own explicit controls.
-window.astraInternetAllowed=()=>localStorage.getItem("astra.research.113")==="yes";
+// The native client is authoritative. Legacy clients only stored the research
+// preference in WebView. Never infer desktop permission from that value.
+window.AstraAccess118=(()=>{
+ const key="astra.research.113";
+ let profile=null,busy=false;
+ const allowed=()=>profile?profile.accepted&&profile.internet:localStorage.getItem(key)==="yes";
+ const ids=["internet113","allowInternet113"];
+ function sync(){
+   for(const id of ids){$(id).checked=allowed();$(id).disabled=busy}
+   $("access").disabled=busy;
+ }
+ function update(data){
+   if(typeof data?.pc!=="boolean"||typeof data?.internet!=="boolean"||data.accepted!==true)return false;
+   profile=data;
+   if(config)config.access118=data;
+   try{if(data.internet)localStorage.setItem(key,"yes");else localStorage.removeItem(key)}catch{}
+   sync();
+   window.dispatchEvent(new CustomEvent("astra-internet",{detail:allowed()}));
+   return true;
+ }
+ async function ensure(initial){
+   const section=$("consent118"),check=$("allow118"),button=$("accept118");
+   // Block the previous model-selection shortcuts while consent is pending.
+   profile={accepted:false,pc:false,internet:false};
+   check.checked=false;check.disabled=button.disabled=true;
+   if(!update(initial.access118)){
+     section.hidden=false;$("home").hidden=true;
+     txt("status","Для первого входа подтверди доступ");
+     check.disabled=false;check.focus();
+     check.onchange=()=>{button.disabled=busy||!check.checked};
+     await new Promise(resolve=>{
+       button.onclick=async()=>{
+         if(busy||button.disabled||!check.checked||section.hidden)return;
+         busy=true;button.disabled=check.disabled=true;
+         txt("accessMessage118","Сохраняю выбор на этом ПК…");
+         try{
+           const r=await rpc("access118",{action:"accept",confirmed:true});
+           if(r.error||!update(r.access118)){
+             txt("accessMessage118",r.error||"Не удалось сохранить доступ. Попробуй ещё раз.");return;
+           }
+           button.onclick=null;check.onchange=null;
+           resolve();
+         }finally{busy=false;if(button.onclick){check.disabled=false;button.disabled=!check.checked}}
+       };
+     });
+   }
+   section.hidden=true;$("home").hidden=false;
+   sync();place();
+ }
+ async function set(name,value){
+   if(!profile){
+     // Compatibility for earlier stand-alone tour hosts.
+     if(name!=="internet")return;
+     if(value)localStorage.setItem(key,"yes");else localStorage.removeItem(key);
+     sync();window.dispatchEvent(new CustomEvent("astra-internet",{detail:allowed()}));return;
+   }
+   if(busy||!profile.accepted||!["pc","internet"].includes(name)){sync();return}
+   if(name==="pc"&&value&&!confirm("Разрешить Астре читать экран, нажимать кнопки и управлять окнами, браузерами и приложениями по твоим командам до отзыва доступа?"))return;
+   busy=true;sync();
+   try{
+     const r=await rpc("access118",{action:"set",confirmed:true,[name]:value});
+     const saved=update(r.access118);
+     const problem=r.error||(!saved?"Не удалось изменить доступ. Попробуй ещё раз.":"");
+     if(problem){notice(problem);if($("tour112").open)txt("guideStatus113",problem)}
+   }finally{busy=false;sync()}
+ }
+ return {ensure,allowed,set,get ready(){return profile?.accepted===true}};
+})();
+window.astraInternetAllowed=window.AstraAccess118.allowed;
 window.astraDisplayName=()=>localStorage.getItem("astra.display.113")||"";
 window.AstraTour=(()=>{
  const speech=[
@@ -54,10 +120,7 @@ window.AstraTour=(()=>{
  };
  for(const id of ["internet113","allowInternet113"]){
    $(id).checked=astraInternetAllowed();
-   $(id).onchange=()=>{
-     put("astra.research.113",$(id).checked?"yes":"","astra-internet");
-     $("internet113").checked=$("allowInternet113").checked=astraInternetAllowed();
-   };
+   $(id).onchange=()=>window.AstraAccess118.set("internet",$(id).checked);
  }
  const seenKey="astra.tour.112";
  let slide=0,index=0,epoch=0,seen=false,awaiting=false,activeTour=false,trial=false,voiceSettings,paused=false;
@@ -219,8 +282,8 @@ window.AstraTour=(()=>{
  };
  const stages=[
   ["chat",["send"],"Чат и ввод","Напиши вопрос внизу и нажми Enter. Для новой строки нажми Shift + Enter. Команды доступны и без модели."],
-  ["chat",["micBadge112"],"Голосовые команды","«Голосовой режим» начинает и останавливает разговор. Доступ можно отозвать в настройках голоса. Для проверки скажи"],
-  ["browser",["web","browserTabs","give"],"Браузер и вкладки","Попроси меня найти видео или переключить вкладку. Для Chrome и Opera включи доступ в настройках. Входи сам, затем нажми «Вернуть управление Астре»."],
+  ["chat",["mic","micBadge112"],"Голосовые команды","Микрофон возле ввода принимает одну команду без приветствия. Для беседы нажми «Голосовой режим». Доступ можно отозвать в настройках голоса. Для проверки скажи"],
+  ["browser",["web","browserTabs","give"],"Браузер и вкладки","Попроси меня найти видео или переключить вкладку. Доступ к управлению можно изменить в настройках. Входи сам, затем нажми «Вернуть управление Астре»."],
   ["models",["models","memory"],"Модели и память","Выбери GGUF на ПК или создай ключ на сайте сервиса и введи его в разделе «Облако». Проверь квоты в «Ещё». Характер меняется в настройках."],
   ["planner",["plan112","patrol"],"Рабочий стол и планы","Включи охоту на рабочем столе. Чтобы завершить её, скажи «Выключи микрофон». Добавляй и отменяй напоминания в планировщике."]
  ];

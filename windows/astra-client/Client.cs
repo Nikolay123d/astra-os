@@ -21,6 +21,18 @@ internal sealed partial class ChatWindow {
     SpeechSynthesizer speech;
     SpeechRecognitionEngine mic;
     bool entered, full;
+    bool accepted118, pc118, paused118, microphone118;
+    void Apply118(){
+        bool next=entered && accepted118 && pc118 && !paused118;
+        if(full==next)return;
+        full=next;
+        if(!full){StopOpera();RevokeBrowsers();allowedWindows.Clear();selected=null;requested=false;page.Visible=false;InvalidatePlan();}
+        SyncWindow113();Notify("access",full?"on":"off");
+    }
+    void StopDictation118(){
+        dictating113=false;
+        if(mic!=null){try{mic.RecognizeAsyncCancel();mic.Dispose();}catch{}mic=null;}
+    }
     static readonly string[] sites={"https://console.groq.com/keys","https://aistudio.google.com/apikey","https://openrouter.ai/settings/keys","https://build.nvidia.com/"};
     void StopOpera(){
         if(service!=null&&!service.HasExited)service.StandardInput.WriteLine("{\"op\":\"opera-match\",\"mode\":\"stop\",\"i\":-1}");
@@ -59,10 +71,22 @@ internal sealed partial class ChatWindow {
                 if(a.Data==null){entered=full=false;SyncWindow113();Notify("fatal","Локальный модуль остановлен. Перезапусти приложение.");return;}
                 var msg=wire.Deserialize<Dictionary<string,object>>(a.Data);
                 if(msg.ContainsKey("picked")){Notify("model-picked",(bool)msg["picked"]?"1":"0");return;}
+                var rights118=msg.ContainsKey("access118")?msg["access118"] as Dictionary<string,object>:null;
+                if(rights118!=null){
+                    accepted118=rights118.ContainsKey("accepted") && true.Equals(rights118["accepted"]);
+                    pc118=accepted118 && rights118.ContainsKey("pc") && true.Equals(rights118["pc"]);
+                }
+                var wake118=msg.ContainsKey("wake")?msg["wake"] as Dictionary<string,object>:null;
+                if(wake118!=null){
+                    bool grant=wake118.ContainsKey("consent")?true.Equals(wake118["consent"]):wake118.ContainsKey("auto")&&true.Equals(wake118["auto"]);
+                    microphone118=accepted118&&grant;
+                    if(!microphone118){StopDictation118();if(child113!=null&&!child113.IsDisposed)child113.StopDictation118();}
+                }
                 if(msg.ContainsKey("entered")){
                     entered=(bool)msg["entered"];
-                    if(!entered){if(full){StopOpera();RevokeBrowsers();}full=false;SyncSprite();SyncWindow113();}
+                    if(!entered){Apply118();SyncSprite();SyncWindow113();}
                 }
+                if(rights118!=null||msg.ContainsKey("entered"))Apply118();
                 Notify("reply",a.Data);
             });}catch(InvalidOperationException){}
         };
@@ -110,6 +134,7 @@ internal sealed partial class ChatWindow {
                 mic.SetInputToDefaultAudioDevice();
                 mic.LoadGrammar(new DictationGrammar());
                 mic.RecognizeCompleted+=(s,e)=>{
+                    if(s!=mic || !(parent113??this).microphone118)return;
                     string tag=dictating113?"dictated113":"dictated";
                     dictating113=false;
                     Notify(tag,e.Error==null&&!e.Cancelled&&e.Result!=null?e.Result.Text:"");
@@ -128,7 +153,7 @@ internal sealed partial class ChatWindow {
         if(cmd=="save117"){
             if(!entered||userControl||parent113!=null||(child113!=null&&child113.userControl))return true;
             try{
-                var match=Regex.Match(value,@"\A([a-f0-9]{64}) ([\w -]{1,60}-[0-9a-f]{16}\.(docx|txt))\z");
+                var match=Regex.Match(value,@"\A([a-f0-9]{64}) ([\w -]{1,60}-[0-9a-f]{16}\.(docx|txt|md))\z");
                 if(!match.Success)throw new IOException();
                 string folder=Path.Combine(Profile,"Documents117"),file=match.Groups[2].Value;
                 string source=Path.Combine(folder,file),ext=match.Groups[3].Value;
@@ -221,12 +246,14 @@ internal sealed partial class ChatWindow {
         }
         if(!entered)return true;
         if(cmd=="access"){
-            full=value=="on" && MessageBox.Show(this,"Разрешить Астре по твоим командам управлять браузером, окнами и программами, видеть экран и нажимать кнопки до отключения или выхода из приложения?","Полный доступ · Astra OS",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)==DialogResult.Yes;
-            if(!full){StopOpera();RevokeBrowsers();allowedWindows.Clear();selected=null;requested=false;page.Visible=false;InvalidatePlan();}
-            SyncWindow113();Notify("access",full?"on":"off");return true;
+            // The UI can suspend access while editing keys but never grant
+            // desktop rights via a raw access message.
+            if(value=="pause"||value=="off")paused118=true;
+            else if(value=="resume")paused118=false;
+            Apply118();return true;
         }
         if(cmd=="speak"){Speak(value);return true;}
-        if(cmd=="mic"){Listen();return true;}
+        if(cmd=="mic"){if(microphone118)Listen();return true;}
         if(cmd=="minimize"){WindowState=FormWindowState.Minimized;return true;}
         if(cmd=="viewport112"){Viewport112(value);return true;}
         if(cmd=="manual112"){ManualBrowser112(value);return true;}
@@ -240,8 +267,9 @@ internal sealed partial class ChatWindow {
             }else Resume112();
             return true;
         }
-        if(cmd=="program"||cmd=="catalog112"||cmd=="refresh112"){
-            if(userControl){Notify("appstatus","Верни управление Астре.");return true;}
+        if(cmd=="close118"||cmd=="program"||cmd=="catalog112"||cmd=="refresh112"){
+            if(!entered||userControl||(child113!=null&&child113.userControl)){Notify("appstatus","Верни управление Астре.");return true;}
+            if(cmd=="close118"){CloseApp118(value);return true;}
             if(cmd=="program")Launch112(value);
             else if(cmd=="refresh112"&&!scanning){scanned=DateTime.MinValue;SendCatalog();}
             else PublishCatalog();
@@ -268,10 +296,16 @@ internal sealed partial class ChatWindow {
     void Window113(string command){
         if(!entered)return;
         if(command=="dictate"){
-            if(mic==null&&MessageBox.Show(this,"Распознать поисковый запрос микрофоном Windows? Проверь текст перед отправкой.","Голосовой поиск",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes){
-                Notify("dictated113","");return;
-            }
-            dictating113=true;Listen();return;
+            var owner=parent113??this;
+            if(owner.microphone118){dictating113=true;Listen();}
+            else owner.Notify("dictate118",parent113==null?"main":"child");
+            return;
+        }
+        if(parent113==null && (command=="dictate-main"||command=="dictate-child")){
+            var target=command=="dictate-child"?child113:this;
+            if(target==null||target.IsDisposed||!target.entered)return;
+            if(!microphone118){target.Notify("dictated113","");return;}
+            target.dictating113=true;target.Listen();return;
         }
         if(parent113!=null){
             var main=parent113;
@@ -478,12 +512,85 @@ internal sealed partial class ChatWindow {
     static bool AllowedApp112(string name){
         return SafeName(name)&&!Regex.IsMatch(name,@"[\\/:*?""&]|\.\.|^[-.]|\.exe$|\b(?:cmd|pwsh|python(?:w|\d+)?|node|wsl|wscript|cscript|mshta|bash|mmc|powershell|regsvr32|rundll32|ubuntu|debian|terminal|uninstaller)\b",RegexOptions.IgnoreCase);
     }
-    void Launch112(string name){
+    string lastApp118;
+    TargetWindow lastWindow118;
+    int launchTick118;
+    bool closing118;
+    static bool AppWindow118(TargetWindow w,string path){
+        try{
+            using(var p=Process.GetProcessById(w.Id)){
+                return w.Current() && p.Id!=Process.GetCurrentProcess().Id &&
+                    String.Equals(p.MainModule.FileName,path,StringComparison.OrdinalIgnoreCase);
+            }
+        }catch{return false;}
+    }
+    // Request a normal window close only. No process killing or automatic confirmation of save dialogs.
+    [DllImport("user32.dll",EntryPoint="IsWindowEnabled")] static extern bool Enabled118(IntPtr handle);
+    [DllImport("user32.dll",EntryPoint="PostMessageW")] static extern bool Post118(IntPtr handle,uint msg,IntPtr wp,IntPtr lp);
+    static bool RequestClose118(TargetWindow w,string path){
+        if(!AppWindow118(w,path))return false;
+        // MainWindowHandle may point to a system input overlay owned by this process.
+        var matches=WindowsFor(Path.GetFileNameWithoutExtension(path)).Where(x=>AppWindow118(x,path)).ToList();
+        return matches.Count==1 && w.Same(matches[0]) && Enabled118(w.Handle) && AppWindow118(w,path) &&
+            Post118(w.Handle,0x0010 /* WM_CLOSE */,IntPtr.Zero,IntPtr.Zero);
+    }
+    async void CloseApp118(string name){
+        if(closing118){Notify("appstatus","Уже жду закрытия окна.");return;}
+        bool implicitName=name=="@last";
+        if(implicitName)name=lastApp118;
+        if(String.IsNullOrEmpty(name)){Notify("appstatus","Какое приложение закрыть? Назови его.");return;}
+        Action entry;string path;
+        if(!full||!entered||userControl||!AllowedApp112(name)||!apps.TryGetValue(name,out entry)){
+            Notify("appstatus","Не нашла приложение в каталоге. Уточни название или обнови список.");return;
+        }
+        if(!appPaths118.TryGetValue(entry,out path)||!AppFile(path)){
+            Notify("appstatus","Не удалось однозначно связать приложение с окном. Закрой его вручную.");return;
+        }
+        closing118=true;
+        try{
+            var matches=WindowsFor(Path.GetFileNameWithoutExtension(path)).Where(w=>AppWindow118(w,path)).ToList();
+            if(matches.Count!=1){
+                Notify("appstatus",matches.Count==0?"Не нашла открытое окно · "+name:"Открыто несколько окон. Выбери нужное окно вручную.");return;
+            }
+            var target=matches[0];
+            if(implicitName&&!target.Same(lastWindow118)){Notify("appstatus","Активное окно изменилось. Назови приложение, которое закрыть.");return;}
+            if(!RequestClose118(target,path)){Notify("appstatus","Окно изменилось или ждёт подтверждения. Проверь приложение.");return;}
+            for(int i=0;i<28;i++){
+                await System.Threading.Tasks.Task.Delay(100);
+                if(IsDisposed||!entered||!full||userControl)return;
+                int pid;GetWindowThreadProcessId(target.Handle,out pid);
+                if(pid!=target.Id||!IsWindowVisible(target.Handle)){
+                    if(lastApp118==name)lastApp118=null;
+                    Notify("appstatus","Окно закрыто · "+name);return;
+                }
+            }
+            Notify("appstatus","Окно ещё открыто. Проверь, нужно ли сохранить работу или подтвердить выход.");
+        }catch{if(!IsDisposed)Notify("appstatus","Windows не подтвердила закрытие. Проверь окно приложения.");}
+        finally{closing118=false;}
+    }
+    async void Launch112(string name){
         // Never reinterpret text as a command, file path, URI or arguments.
         // Recheck the live allow-list at invocation, including voice requests.
         if(!entered||!full||userControl||!AllowedApp112(name)||!apps.ContainsKey(name)){
             Notify("appstatus","Приложение не найдено в каталоге. Проверь название или обнови список.");return;
         }
+        int tick=++launchTick118;
+        lastApp118=null;lastWindow118=null;
+        string path;
+        bool bound=appPaths118.TryGetValue(apps[name],out path)&&AppFile(path);
         RunProgram(name);
+        if(!bound)return;
+        // A later generic "close it" must never target a replacement process.
+        try{
+            for(int i=0;i<16;i++){
+                await System.Threading.Tasks.Task.Delay(500);
+                if(IsDisposed||tick!=launchTick118||!entered||!full||userControl)return;
+                var hits=WindowsFor(Path.GetFileNameWithoutExtension(path)).Where(w=>AppWindow118(w,path)).ToList();
+                if(hits.Count>1)return;
+                if(hits.Count==1&&hits[0].Handle==GetForegroundWindow()){
+                    lastApp118=name;lastWindow118=hits[0];return;
+                }
+            }
+        }catch(Exception){/* Require the name when the window cannot be verified. */}
     }
 }

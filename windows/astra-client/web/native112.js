@@ -6,6 +6,8 @@
  const clean=s=>String(s).toLowerCase().replace(/ё/g,"е").replace(/[\s._–—-]+/g," ").trim();
  const kind=s=>games.has(s)||cs.has(s)?"games":browsers.has(s)?"browsers":"apps";
  const aliases={
+  "андроид студио":["android studio"],"андроид студия":["android studio"],"андроид студию":["android studio"],
+  "android студио":["android studio"],"android студию":["android studio"],"android studio":["android studio"],
   "телеграм":["telegram","telegram desktop"],"телеграмм":["telegram","telegram desktop"],"тг":["telegram","telegram desktop"],
   "стим":["steam"],"дискорд":["discord"],"ватсап":["whatsapp"],"вайбер":["viber"],
   "блокнот":["notepad","windows notepad"],"калькулятор":["calc","calculator"],"пейнт":["paint","mspaint"],
@@ -71,7 +73,21 @@
    if(!dialog.open)dialog.showModal();
    draw();query.focus();post("catalog112");
  }
+ function closeRoute(text){
+   const p=text.toLowerCase().replace(/^(?:(?:привет|астра|astra|ну|пожалуйста|давай|можешь)[!,.: ]+)+/iu,"").replace(/(?:,? пожалуйста)?[.!? ]*$/u,"").trim();
+   const m=p.match(/^(?:закрой|закрыть|заверши работу|выйди из|закрий|close|quit)\s+([^\r\n]{1,110})$/u);
+   if(!m||/^(?:все|всё|окн[оа]$|эту |текущую |вкладк|чат|страниц|сайт|браузер|голос|микрофон|модел|режим|настройк|обучени|шахмат|видео|доступ|истори|каталог|вручную|диалог|меню|профил|tab|window|browser)/u.test(m[1]))return false;
+   if(/(?:^| )(?:вкладк|вкладок|таб |страниц)/u.test(m[1]))return false;
+   const raw=m[1].replace(/^(?:(?:это|эту|последнее|последнюю) )?(?:приложение|программу|игру|приложения|программы|игры|окно|app)(?: |$)/u,"").replace(/^[«"“]|[»"”]$/gu,"").trim();
+   if(!permitted())return true;
+   if(!raw){post("close118 @last");return true}
+   if(/[\\/:?;&|<>\r\n]|\.\./u.test(raw)){notice("Назови только приложение из каталога.");return true}
+   const hits=names(raw);
+   if(hits.length!==1){notice(hits.length?"Есть несколько совпадений. Назови приложение точнее.":"Не нашла приложение в каталоге. Уточни название или обнови список.");return true}
+   post("close118 "+hits[0]);return true;
+ }
  function route(text){
+   if(closeRoute(text))return true;
    const p=text.toLowerCase().replace(/^(?:(?:привет|астра|astra|ну|пожалуйста|давай|можешь)[!,.: ]+)+/iu,"").replace(/[.!? ]+$/,"").trim();
    if(/^(?:вернись |верни меня |перейди |назад )?в (?:основной )?чат$|^закрой браузер астры$/iu.test(p)){
       if(window.Browser112?.isDetached())post("window113 chat");
@@ -110,7 +126,7 @@
    else{bounds();post("manual112 "+command)}
    return true;
  }
- window.AstraNative=Object.freeze({catalog,route,bounds,manual});
+ window.AstraNative=Object.freeze({catalog,route,closeRoute,bounds,manual});
  if($("apps"))$("apps").onclick=()=>catalog();
  host.addEventListener("message",e=>{
    const i=e.data.indexOf(" "),tag=e.data.slice(0,i),value=e.data.slice(i+1);

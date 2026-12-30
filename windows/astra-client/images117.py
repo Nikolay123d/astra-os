@@ -8,6 +8,8 @@ import knowledge as web
 def subject(text):
     if not isinstance(text,str) or len(text)>300:return None
     t=text.strip().rstrip('?!.,')
+    if re.search(r"\b(?:не (?:ищи|показывай|присылай|шука[йти]+|добавляй|покажи|надсилай)|без (?:фото|картин\w*|изображени\w*|зображень)|"
+                 r"напиши|объясни|поясни|разбери|только текст|в чате)\b",t,re.I):return None
     if not re.search(r'\b(?:картинк\w*|фото(?:граф\w*)?|зображенн\w*|изображени\w*|світлин\w*|снимк\w*)\b',t,re.I):return None
     if not re.search(r'\b(?:подбери|знайди|підбери|покажи|пришли|пошукай|надішли|найди|отправь|поищи|дай|скинь)\b',t,re.I):return None
     if re.search(r'\b(?:не|вкладк\w*|браузер\w*|папк\w*|галере\w*|экране|мо[иеёя]|приватн\w*|скриншот\w*)\b',t,re.I):return ''

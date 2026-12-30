@@ -14,7 +14,7 @@ import time
 from urllib.parse import urlsplit, parse_qs, quote_plus
 
 DOM=(Path(__file__).parent/"web/intent_dom.js").read_text("utf8")
-ACTIONS=set("open new next prev tab ordinal close refresh back forward video search searchNew navigate site siteNew find result resultNew click color focus type typeSearch top bottom up down play pause volume louder softer mute unmute fullscreen exitfull".split())
+ACTIONS=set("open new next prev tab ordinal close refresh back forward video search searchNew navigate site siteNew find result resultNew link click color focus type typeSearch top bottom up down play pause volume louder softer mute unmute fullscreen exitfull".split())
 SITES={"Gemini":"https://gemini.google.com/","YouTube":"https://www.youtube.com/",
        "Chess.com":"https://www.chess.com/","ChatGPT":"https://chatgpt.com/","GitHub":"https://github.com/"}
 
@@ -156,6 +156,30 @@ class Browser:
         if result.get("state")!="VERIFIED":raise Stop(result["message"],result["state"])
         return result
 
+    def click(self,sid,action,arg):
+        frame=lambda:self.rpc("Page.getFrameTree",sid)["frameTree"]["frame"]
+        before=frame()["url"]
+        point=self.evaluate(sid,action,arg)
+        def pointer(kind,buttons=0):
+            self.rpc("Input.dispatchMouseEvent",sid,type=kind,x=point["x"],y=point["y"],
+                     button="none" if kind=="mouseMoved" else "left",buttons=buttons,
+                     clickCount=0 if kind=="mouseMoved" else 1)
+        pointer("mouseMoved")
+        self.evaluate(sid,"pointerCheck")
+        pointer("mousePressed",1)
+        pointer("mouseReleased")
+        for delay in (.06,.12,.24,.4,.6):
+            time.sleep(delay)
+            current=frame()
+            if current["url"]!=before:
+                if current.get("unreachableUrl") or not safe_url(current["url"]):break
+                state=self.evaluate(sid,"inspect")
+                if state["ready"] and state["active"]:return "После нажатия открылась другая страница."
+                continue
+            result=self.evaluate(sid,"pointerOutcome","last" if delay==.6 else "")
+            if result["confirmed"]:return result["message"]
+        raise Stop("Не удалось подтвердить результат нажатия. Не повторяю.")
+
     def visible(self,tabs):
         for t in tabs:
             sid=self.attach(t["targetId"])
@@ -244,9 +268,10 @@ class Browser:
                 tid=self.create()
                 sid=self.attach(tid)
                 action,arg="navigate",url
-            if action in ("navigate","search","searchNew","result","refresh","back","forward"):
+            if action in ("click","color"):return self.click(sid,action,arg)
+            if action in ("navigate","search","searchNew","result","link","refresh","back","forward"):
                 target=""
-                if action=="result":target=self.evaluate(sid,action,arg)["link"]
+                if action in ("result","link"):target=self.evaluate(sid,action,arg)["link"]
                 elif action=="navigate":target=arg
                 elif action.startswith("search"):target=search_url(arg)
                 before=self.rpc("Page.getFrameTree",sid)["frameTree"]["frame"]
@@ -269,6 +294,8 @@ class Browser:
                     if action.startswith("search") and parse_qs(urlsplit(frame["url"]).query).get("q")!=[arg]:continue
                     info=self.evaluate(sid,"inspect")
                     if info["ready"]:
+                        if action=="link" and (not info["active"] or not same_site(frame["url"],target)):
+                            raise Stop("Ссылка открыла другой сайт. Проверь страницу вручную.","PERMISSION_REQUIRED")
                         if destination and (not info["active"] or not same_site(frame["url"],destination)):
                             raise Stop("Сайт перенаправил на другую страницу. Проверь её вручную.","PERMISSION_REQUIRED")
                         return "Отправила запрос в поиск." if action.startswith("search") else "Проверила переход на страницу."

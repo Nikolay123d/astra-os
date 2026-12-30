@@ -18,7 +18,7 @@ globalThis.astraWake=(()=>{
  const device=$("wakeInput"),auto=$("wakeAuto"),connect=$("wakeConnect");
  let first=true,testing=false,opening=false,remember={},echo=[],revoking=false,granting=false;
  const allowed=(w=config?.wake||remember)=>w.consent===true||(w.consent===undefined&&w.auto===true);
- let trial=null,trialTimer,trialEpoch=0,permissionError="";
+ let trial=null,trialTimer,trialEpoch=0,permissionError="",one=null,manualTimer;
  const touring=()=>!!globalThis.AstraTour?.active;
  const threshold=value=>Math.min(100,Math.max(0,Math.round(Number(value)||0)));
  let generation=0,pollBusy=false,changing=false,saving=false,desired="off",sequence=Date.now()*1024;
@@ -28,17 +28,19 @@ globalThis.astraWake=(()=>{
  }
  function status(r){
    const state=r.state||"DISABLED";
-   const message=r.error||(r.transcribing?"Распознаю речь · "+r.engine:r.info||label[state]);
+   const message=r.error||(r.transcribing?"Распознаю речь · "+r.engine:r.info||one&&"Слушаю одну команду"||label[state]);
    globalThis.dispatchEvent(new CustomEvent("astra-mic",{detail:{
-     state,mode:listening,level:r.level||0,vad:!!r.vad,sampleRate:r.sampleRate||0,
+     state,mode:listening,manual:!!one,level:r.level||0,vad:!!r.vad,sampleRate:r.sampleRate||0,
      woken:!!r.woken,phrase:r.phrase||"",info:r.transcribing?message:r.info||"",error:r.error||"",testing,engine:r.engine||"",
      threshold:r.threshold??threshold((trial||remember).threshold)
    }}));
    $("ears").dataset.state=state;
    if($("ears").textContent!==message)txt("ears",message);
    $("mute").hidden=listening==="off";
-   $("mic").title=listening==="off"?"Начать разговор":"Отключить микрофон";
-   $("mic").classList.toggle("accent",listening!=="off");
+   $("mic").title=one?"Отменить запись команды":"Сказать одну команду без приветствия";
+   $("mic").setAttribute("aria-label",$("mic").title);
+   $("mic").setAttribute("aria-pressed",String(!!one));
+   $("mic").classList.toggle("accent",!!one);
    if(!wizard.open)return;
    $("wakeLevel").value=r.level||0;
    txt("wakeFormat",r.info||r.error||(listening!=="off"&&r.sampleRate?(r.vad?"Речь · ":"")+r.sampleRate/1000+" кГц · "+(r.level||0)+"%":message));
@@ -81,23 +83,55 @@ globalThis.astraWake=(()=>{
      return await permission(false);
    }finally{revoking=false}
  }
- async function listen(mode,automatic=false,keepWindow=false){
+ async function ensurePermission(){
+   if(revoking||granting)return false;
+   if(allowed())return true;
+   if(!confirm("Разрешить Астре доступ к микрофону и запомнить выбор до отзыва в «Настройки → Голос»? Звук распознаётся на ПК. В облачном или гибридном режиме текст может отправляться модели. Автозапуск включается отдельно."))return false;
+   const before=generation;
+   granting=true;
+   try{
+     const p=await permission(true);
+     if(before!==generation||revoking)return false;
+     if(!p.ok)notice(p.error||"Не удалось сохранить доступ к микрофону.");
+     return p.ok;
+   }finally{granting=false}
+ }
+ function cancelManual(){
+   clearTimeout(manualTimer);
+   one=null;
+ }
+ async function finishManual(token){
+   if(!token||token!==one)return;
+   cancelManual();
+   if(token.restore==="talk"){status({state:"LISTENING_FOR_COMMAND"});return}
+   // Finishing a one-shot command is not a request to stop or forget a clarification.
+   await listen(token.restore,false,true,true);
+ }
+ async function manual(){
+   if(one)return finishManual(one);
+   if(!active||blocked()||wizard.open||testing||touring()||revoking||granting)return;
+   if(talking)silent();
+   if(!allowed()&&!await ensurePermission())return;
+   if(!active||blocked()||revoking||testing||!allowed())return;
+   // A click in patrol must switch directly to command decoding, even if a
+   // previous wake poll is still in flight. Drop partial audio via mode change.
+   const token=one={restore:listening};
+   try{
+     await listen("talk",false,true,true);
+     if(token!==one)return;
+     if(listening!=="talk"){cancelManual();return}
+     manualTimer=setTimeout(()=>finishManual(token),25000);
+   }catch(error){if(one===token)cancelManual();throw error}
+ }
+ async function listen(mode,automatic=false,keepWindow=false,oneShot=false){
    const poll=mode==="poll";
-   if(mode==="off")window.Clarify117?.clear();
+   if(!poll&&!oneShot)cancelManual();
+   if(mode==="off"&&!oneShot)window.Clarify117?.clear();
    else if(revoking||granting)return;
    if(poll&&(pollBusy||changing||listening==="off"))return;
-   if(!poll&&mode!=="off"&&!testing){
+   if(!poll&&mode!=="off"&&(!testing||config?.access118)){
      if(automatic&&(!allowed()||mode!=="patrol"||!config?.wake?.auto))return;
-     if(!allowed()){
-       if(!confirm("Разрешить Астре доступ к микрофону и запомнить выбор до отзыва в «Настройки → Голос»? Звук распознаётся на ПК. В облачном или гибридном режиме текст может отправляться модели. Автозапуск включается отдельно."))return;
-       const before=generation;
-       granting=true;
-       try{
-         const p=await permission(true);
-         if(before!==generation||revoking)return;
-         if(!p.ok){notice(p.error||"Не удалось сохранить доступ к микрофону.");return}
-       }finally{granting=false}
-     }
+     if(!allowed()&&!await ensurePermission())return;
    }
    if(!poll){generation++;changing=true;desired=mode;pollBusy=false}
    else pollBusy=true;
@@ -110,7 +144,7 @@ globalThis.astraWake=(()=>{
           device:trial?.device||(testing?device.value:remember.device)||"default",
           threshold:threshold((trial||remember).threshold),tour,trial:testing,
           clarifying:!!document.getElementById?.("clarify117"),
-          muted:!testing&&!tour&&(blocked()||wizard.open),speaking:talking,processing:working,echo,seq:++sequence});
+          muted:!testing&&!tour&&(blocked()||wizard.open),speaking:talking,processing:working&&!one,echo,seq:++sequence});
        if(epoch!==generation)return;
        if(!r.retry||poll)break;
        await new Promise(resolve=>setTimeout(resolve,200));
@@ -119,12 +153,14 @@ globalThis.astraWake=(()=>{
    }finally{
      if(epoch===generation){if(poll)pollBusy=false;else changing=false}
    }
+   if(r.expired&&one)return finishManual(one);
    if(r.expired&&allowed()&&desired!=="off"&&!blocked()&&!testing)return listen(desired);
    if(poll&&r.error&&!r.mode){
      status({...r,state:"ERROR"});
      return;
    }
    listening=r.mode||"off";
+   if(listening!=="talk"&&one)cancelManual();
    if(listening==="off"){desired="off";if(previous!=="off"&&mode!=="off")window.Clarify117?.clear()}
    else desired=listening;
    status(r);
@@ -134,6 +170,7 @@ globalThis.astraWake=(()=>{
      post("desk-mode "+(listening==="talk"?"talk":"patrol"));
    }
    if(r.phrase==="стоп"||poll&&previous==="talk"&&listening!=="talk"&&!r.error)interrupt();
+   if(one&&r.phrase==="стоп")return finishManual(one);
    if(touring())return r;
    if(listening==="patrol"&&!automatic&&!keepWindow&&(previous!=="patrol"||mode==="patrol"))post("minimize");
    if(r.woken&&!r.phrase&&active&&!blocked()&&!talking&&!working&&listening==="talk"){
@@ -141,6 +178,7 @@ globalThis.astraWake=(()=>{
      notice(line);say(line);return;
    }
    if(!r.phrase||r.phrase==="стоп"||!active||blocked()||talking||listening!=="talk")return r;
+   if(one)void finishManual(one);
    // Typed and spoken commands share the same clarification and permissions path.
    if(r.phrase&&(working||connecting)&&!window.Clarify117?.info(r.phrase)&&(window.Aurora113?.route(r.phrase)||routeBrowser111(r.phrase)))return;
    if(working||connecting||$("modelDialog").open){
@@ -286,5 +324,5 @@ globalThis.astraWake=(()=>{
    if(listening!=="off")queueMicrotask(()=>listen("poll"));
  }
  queueMicrotask(ready);
- return {listen,ready,speech,open,settings,configure,test,endTest,revoke};
+ return {listen,ready,speech,open,settings,configure,test,endTest,revoke,manual,ensurePermission};
 })();

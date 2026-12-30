@@ -56,6 +56,9 @@ internal sealed partial class ChatWindow
                RegexOptions.IgnoreCase);
     }
 
+    // Keep launch and close bound to the same executable across catalogue refreshes.
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Action,string> appPaths118 =
+        new System.Runtime.CompilerServices.ConditionalWeakTable<Action,string>();
     static void Register(Dictionary<string,Action> dest,string name,string path)
     {
         if (!SafeName(name) || !AppFile(path) || dest.ContainsKey(name))return;
@@ -63,6 +66,7 @@ internal sealed partial class ChatWindow
             if (!AppFile(path)) throw new FileNotFoundException();
             Process.Start(new ProcessStartInfo(path){WorkingDirectory=Path.GetDirectoryName(path),UseShellExecute=true});
         };
+        appPaths118.Add(dest[name],Path.GetFullPath(path));
     }
 
     void AddApp(string name,string path){Register(apps,name,path);}
@@ -89,6 +93,7 @@ internal sealed partial class ChatWindow
                             if(!AppFile(hl))throw new FileNotFoundException();
                             Process.Start(new ProcessStartInfo(hl,"-game cstrike -steam"){WorkingDirectory=dir,UseShellExecute=false});
                         };
+                        appPaths118.Add(apps[title],hl);
                         continue;
                     }
                     var games=Directory.EnumerateFiles(dir,"*.exe").Where(AppFile).Where(p=>
@@ -200,6 +205,7 @@ internal sealed partial class ChatWindow
             AddApp("Edge",Path.Combine(baseDir,@"Microsoft\Edge\Application\msedge.exe"));
             AddApp("Firefox",Path.Combine(baseDir,@"Mozilla Firefox\firefox.exe"));
             AddApp("Telegram",Path.Combine(baseDir,@"Telegram Desktop\Telegram.exe"));
+            AddApp("Android Studio",Path.Combine(baseDir,@"Android\Android Studio\bin\studio64.exe"));
         }
         var standardApps=new HashSet<string>(apps.Keys,StringComparer.OrdinalIgnoreCase);
         try {

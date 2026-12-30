@@ -141,6 +141,30 @@ internal sealed partial class ChatWindow {
         }finally{switching=false;}
     }
 
+    async Task<string> Click118(CoreWebView2 core,string action,string arg,int epoch){
+        var before=core.Source;
+        var point=await Dom111(core,action,arg,epoch);
+        object x=point["x"],y=point["y"];
+        await Dev111(core,"Input.dispatchMouseEvent",new{type="mouseMoved",x=x,y=y},epoch);
+        await Dom111(core,"pointerCheck","",epoch);
+        await Dev111(core,"Input.dispatchMouseEvent",new{type="mousePressed",x=x,y=y,button="left",buttons=1,clickCount=1},epoch);
+        await Dev111(core,"Input.dispatchMouseEvent",new{type="mouseReleased",x=x,y=y,button="left",buttons=0,clickCount=1},epoch);
+        foreach(int delay in new[]{60,120,240,400,600}){
+            await Task.Delay(delay);
+            Guard111(epoch);
+            if(core.Source!=before){
+                if(!Allowed(core.Source))break;
+                if(busy)continue;
+                var info=await Dom111(core,"inspect","",epoch);
+                if((bool)info["active"]&&(bool)info["ready"])return "После нажатия открылась другая страница.";
+                continue;
+            }
+            var result=await Dom111(core,"pointerOutcome",delay==600?"last":"",epoch);
+            if((bool)result["confirmed"])return (string)result["message"];
+        }
+        throw new BrowserError("Не удалось подтвердить результат нажатия. Не повторяю.");
+    }
+
     async Task<string> Execute111(string action,string arg,int epoch){
         if(arg.Length>240)throw new BrowserError("Сократи запрос.");
         if(WindowState==FormWindowState.Minimized){WindowState=FormWindowState.Normal;Activate();}
@@ -173,7 +197,7 @@ internal sealed partial class ChatWindow {
         }
         if(action=="search"||action=="searchNew")url="https://www.google.com/search?q="+Uri.EscapeDataString(arg);
         else if(action=="navigate")url=arg;
-        else if(action=="result"||action=="resultNew")url=(string)(await Dom111(core,action,arg,epoch))["link"];
+        else if(action=="result"||action=="resultNew"||action=="link")url=(string)(await Dom111(core,action,arg,epoch))["link"];
         if(url!=null&&!Allowed(url))throw new BrowserError("Этот адрес не разрешён.");
         if(action=="searchNew"||action=="resultNew"||site){await Switch111("new","",epoch);core=page.CoreWebView2;}
         if(url!=null||action=="back"||action=="forward"||action=="refresh"){
@@ -190,7 +214,7 @@ internal sealed partial class ChatWindow {
                 if(await Task.WhenAny(finish.Task,Task.Delay(9000))!=finish.Task)throw new BrowserError("Не дождалась загрузки страницы. Проверь соединение.");
                 Guard111(epoch);
                 if(!finish.Task.Result||page.CoreWebView2!=core||!Allowed(core.Source))throw new BrowserError("Загрузка страницы не подтверждена.");
-                if(site){
+                if(site||action=="link"){
                     if(!AtSite116(core.Source,url)){Handoff();throw new BrowserError("Сайт перенаправил на другую страницу. Проверь её вручную.","PERMISSION_REQUIRED");}
                     await Dom111(core,"inspect","",epoch);
                 }
@@ -203,6 +227,7 @@ internal sealed partial class ChatWindow {
                 return "Проверила переход на страницу.";
             }finally{core.NavigationCompleted-=done;}
         }
+        if(action=="click"||action=="color")return await Click118(core,action,arg,epoch);
         if(action=="fullscreen"||action=="play"){Activate();page.Focus();}
         var result=await Dom111(core,action,arg,epoch);
         if(action=="play"||action=="fullscreen"||action=="exitfull"){

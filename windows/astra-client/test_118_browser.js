@@ -1,0 +1,98 @@
+"use strict";
+const api=require("./web/intent111.js"),assert=require("node:assert/strict");
+const cases=[
+ ["Открой браузер","open"],["Открой адрес https://example.com","navigate"],
+ ["Нажми принять все","click"],["Нажми на кнопку Меню","click"],
+ ["Нажми на кнопку Подборка","click"],["Нажми кнопку Поиск","click"],
+ ["Нажми кнопку Повтор","click","NEEDS_CLARIFICATION"],
+ ["Нажми кнопку Выключено","click","FAILED"],
+ ["Нажми кнопку Закрыто","click","FAILED"],
+ ["Нажми кнопку Заказать","click","PERMISSION_REQUIRED"],
+ ["Нажми кнопку Пусто","click","FAILED"],
+ ["Нажми кнопку Лист","click","FAILED"],
+ ["Пролистай страницу немного ниже","down"],["Прокрути немного вверх","up"],
+ ["Нажми на кнопку на чёрном фоне","color"],
+ ["Прокрути вверх","up"],["Нажми на чёрную кнопку Кино","color"],
+ ["Перейди по ссылке Каталог","link"],
+ ["Сделай новую вкладку","new"],["Предыдущая вкладка","prev"],
+ ["Следующая вкладка","next"],["Закрой вкладку","close"],
+ ["Нажми кнопку Переход","click"],["Сделай новую вкладку и напиши фильм ужасов","new search"],
+ ["Перейди на предыдущую вкладку","prev"],["Нажми кнопку Воспроизвести","click"],
+ ["Поставь на паузу","pause"],["Продолжи видео","play"]
+];
+const raw=[];
+for(const [text,actions,expected="VERIFIED"] of cases){
+ const p=api.parse(text);
+ assert.equal(p?.state,"RECOGNIZED",text);
+ assert.equal(p.steps.map(s=>s.action).join(" "),actions,text);
+ for(const step of p.steps)raw.push({raw:text,action:step.action,arg:step.arg||"",expected});
+}
+if(process.argv.includes("--fixture"))console.log(JSON.stringify(raw));
+else{
+ const fs=require("node:fs"),vm=require("node:vm");
+ let opened=[];
+ const app=fs.readFileSync(__dirname+"/web/app.js","utf8");
+ let postings=[],clock=0,reply="VERIFIED";
+ const controls={},ctx={window:{AstraIntent:api,Shell112:{open(...args){opened.push(args)}}},performance:{now:()=>clock+=1000},active:true,full:true,web:false,working:true,connecting:true,listening:"off",post(){},react(){},notice(){},node:()=>({style:{},dataset:{}}),$:id=>controls[id]??={hidden:true,insertAdjacentElement(){},append(){},click(){}},browser(){},async rpc(op,data){assert.equal(op,"browser111");postings.push(data);return {state:reply,message:"test"}}};
+ vm.createContext(ctx);
+ vm.runInContext(app.slice(app.indexOf("const adapters111"),app.indexOf("function local(")),ctx);
+ (async()=>{
+
+  // Use the real submit and confirmation functions with a fake DOM and a
+  // recording RPC boundary. The native WebView run exercises the other end.
+  Object.assign(ctx,{sid:"t",sessions:[],working:false,connecting:false,talking:false,
+    document:{body:{append(){}}},setTimeout(){},clearTimeout(){},silent(){},
+    node:()=>({remove(){},append(){},setAttribute(){}})});
+  ctx.window.addEventListener=()=>{};
+  vm.runInContext(fs.readFileSync(__dirname+"/web/clarify117.js","utf8"),ctx);
+  assert(ctx.Clarify117);
+  vm.runInContext(app.slice(app.indexOf('$("send").onsubmit='),app.indexOf("function modal(")),ctx);
+  reply="VERIFIED";
+  async function submit(t){
+    opened=[];postings=[];ctx.$("draft").value=t;
+    await ctx.$("send").onsubmit({preventDefault(){}});
+    await new Promise(r=>setImmediate(r));
+    return postings.map(x=>x.action).join(" ");
+  }
+
+  const aurora=fs.readFileSync(__dirname+"/web/aurora.js","utf8");
+  const native=fs.readFileSync(__dirname+"/web/native112.js","utf8");
+  vm.runInContext(native.slice(0,native.indexOf(' if($("apps"))'))+"})();",ctx);
+  vm.runInContext("window.Aurora113=(()=>{"+aurora.slice(aurora.indexOf(" function route(t){"),aurora.indexOf(" return {format,go"))+"return {route}})();",ctx);
+  const variants=[
+    ["В браузере нажми принять все","click","Принять все"],["Прими все","click","Принять все"],
+    ["Натисни на чорну кнопку","color","black"],["Нажми на черном фоне кнопку Принять все","color","black|Принять все"],
+    ["Нажми на чёрную кнопку на странице","color","black"],["Кликни по кнопке Картинки","click","Картинки"],
+    ["Нажми на кнопку на чёрном фоне с надписью Смотреть","color","black|Смотреть"],
+    ["Вкладку новую сделай","new",""],["Открой вкладку в браузере и напиши фильм ужасов","new search","фильм ужасов"],
+    ["Открой вкладку Новости и напиши фильм ужасов","tab search","фильм ужасов"],
+    ["Натисни на посилання Каталог","link","Каталог"],["Открой в браузере ссылку Каталог","link","Каталог"],
+    ["Открой вкладку под названием Новости","tab","Новости"],["Перейди на предыдущую","prev",""],
+    ["Пролистай страницу немного ниже","down","small"],["Листай чуть выше","up","small"],
+    ["Открой вкладку в опере и напиши фильм ужасов","new search","фильм ужасов","opera"],
+    ["В браузере Chrome перейди по ссылке Каталог","link","Каталог","chrome"]
+  ];
+  for(const [text,actions] of cases){
+    assert.equal(await submit(text),actions,text);
+    assert.equal(opened.length,postings.length);
+    assert(opened.every(pair=>pair[0]==="browser"&&pair[1]===true));
+  }
+  for(const [text,actions,value,browser] of variants){
+    assert.equal(await submit(text),actions,text);
+    assert.equal(postings.at(-1).arg,value,text);
+    if(browser)assert(postings.every(c=>c.browser===browser),text);
+  }
+  const blocked=["Не нажимай принять все","Не натискай кнопку","Не делай новую вкладку","Не листай вниз","Нажми кнопку Купить","Открой ссылку javascript:alert(1)","Открой ссылку file:///tmp","Нажми кнопку","Открой ссылку","Не нажимай","В Chrome не нажимай кнопку","Нажми принять все но не сейчас","Не переходи по ссылке Каталог"];
+  for(const text of blocked){
+    assert.equal(await submit(text),"",text);
+  }
+  const questions=["Как нажать кнопку Принять все?","Подскажи как сделать новую вкладку","Объясни что значит нажми на кнопку","Как мне открыть новую вкладку?","Скажи, как нажать кнопку?","Можно ли нажать на кнопку?","Як перейти на попередню вкладку?","Как в Opera сделать новую вкладку?"];
+  for(const text of questions)assert.equal(api.parse(text),null,text);
+  assert.equal(api.parse("Открой ссылку").state,"NEEDS_CLARIFICATION");
+  assert.equal(api.parse("Открой вторую ссылку").steps[0].arg,"2");
+  ctx.full=false;assert.equal(await submit("Нажми принять все"),"");ctx.full=true;
+  ctx.$("resume").hidden=false;assert.equal(await submit("Нажми принять все"),"");ctx.$("resume").hidden=true;
+  reply="FAILED";assert.equal(await submit("Сделай новую вкладку и напиши фильм ужасов"),"new");
+  console.log({fixture:raw.length,variants:variants.length,blocked:blocked.length+2,questions:questions.length,earlyStop:1,cloud:0});
+ })().catch(e=>{console.error(e);process.exitCode=1});
+}

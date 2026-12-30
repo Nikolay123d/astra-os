@@ -116,8 +116,10 @@
      },16));
      rail.append(row);
    };
-   if(!live)make("Новая вкладка",-1);
-   if(live||current)labels.forEach(make);
+   // A real blank WebView tab uses the local start surface. Keep its siblings
+   // selectable, without inventing a second blank tab for the start surface.
+   if(!live&&current)make("Новая вкладка",-1);
+   labels.forEach((name,id)=>!live&&!current&&id===selected?make("Новая вкладка",-1):make(name,id));
    const item=rail.querySelector(".current112");
    if(item)rail.scrollLeft=Math.max(0,item.offsetLeft-rail.offsetLeft);
  }
