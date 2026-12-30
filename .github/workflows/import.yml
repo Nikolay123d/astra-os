@@ -1,0 +1,75 @@
+name: Windows 1.1.1 RC11 - verify and publish Windows prerelease
+on:
+  push:
+    branches:
+      - import/verified-windows-111-rc11
+permissions:
+  contents: write
+concurrency: astra-windows-v111rc11-import
+jobs:
+  import:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the RC10 base and rebuild the RC11 installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "0754f8fdcc88176424601051861875f1adf30f6e617d5621525ea125c9b23e1e  files/SHA256SUMS.txt" | sha256sum --strict --check
+          curl -q --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 20 --max-time 540 https://github.com/Nikolay123d/astra-os/releases/download/v1.1.1-windows-rc10/AstraOS-1.1.1-rc10-Windows-x64.exe -o baseline.exe
+          python3 restore_artifact.py
+          cd files
+          echo "b56fc5090b786b9b9a96d6bc510c21b3bcde6747155aa371e0ce4cf1b2d4664b  AstraOS-1.1.1-rc11-Windows-x64.exe" | sha256sum --strict --check
+          sha256sum --strict --ignore-missing --check SHA256SUMS.txt
+          unzip -tq AstraOS-1.1.1-rc11-Windows-Source.zip
+          unzip -tq AstraOS-1.1.1-rc11-Windows-Evidence.zip
+          python3 - <<'PY'
+          from pathlib import Path
+          import zipfile
+          with zipfile.ZipFile("AstraOS-1.1.1-rc11-Windows-Evidence.zip") as evidence:
+              for key in "home browser memory planner offer live recognition".split():
+                  data=evidence.read(key+".png")
+                  if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+                      raise SystemExit("Invalid screenshot: "+key)
+                  with Path("rc11-"+key+".png").open("xb") as target:
+                      target.write(data)
+          files = {f.name for f in Path(".").iterdir()}
+          inventory = {line.split("  ",1)[1] for line in Path("SHA256SUMS.txt").read_text("ascii").splitlines()}
+          if len(inventory)!=13 or files != inventory | {"SHA256SUMS.txt"}:
+              raise SystemExit("Unexpected release inventory")
+          PY
+          sha256sum --strict --check SHA256SUMS.txt
+      - name: Publish RC11 as a prerelease and compare release digests
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SRC: '320960e6cf75048ede182784ba817db3d7ce27ac'
+          TAG: v1.1.1-windows-rc11
+          EXE: AstraOS-1.1.1-rc11-Windows-x64.exe
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$SRC" --jq .sha)" = "$SRC"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq length)" = 0
+          cd files
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$SRC" --prerelease --latest=false --title 'Astra OS 1.1.1-rc11 · Windows x64 · Aurora · Проверочная версия' --notes-file CHANGELOG.md "$EXE" *.zip *.md rc11-*.png SHA256SUMS.txt
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets > ../result.json
+          python3 - <<'PY'
+          from pathlib import Path
+          import json,hashlib
+          result=json.loads(Path("../result.json").read_text("utf8"))
+          if result["isDraft"] or not result["isPrerelease"]:
+              raise SystemExit("Not a public prerelease")
+          assets={a["name"]:a for a in result["assets"]}
+          if set(assets)!={f.name for f in Path(".").iterdir()}:
+              raise SystemExit("GitHub inventory mismatch")
+          for name,asset in assets.items():
+              f=Path(name)
+              with f.open("rb") as h:
+                  digest="sha256:"+hashlib.file_digest(h,"sha256").hexdigest()
+              if asset["state"]!="uploaded" or asset["size"]!=f.stat().st_size or asset["digest"]!=digest:
+                  raise SystemExit("GitHub asset mismatch "+name)
+          print("GitHub prerelease verified",len(assets))
+          PY
