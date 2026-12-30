@@ -1,6 +1,7 @@
 """Astra speech. The CPU engine runs out of process and never receives chat history."""
 from pathlib import Path
-import base64, hashlib, io, json, os, re, subprocess, sys, threading, wave, zipfile
+import base64, hashlib, io, json, os, re, subprocess, sys, threading, time, wave, zipfile
+from collections import OrderedDict
 
 ROOT=Path(__file__).resolve().parent
 MODEL=ROOT/"speech"/"v5_5_ru.pt"
@@ -17,9 +18,29 @@ GUIDE=(
  "В режиме охоты я патрулирую рабочий стол. В планировщике можно добавить или отменить напоминание. Теперь я готова помогать тебе. С чего начнём?",
 )
 PROMPT_FILE=MODEL.parent/"kseniya-prompts.zip"
+QUICK_FILE=MODEL.parent/"prompts121.zip"
+QUICK_SHA="703641cd0497a9c5ecfa9df07db39bf757a7c28812071ee496232781af359770"
+QUICK=("Привет, открываю браузер.","Привет, открываю вкладку.","Привет, ищу.",
+       "Привет, переключаю вкладку.","Привет! Я слушаю.","Привет, выполняю.")
 
 def prompt(line,speaker):
-    if speaker!="kseniya" or line not in PROMPTS+GUIDE or not MODEL.is_file():return None
+    if speaker not in SPEAKERS or not MODEL.is_file():return None
+    if line in QUICK:
+        # Fixed public phrases only. Verify the archive and select exactly the
+        # configured voice/model, even if a different speaker is already warm.
+        try:
+            with QUICK_FILE.open("rb") as f:
+                if os.fstat(f.fileno()).st_size!=1823344 or hashlib.file_digest(f,"sha256").hexdigest()!=QUICK_SHA:return None
+                f.seek(0)
+                with zipfile.ZipFile(f) as z:
+                    name=f"{SHA}/{speaker}/{hashlib.sha256(line.encode()).hexdigest()}.wav"
+                    if z.getinfo(name).file_size>250000:return None
+                    data=z.read(name)
+                    if data[:4]==b"RIFF" and data[8:12]==b"WAVE":
+                        return dict(wav=base64.b64encode(data).decode("ascii"),speaker=speaker,cached=True)
+        except (OSError,KeyError,zipfile.BadZipFile):pass
+        return None
+    if speaker!="kseniya" or line not in PROMPTS+GUIDE:return None
     try:
         with zipfile.ZipFile(PROMPT_FILE.with_name('guide112.zip') if line in GUIDE else PROMPT_FILE) as z:
             name=hashlib.sha256(line.encode()).hexdigest()+".wav"
@@ -77,10 +98,50 @@ def serve():
 
 guard=threading.Lock()
 proc=alarm=None
+# Only synthesized WAVs and digest keys live here, never a transcript or a
+# persistent file. Bound both byte size and count even for very short replies.
+_cache=OrderedDict()
+_cache_size=0
+_cache_limit=6*1024**2
+_control=threading.Lock()
+_active=None
+_priming=False
+_epoch=0
+def cancel(*,closing=False):
+    """Interrupt a blocked read without waiting on the audio worker's lock."""
+    global _epoch
+    with _control:
+        _epoch+=1
+        if _active is None or (_priming and not closing):return False
+        try:_active.kill()
+        except OSError:return False
+        return True
+def _key(text,speaker,rate):
+    payload=("silero-ru",SHA,24000,16,1,speaker,float(rate),text)
+    return hashlib.sha256(json.dumps(payload,ensure_ascii=False).encode("utf-8")).digest()
+def _remember(key,wav):
+    global _cache_size
+    if len(wav)>_cache_limit:return
+    while _cache and (_cache_size+len(wav)>_cache_limit or len(_cache)>=32):
+        _cache_size-=len(_cache.popitem(last=False)[1][1])
+    _cache[key]=(time.monotonic(),wav)
+    _cache_size+=len(wav)
+def _lookup(key):
+    global _cache_size
+    entry=_cache.pop(key,None)
+    if not entry:return None
+    if time.monotonic()-entry[0]>180:
+        _cache_size-=len(entry[1])
+        return None
+    _cache[key]=entry
+    return entry[1]
 def close(timer=False):
-    global proc,alarm
+    global proc,alarm,_cache_size
+    if not timer:cancel(closing=True)
     with guard:
         if timer and threading.current_thread()!=alarm:return
+        _cache.clear()
+        _cache_size=0
         if alarm:alarm.cancel()
         alarm=None
         if proc:
@@ -108,25 +169,40 @@ def prime(speech):
     finally:guard.release()
     return bool(audio("Привет, я слушаю.",speech["speaker"],_prime=True).get("wav"))
 
-def audio(line,speaker="kseniya",*,_prime=False):
-    global proc,alarm
-    if speaker not in SPEAKERS or not isinstance(line,str) or len(line)>420:
+def audio(line,speaker="kseniya",*,rate=1.16,_prime=False):
+    global proc,alarm,_active,_priming
+    if speaker not in SPEAKERS or not isinstance(line,str) or len(line)>420 or rate not in RATES:
         return dict(error="Выбери доступный голос в настройках озвучки.")
-    line=re.sub("codex","Кодекс",re.sub(r"https?://\S+","ссылка в чате",line),flags=re.I)
-    line=re.sub(r"[*#_]+"," ",line).replace(chr(96)," ").strip()
+    epoch=_epoch
+    line=re.sub(r"!?\[([^\]\n]*)\]\([^\n)]*\)",r"\1",line)
+    line=re.sub(r"(?i)(?:https?://|www\.)\S+|(?m:^\s*\|.*$)"," ",line)
+    line=re.sub("codex","Кодекс",line,flags=re.I)
+    line=" ".join(re.sub(r"[*#_\x60|]+"," ",line).split())
     if not line:return dict(error="Нет текста для озвучивания.")
     clip=prompt(line,speaker)
     if clip:return clip
+    key=_key(line,speaker,rate)
+    cancelled=dict(error="Озвучка остановлена.",cancelled=True)
     with guard:
+        if epoch!=_epoch:return cancelled
         if _prime and proc and proc.poll() is None:return {}
         if alarm:alarm.cancel()
         try:
             if not MODEL.is_file():raise OSError()
+            cached=None if _prime else _lookup(key)
+            if cached:return dict(wav=cached,speaker=speaker,cached=True)
             if not proc or proc.poll() is not None:
+                if proc:
+                    proc.stdin.close()
+                    proc.stdout.close()
                 proc=subprocess.Popen([sys.executable,"-B","-u",str(Path(__file__).resolve()),"synthesize"],
                     cwd=ROOT,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
                     env=dict(os.environ,OPENBLAS_NUM_THREADS="1"),creationflags=subprocess.CREATE_NO_WINDOW)
             p=proc
+            with _control:
+                if epoch!=_epoch:return cancelled
+                _active=p
+                _priming=_prime
             limit=threading.Timer(110,p.kill);limit.daemon=True;limit.start()
             try:
                 p.stdin.write(json.dumps([speaker,line]).encode("ascii")+b"\n")
@@ -135,9 +211,17 @@ def audio(line,speaker="kseniya",*,_prime=False):
                 if not 44<n<=12000000:raise OSError()
                 data=p.stdout.read(n)
                 if len(data)!=n or data[:4]!=b"RIFF":raise OSError()
-                return {"wav":base64.b64encode(data).decode(),"speaker":speaker}
-            finally:limit.cancel()
+                if epoch!=_epoch:return cancelled
+                wav=base64.b64encode(data).decode("ascii")
+                if not _prime:_remember(key,wav)
+                return {"wav":wav,"speaker":speaker}
+            finally:
+                limit.cancel()
+                with _control:
+                    _active=None
+                    _priming=False
         except (OSError,ValueError):
+            if epoch!=_epoch:return cancelled
             return dict(error="Не удалось озвучить ответ. Восстанови Silero установщиком или выбери голос Windows.")
         finally:
             alarm=threading.Timer(180,close,args=(True,));alarm.daemon=True;alarm.start()

@@ -91,12 +91,14 @@ function loading119(task,label){
  startup119.textContent=Array.from(startupJobs119.values()).join("  ·  ");
  startup119.hidden=!startupJobs119.size;
 }
-let warmed118=-Infinity;
-function warmVoice118(){
- if(!active||!config?.speech?.enabled||config.speech.speaker==="windows"||talking||performance.now()-warmed118<90000)return;
+let warmed118=-Infinity,warming121=false;
+function warmVoice118(startup=false){
+ const voice=config?.speech;
+ if((!active&&startup!==true)||warming121||!voice?.enabled||!voice.installed||["windows","unavailable"].includes(voice.speaker)||talking||performance.now()-warmed118<90000)return;
+ warming121=true;
  warmed118=performance.now();
  loading119("voice","Подготовка голоса");
- rpc("warm-voice118").then(r=>{if(!r.warm)warmed118=performance.now()-75000}).finally(()=>loading119("voice"));
+ rpc("warm-voice118").then(r=>{if(!r.warm)warmed118=performance.now()-75000}).finally(()=>{warming121=false;loading119("voice")});
 }
 $("draft").addEventListener("input",warmVoice118);
 function silent(){
@@ -109,37 +111,7 @@ function silent(){
 async function say(s,preview=false){
  if(!$("voice").checked&&!preview)return;
  silent();
- globalThis.astraWake?.speech(s);
- const voice=config.speech;
- if(voice.speaker==="windows"){post("speak "+s);return}
- const epoch=++voiceEpoch;
- talking=true;txt("phase","Готовлю озвучку");
- const chunks=window.AstraTour?.active?[{text:s,clear:true}]:AstraVoice.parts(s);
- try{
- let next=null;
- for(const [index,{text:line,clear}] of chunks.entries()){
-  if(epoch!==voiceEpoch)return;
-  globalThis.astraWake?.speech(line);
-  const r=await (next||rpc("voice",{line}));
-  if(epoch!==voiceEpoch)return;
-  if(!r.wav){AstraVoice.issue(r.error||"Проверь установку Silero.");return}
-  player=new Audio("data:audio/wav;base64,"+r.wav);
-  window.Aurora113?.level(player,r.wav);
-  player.preservesPitch=true;
-  player.defaultPlaybackRate=player.playbackRate=AstraVoice.rate(line,clear,voice.rate);
-  mood("speaking");
-  const ended=new Promise(resolve=>{player.onended=player.onpause=resolve;player.onerror=()=>resolve(false)});
-  await player.play();
-  // Keep at most one future phrase in flight, never queue the rest of the answer.
-  if(epoch!==voiceEpoch)return;
-  next=index+1<chunks.length?rpc("voice",{line:chunks[index+1].text}):null;
-  if(await ended===false)throw Error();
-  if(epoch===voiceEpoch)txt("speechStatus","Готово");
- }
- }catch{if(epoch===voiceEpoch)AstraVoice.issue("Не удалось воспроизвести звук. Проверь устройство вывода.")}
- finally{
- if(epoch===voiceEpoch){player=null;talking=false;if(!working)work(false)}
- }
+ return AstraVoice.live119(true)?.speak(s);
 }
 function notice(s){txt("notice",s)}
 function permission(){
@@ -508,7 +480,7 @@ function routeBrowser111(text){
  if(!route)return false;
  if(route.state==="CANCELLED"){
    if(lastTask113?.state==="RUNNING")lastTask113.state="CANCELLED";
-   if(browserBusy111){resetBrowser111();post("browser-cancel")}
+   if(browserBusy111){if(globalThis.astraWake?.replying?.())silent();resetBrowser111();post("browser-cancel")}
    else if(working)$("stop").click();
    browserState111(route.state,route.message);return true;
  }
@@ -539,16 +511,24 @@ function routeBrowser111(text){
      const browserId=step.browser||target111;
      const item=job.steps[route.steps.indexOf(step)];
      item.browser=browserId;item.state="RUNNING";
+     const prior=job.steps[route.steps.indexOf(step)-1];
+     const followPlay=step.action==="fullscreen"&&prior?.state==="VERIFIED"&&["play","playTitle","playYouTube"].includes(prior.action);
+     if(followPlay&&prior.browser!==browserId){
+        result={state:"NEEDS_CLARIFICATION",message:"Браузер изменился. Не разворачиваю другой плеер."};
+        item.state=result.state;break;
+     }
      if(browserId==="webview"){
         if(!window.Browser112?.isDetached?.())window.Shell112.open("browser",true);else post("window113 focus");
         
      }else if(web)browser(false);
-     browserState111("EXECUTING",step.action.startsWith("search")?"Ищу информацию…":step.action==="open"?"Открываю браузер…":"Проверяю действие…");
+     const mediaStatus={playYouTube:"Ищу видео на YouTube и проверяю воспроизведение…",playTitle:"Ищу указанное название на странице…",play:"Проверяю воспроизведение…",fullscreen:"Проверяю полноэкранный режим…"};
+     browserState111("EXECUTING",mediaStatus[step.action]||(step.action.startsWith("search")?"Ищу информацию…":step.action==="open"?"Открываю браузер…":"Проверяю действие…"));
+     if(item===job.steps[0]&&!working&&!talking)globalThis.astraWake?.accepted?.(step.action);
      const began=performance.now();
      // Only transient read-only lookups may repeat. Never replay a navigation or a click.
      do{
        item.attempts++;
-       result=await rpc("browser111",{browser:browserId,engine119:browserId==="webview"?window.Browser112?.engine119?.():"",action:step.action==="type"&&step.searchField?"typeSearch":step.action,arg:step.arg||""});
+       result=await rpc("browser111",{browser:browserId,engine119:browserId==="webview"?window.Browser112?.engine119?.():"",action:step.action==="type"&&step.searchField?"typeSearch":step.action,arg:followPlay?"afterPlay121":step.arg||""});
        if(token!==epoch111||!full||!$("resume").hidden)break;
        if(result.state!=="FAILED"||!["find","findField"].includes(step.action)||item.attempts>=2||performance.now()-began>2400)break;
        await new Promise(resolve=>setTimeout(resolve,230));
@@ -570,9 +550,15 @@ function routeBrowser111(text){
    browserBusy111=false;
    if(!working)$("stop").hidden=true;
    job.state=job.steps.every(s=>s.state==="VERIFIED")?"VERIFIED":result?.state==="HANDOFF_TO_USER"?"HANDOFF_TO_USER":"STOPPED";
-   const line=result?.message||result?.error||"Действие остановлено.";
+   let line=result?.message||result?.error||"Действие остановлено.";
+   const end=job.steps.findLast?.(s=>s.state!=="WAITING")||job.steps.filter(s=>s.state!=="WAITING").pop();
+   const beforeEnd=job.steps[job.steps.indexOf(end)-1];
+   if(end?.action==="fullscreen"&&beforeEnd?.state==="VERIFIED"&&["play","playTitle","playYouTube"].includes(beforeEnd.action)){
+     line=end.state==="VERIFIED"?"Запустила видео и развернула на весь экран.":"Воспроизведение подтвердила. "+line;
+   }
    browserState111(result?.state||"FAILED",line);
    if(!working&&!talking&&listening==="talk")say(line);
+   else if(!working&&listening==="talk"&&job.state!=="VERIFIED"&&globalThis.astraWake?.replying?.())say(line);
  })();
  return true;
 }
@@ -675,8 +661,7 @@ $("send").onsubmit=async e=>{
  const r=await rpc("chat",{text,sid,online:window.astraInternetAllowed?.()===true},(delta,restart)=>{
    if(stopping)return;
    if(restart){partial?.remove();partial=null;notice("Проверяю другой вариант…")}
-   live?.feed(delta,restart);
-   if(!delta)return;
+   if(!delta){if(restart)live?.feed("",true);return}
    const follow=area.scrollHeight-area.scrollTop-area.clientHeight<48;
    if(!partial){
       partial=node("section","");partial.className="assistant streaming";
@@ -684,6 +669,7 @@ $("send").onsubmit=async e=>{
    }
    partial.textContent+=delta;
    if(follow)area.scrollTop=area.scrollHeight;
+   live?.feed(delta,restart);
  });
  partial?.remove();
  if(stopping||r.skill||r.error||!r.session?.messages?.length)live?.abort();
@@ -1126,6 +1112,9 @@ $("acceptHybrid").onclick=()=>{consentView(false);changeMode("hybrid")};
  if(config.error)return txt("boot119",config.error);
  if(!config.access118?.accepted)loadScene112();
  await window.AstraAccess118.ensure(config);
+ // Start exactly one offline worker while the model/provider restores. The
+ // microphone has its own opt-in and is never accessed by this request.
+ if(window.AstraAccess118.ready)warmVoice118(true);
  $("boot119").hidden=false;$("home").hidden=true;
  AstraVoice.init();
  $("onlyCommands").disabled=false;

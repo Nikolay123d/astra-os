@@ -15,6 +15,7 @@ from urllib.parse import urlsplit, parse_qs, quote_plus
 
 DOM=(Path(__file__).parent/"web/intent_dom.js").read_text("utf8")
 ACTIONS=set("open new next prev tab ordinal close refresh back forward video search searchNew navigate site siteNew find result resultNew link click color focus type typeSearch top bottom up down play pause volume louder softer mute unmute fullscreen exitfull".split())
+ACTIONS.update(("playTitle","playYouTube"))
 SITES={"Gemini":"https://gemini.google.com/","YouTube":"https://www.youtube.com/",
        "Chess.com":"https://www.chess.com/","ChatGPT":"https://chatgpt.com/","GitHub":"https://github.com/"}
 
@@ -67,6 +68,22 @@ def safe_url(url):
 def search_url(query):
     return "https://www.google.com/search?q="+quote_plus(query)
 
+def watch121(url):
+    p=urlsplit(url)
+    if p.scheme!="https" or p.netloc!="www.youtube.com" or p.path!="/watch":return ""
+    values=parse_qs(p.query,keep_blank_values=True).get("v",[])
+    return values[0] if len(values)==1 and re.fullmatch(r"[a-zA-Z0-9_-]{11}",values[0]) else ""
+
+def destination121(current,target):
+    a,b=urlsplit(current),urlsplit(target)
+    if not same_site(current,target) or a.path.rstrip("/")!=b.path.rstrip("/"):return False
+    if b.netloc=="www.youtube.com":
+        if b.path=="/watch":return bool(watch121(target) and watch121(target)==watch121(current))
+        if b.path=="/results":
+            query=lambda p:parse_qs(p.query,keep_blank_values=True).get("search_query",[])
+            return len(query(b))==1 and bool(query(b)[0]) and query(a)==query(b)
+    return a.query==b.query
+
 def receive(fd,out):
     saved=b""
     try:
@@ -96,6 +113,7 @@ class Browser:
         self.first=self.allow_startup_tab
         self.sessions={}
         self.video=""
+        self.played121=None
         self.answers=queue.Queue()
         self.closed=False
         r,self.send=os.pipe()
@@ -175,10 +193,84 @@ class Browser:
         if result.get("state")!="VERIFIED":raise Stop(result["message"],result["state"])
         return result
 
-    def click(self,sid,action,arg):
+    def page121(self,sid):
+        frame=self.rpc("Page.getFrameTree",sid)["frameTree"]["frame"]
+        if frame.get("unreachableUrl"):raise Stop("Страница недоступна. Проверь интернет.")
+        return frame["url"]
+
+    def go121(self,sid,target):
+        if not safe_url(target) or len(target)>4096:raise Stop("Ссылка недоступна для автоматического перехода.","PERMISSION_REQUIRED")
+        prev=self.page121(sid)
+        if not destination121(prev,target) or urlsplit(prev).fragment!=urlsplit(target).fragment:
+            response=self.rpc("Page.navigate",sid,url=target)
+            if response.get("errorText"):raise Stop("Не удалось загрузить страницу. Проверь интернет.")
+        for delay in (0,.09,.16,.3,.45,.6,.7,.8,.9,1,1):
+            if delay:time.sleep(delay)
+            current=self.page121(sid)
+            if current==prev and not destination121(current,target):continue
+            info=self.evaluate(sid,"inspect")
+            if not info["ready"]:continue
+            if not info["active"]:raise Stop("Выбранная вкладка скрыта.","NEEDS_CLARIFICATION")
+            if not destination121(current,target):
+                if urlsplit(current).hostname in ("consent.youtube.com","consent.google.com"):
+                    raise Stop("YouTube запрашивает выбор по cookie. Выбери вариант на странице, затем повтори просьбу.","NEEDS_CLARIFICATION")
+                raise Stop("Адрес изменился при переходе. Проверь открытую страницу вручную.","NEEDS_CLARIFICATION")
+            return
+        raise Stop("Страница загружается слишком долго. Не подтверждаю переход.")
+
+    def wait_player121(self,sid,action,arg=""):
+        address=self.page121(sid)
+        for delay in (0,.15,.3,.55,.75,.9):
+            if delay:time.sleep(delay)
+            if self.page121(sid)!=address:raise Stop("Адрес вкладки изменился. Остановилась до запуска.")
+            try:return self.evaluate(sid,action,arg)
+            except Stop as e:
+                # The selector has not found a target yet. No click has been sent.
+                if e.state!="NOT_READY":raise
+                if delay==.9:raise Stop(str(e))
+
+    def play121(self,sid,action,arg):
+        if action!="play":
+            if not arg.strip():raise Stop("Назови видео.","NEEDS_CLARIFICATION")
+            youtube=action=="playYouTube"
+            if youtube:self.go121(sid,"https://www.youtube.com/results?search_query="+quote_plus(arg))
+            before=self.page121(sid)
+            match=self.wait_player121(sid,action,arg)
+            if self.page121(sid)!=before:raise Stop("Страница изменилась. Выбор видео отменён.")
+            if "link" in match:
+                target=match["link"]
+                if not watch121(target) and (youtube or not same_site(target,before)):
+                    raise Stop("Ссылка ведёт на другой сайт. Открой её явно и попроси включить видео на странице.","NEEDS_CLARIFICATION")
+                self.go121(sid,target)
+            elif youtube:raise Stop("Не нашла прямую ссылку на выбранное видео YouTube.")
+            elif match.get("player") is not True:
+                self.click(sid,action,arg,match)
+                if not same_site(self.page121(sid),before):raise Stop("Кнопка открыла другой сайт. Проверь страницу вручную.","NEEDS_CLARIFICATION")
+        current=self.page121(sid)
+        if not safe_url(current):raise Stop("Открой страницу с видео и повтори просьбу.")
+        token=os.urandom(16).hex()
+        result=self.wait_player121(sid,"play",token)
+        for delay in (.25,.3,.4,.55,.75,.95):
+            time.sleep(delay)
+            if self.page121(sid)!=current:raise Stop("Страница изменилась. Воспроизведение не подтверждено.")
+            try:
+                message=self.evaluate(sid,"checkplay",result["time"])["message"]
+                if self.page121(sid)!=current:raise Stop("Страница изменилась во время воспроизведения.","NEEDS_CLARIFICATION")
+                self.played121=sid,current,token
+                return message
+            except Stop as e:
+                if e.state!="FAILED" or delay==.95:raise
+
+    def click(self,sid,action,arg,selected=None):
         frame=lambda:self.rpc("Page.getFrameTree",sid)["frameTree"]["frame"]
         before=frame()["url"]
-        point=self.evaluate(sid,action,arg)
+        point=selected if selected is not None else self.evaluate(sid,action,arg)
+        if before!=frame()["url"]:raise Stop("Страница изменилась до нажатия.")
+        if "link" in point:
+            if destination121(before,point["link"]) and urlsplit(before).fragment==urlsplit(point["link"]).fragment:
+                raise Stop("Эта ссылка уже открыта. Нового перехода не произошло.")
+            self.go121(sid,point["link"])
+            return "Открыла выбранную ссылку и проверила адрес."
         def pointer(kind,buttons=0):
             self.rpc("Input.dispatchMouseEvent",sid,type=kind,x=point["x"],y=point["y"],
                      button="none" if kind=="mouseMoved" else "left",buttons=buttons,
@@ -192,11 +284,20 @@ class Browser:
             current=frame()
             if current["url"]!=before:
                 if current.get("unreachableUrl") or not safe_url(current["url"]):break
+                if not same_site(current["url"],before):raise Stop("Кнопка открыла другой сайт. Проверь страницу вручную.","NEEDS_CLARIFICATION")
                 state=self.evaluate(sid,"inspect")
-                if state["ready"] and state["active"]:return "После нажатия открылась другая страница."
+                if self.page121(sid)==current["url"] and state["ready"] and state["active"]:return "После нажатия открылась другая страница."
                 continue
-            result=self.evaluate(sid,"pointerOutcome","last" if delay==.6 else "")
+            try:result=self.evaluate(sid,"pointerOutcome","last" if delay==.6 else "")
+            except Stop as e:
+                # The document can change between the URL read and DOM lookup.
+                if e.state!="FAILED" or frame()["url"]==before:raise
+                continue
+            if frame()["url"]!=before:continue
             if result["confirmed"]:return result["message"]
+        end=frame()["url"]
+        if safe_url(end) and not same_site(end,before):
+            raise Stop("Кнопка открыла другой сайт. Проверь страницу вручную.","NEEDS_CLARIFICATION")
         raise Stop("Не удалось подтвердить результат нажатия. Не повторяю.")
 
     def visible(self,tabs):
@@ -233,7 +334,8 @@ class Browser:
         return tid
 
     def run(self,action,arg):
-        self.deadline=time.monotonic()+(35 if self.seq==0 else 13)
+        prior,self.played121=self.played121,None
+        self.deadline=time.monotonic()+(35 if self.seq==0 else 26 if action in ("playTitle","playYouTube") else 13)
         tabs=self.tabs()
         first,self.first=self.first,False
         # Startup already opens about:blank. Do not accumulate phantom tabs.
@@ -253,7 +355,7 @@ class Browser:
                 return "Перешла на вкладку "+arg+"."
             tid=tabs[0]["targetId"] if blank else self.create()
             action,arg="navigate",destination
-        elif action in ("new","open","searchNew") or (action in ("navigate","search") and not tabs):
+        elif action in ("new","open","searchNew") or (action in ("navigate","search","playYouTube") and not tabs):
             if action=="open" and tabs:
                 current=tabs[0] if len(tabs)==1 else self.visible(tabs)
                 self.activate(current["targetId"])
@@ -299,6 +401,10 @@ class Browser:
                 sid=self.attach(tid)
                 action,arg="navigate",url
             if action in ("click","color"):return self.click(sid,action,arg)
+            if action in ("playTitle","playYouTube","play"):
+                message=self.play121(sid,action,arg)
+                self.video=tid
+                return message
             if action in ("navigate","search","searchNew","result","link","refresh","back","forward"):
                 target=""
                 if action in ("result","link"):target=self.evaluate(sid,action,arg)["link"]
@@ -333,11 +439,18 @@ class Browser:
                             raise Stop("Сайт перенаправил на другую страницу. Проверь её вручную.","PERMISSION_REQUIRED")
                         return "Отправила запрос в поиск." if action.startswith("search") else "Проверила переход на страницу."
                 raise Stop("Не получила подтверждение загрузки.")
+            before_full=self.page121(sid) if action in ("fullscreen","exitfull") else ""
+            if action=="fullscreen" and arg:
+                if arg!="afterPlay121" or not prior or prior[:2]!=(sid,before_full):
+                    raise Stop("Вкладка с запущенным видео изменилась. Не разворачиваю другой плеер.","NEEDS_CLARIFICATION")
+                arg=prior[2]
             result=self.evaluate(sid,action,arg)
-            if action in ("play","fullscreen","exitfull"):
+            if action in ("fullscreen","exitfull"):
                 time.sleep(.55)
-                result=self.evaluate(sid,{"play":"checkplay","fullscreen":"checkfull","exitfull":"checkexit"}[action],result.get("time",""))
-            if action in ("play","pause","fullscreen","volume","mute","unmute","louder","softer","exitfull"):self.video=tid
+                if self.page121(sid)!=before_full:raise Stop("Вкладка изменилась. Режим экрана не подтверждён.","NEEDS_CLARIFICATION")
+                result=self.evaluate(sid,{"fullscreen":"checkfull","exitfull":"checkexit"}[action],arg if action=="fullscreen" else "")
+                if self.page121(sid)!=before_full:raise Stop("Страница изменилась. Режим экрана не подтверждён.","NEEDS_CLARIFICATION")
+            if action in ("pause","fullscreen","volume","mute","unmute","louder","softer","exitfull"):self.video=tid
             return result["message"]
         finally:
             if self.closed:raise Stop("Управление остановлено.","CANCELLED")
@@ -352,7 +465,7 @@ def action(home,a):
     try:
         with registry:
             if name not in clients:
-                if op not in ("open","new","search","searchNew","navigate","site","siteNew"):raise Stop("Сначала открой браузер через Астру.")
+                if op not in ("open","new","search","searchNew","navigate","site","siteNew","playYouTube"):raise Stop("Сначала открой браузер через Астру.")
                 clients[name]=Browser(home,name)
             engine=clients[name]
         text=engine.run(op,arg)

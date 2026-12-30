@@ -17,6 +17,22 @@ globalThis.astraWake=(()=>{
  document.body.append(wizard);
  const device=$("wakeInput"),auto=$("wakeAuto"),connect=$("wakeConnect");
  let first=true,testing=false,opening=false,remember={},echo=[],revoking=false,granting=false;
+ let prompted121=false,reply121=null;
+ function replying(){return reply121!==null&&reply121===voiceEpoch&&talking}
+ // Scoped to the current wake-and-command dispatch. A typed, denied, expired
+ // or ambiguous command never inherits a greeting from an earlier voice turn.
+ function accepted(action){
+   if(!prompted121||!active||!full||blocked()||testing||touring()||talking||working||listening!=="talk"||!$("voice").checked)return false;
+   prompted121=false;
+   const line=action==="open"?"Привет, открываю браузер.":
+     ["new","siteNew","site"].includes(action)?"Привет, открываю вкладку.":
+     ["next","prev","ordinal","tab"].includes(action)?"Привет, переключаю вкладку.":
+     /^(search|find)/.test(action)?"Привет, ищу.":"Привет, выполняю.";
+   const playback=say(line);
+   const epoch=reply121=voiceEpoch;
+   Promise.resolve(playback).finally(()=>{if(reply121===epoch)reply121=null});
+   return true;
+ }
  const allowed=(w=config?.wake||remember)=>w.consent===true||(w.consent===undefined&&w.auto===true);
  let trial=null,trialTimer,trialEpoch=0,permissionError="",one=null,manualTimer;
  const touring=()=>!!globalThis.AstraTour?.active;
@@ -175,7 +191,7 @@ globalThis.astraWake=(()=>{
    if(listening==="patrol"&&!automatic&&!keepWindow&&(previous!=="patrol"||mode==="patrol"))post("minimize");
    if(r.woken&&!r.phrase&&active&&!blocked()&&!talking&&!working&&listening==="talk"){
      const name=window.astraDisplayName?.();const line=name?"Привет, "+name+"! Я слушаю.":"Привет! Я слушаю.";
-     notice(line);say(line);return;
+     notice(line);say("Привет! Я слушаю.");return;
    }
    if(!r.phrase||r.phrase==="стоп"||!active||blocked()||talking||listening!=="talk")return r;
    if(one)void finishManual(one);
@@ -187,8 +203,9 @@ globalThis.astraWake=(()=>{
    }
    const draft=$("draft").value;
    $("draft").value=r.phrase;
-   $("send").requestSubmit();
-   $("draft").value=draft;
+   prompted121=!!r.woken;
+   try{$("send").requestSubmit()}
+   finally{prompted121=false;$("draft").value=draft}
  }
  async function settings(){
    const r=await rpc("listen",{mode:"devices"});
@@ -324,5 +341,5 @@ globalThis.astraWake=(()=>{
    if(listening!=="off")queueMicrotask(()=>listen("poll"));
  }
  queueMicrotask(ready);
- return {listen,ready,speech,open,settings,configure,test,endTest,revoke,manual,ensurePermission};
+ return {listen,ready,speech,open,settings,configure,test,endTest,revoke,manual,ensurePermission,accepted,replying};
 })();

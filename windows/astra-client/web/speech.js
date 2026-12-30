@@ -38,7 +38,21 @@ const AstraVoice=(()=>{
       .replace(/(\d+) (грн|CZK|USD)/gu,(_,n,u)=>number(n,u!=="USD")+" "+unit(n,...({грн:["гривна","гривны","гривен"],CZK:["крона","кроны","крон"],USD:["доллар","доллара","долларов"]})[u]))
       .replace(/(?<!\p{L})ИИ(?!\p{L})/gu,"и-и").replace(/OpenAI/gu,"Оупен Эй Ай").replace(/≈/gu,"примерно");
   }
+  function plain121(input) {
+    // Keep readable captions, never the URL, table separators or code fences.
+    return String(input||"")
+      .replace(/^\s*(?:\x60{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^\s*(?:\x60{3,}|~{3,})[^\n]*|$(?![\s\S]))/gmu," ")
+      .replace(/^[ \t]*(?:\|[^\n]*|[^\n|]{1,250}\|[^\n|]*\|[^\n]*|:?-{3,}:?\s*\|[^\n]*)$/gmu," ")
+      .replace(/^[ \t]*\[[^\]\n]+\]:[ \t]*\S+.*$/gmu," ")
+      .replace(/!?\[([^\]\n]*)\]\((?:[^()\n]|\([^()\n]*\))*\)/gu,"$1")
+      .replace(/<?(?:https?:\/\/|www\.|mailto:|file:\/\/)\S+/giu," ")
+      .replace(/^[ \t]*(?:#{1,6}\s*|[-+*>]\s+|[-=_]{3,}\s*$)/gmu," ")
+      .replace(/[\x60*_#|~<>]+/gu," ").replace(/[ \t]+/gu," ")
+      .replace(/[ \t]+([.,!?])/gu,"$1").trim();
+  }
   function speechParts(input,brief=false) {
+    input=plain121(input);
+    if(!/[\p{L}\d]/u.test(input))return [];
     const clear=brief||/погод|осадк|прогноз|°[СC]|крон[аыеу]|гривн|новост|новый релиз|НБУ|кур[сз] валют|по данным|по материалам/iu.test(input);
     const brands={gemini:"Джемини",chatgpt:"Чат Джи Пи Ти",youtube:"Ютуб",github:"Гитхаб",gitlab:"Гитлаб",gmail:"Джи мейл",
       google:"Гугл",chrome:"Хром",edge:"Эдж",firefox:"Файрфокс",opera:"Опера",openai:"Оупен Эй Ай",nvidia:"Энвидиа",
@@ -65,8 +79,8 @@ const AstraVoice=(()=>{
     // Let the first natural clause play while the synthesizer prepares the rest.
     if(result[0]?.length>84){
       const first=result[0];
-      const cut=first.slice(0,82).match(/^.{23,76}?(?:[,;:!?]|\s[—–])(?=\s)/u)?.[0].length;
-      if(cut)result.splice(0,1,first.slice(0,cut),first.slice(cut).trimStart());
+      const cut=first.slice(0,82).match(/^.{23,76}?(?:[,;:!?]|\s[—–])(?=\s)/u)?.[0].length||first.slice(0,84).lastIndexOf(" ");
+      if(cut>=23)result.splice(0,1,first.slice(0,cut),first.slice(cut).trimStart());
     }
     return result;
   }
@@ -93,7 +107,7 @@ const AstraVoice=(()=>{
   const values={speaker:$("speaker").value,rate:Number($("pace").value),enabled:$("voice").checked};
   return chain=chain.then(async()=>{
    const r=await rpc("save-speech",values);
-   if(r.speech){config.speech=r.speech;sync()}
+   if(r.speech){config.speech=r.speech;sync();if(typeof warmVoice118==="function")warmVoice118()}
    else{sync();issue(r.error||"Не удалось сохранить голос.")}
   });
  }
@@ -121,7 +135,17 @@ const AstraVoice=(()=>{
    if(text.length>=145)return Math.max(0,text.lastIndexOf(" ",130));
    return 0;
  }
- let current119=null,sapi119=null;
+ let current119=null,sapi119=null,cancelling121=null;
+ function afterPaint121(){
+   if(typeof requestAnimationFrame!=="function")return Promise.resolve();
+   return new Promise(resolve=>{
+     let fired=false;
+     const done=()=>{if(!fired){fired=true;clearTimeout(timer);resolve()}};
+     // A minimized chat may get no animation frames. Keep desktop voice usable.
+     const timer=setTimeout(done,90);
+     requestAnimationFrame(()=>{if(!fired)setTimeout(done,0)});
+   });
+ }
  function playbackEvent(value){
    if(!sapi119)return false;
    if(value==="1")sapi119.started=true;
@@ -132,11 +156,11 @@ const AstraVoice=(()=>{
    current119?.abort();
    sapi119?.resolve(false);
  }
- function live119(){
+ function live119(manual=false){
    const voice=config.speech;
-   if(!$("voice").checked||window.AstraTour?.active||!voice)return null;
+   if(!voice||(!manual&&(!$("voice").checked||window.AstraTour?.active)))return null;
    let source="",cursor=0,finished=false,aborted=false,busy=false,started=false;
-   let retry=false,heard="",generation=0,playing=false;
+   let retry=false,heard="",generation=0,playing=false,pending=0;
    const queue=[];
    function release(){
      if(current119!==stream)return;
@@ -148,15 +172,26 @@ const AstraVoice=(()=>{
    function reset(){
      generation++;queue.length=0;busy=false;playing=false;
      if(current119===stream){
+       if(pending&&!cancelling121){
+         cancelling121=rpc("cancel-voice121").catch(()=>{}).finally(()=>{cancelling121=null});
+       }
        if(player){player.pause();player=null}
        if(sapi119){sapi119.resolve(false);post("speak ")}
        talking=false;
      }
    }
    function abort(){aborted=true;reset();release()}
+   async function load(item,id){
+     if(cancelling121)await cancelling121;
+     if(id!==generation||aborted)return {};
+     pending++;
+     try{return await rpc("voice",{line:item.text})}
+     catch{return {}}
+     finally{pending--}
+   }
    function prepare(){
      const item=queue[0];
-     if(item&&!item.request&&voice.speaker!=="windows")item.request=rpc("voice",{line:item.text});
+     if(item&&!item.request&&voice.speaker!=="windows")item.request=load(item,generation);
    }
    function windows(line){
      return new Promise(resolve=>{
@@ -167,7 +202,8 @@ const AstraVoice=(()=>{
    }
    async function play(){
      if(aborted||busy||!queue.length)return;
-     if(!started){
+     const first=!started;
+     if(first){
        if(talking)silent();
        current119=stream;started=true;
      }
@@ -175,6 +211,12 @@ const AstraVoice=(()=>{
      busy=true;
      const id=generation;
      try{
+       if(first){
+         talking=true;
+         if(!working&&!browserBusy111)$("stop").hidden=false;
+         await afterPaint121();
+         if(id!==generation||aborted||current119!==stream)return;
+       }
        while(id===generation&&queue.length){
          prepare();
          const item=queue.shift(),line=item.text;
@@ -191,10 +233,11 @@ const AstraVoice=(()=>{
            window.Aurora113?.level(player,r.wav);
            player.preservesPitch=true;
            player.defaultPlaybackRate=player.playbackRate=rate(line,item.clear,voice.rate);
+           const audio=player;
            done=new Promise(resolve=>{
-             player.onended=()=>resolve(true);
-             player.onpause=()=>resolve(player?.ended===true);
-             player.onerror=()=>resolve(false);
+             audio.onended=()=>resolve(true);
+             audio.onpause=()=>resolve(audio.ended===true);
+             audio.onerror=()=>resolve(false);
            });
            await player.play();
            if(id!==generation)return;
@@ -224,13 +267,25 @@ const AstraVoice=(()=>{
      if(aborted||!$("voice").checked)return;
      while(cursor<source.length){
        const rest=source.slice(cursor);
+       // Streaming deltas may split a URL, link caption, fenced block or row.
+       // Never pronounce a prefix of one before the complete unit arrives.
+       const fence=rest.match(/^\s*(\x60{3,}|~{3,})/u);
+       if(fence){
+         const end=rest.indexOf("\n"+fence[1],fence[0].length);
+         if(end<0){if(finished)cursor=source.length;break}
+         cursor+=end+1+fence[1].length;continue;
+       }
        let n=boundary119(rest);
+       const firstLine=rest.indexOf("\n");
+       if(/[|\[]|https?:\/\/|www\./iu.test(rest.slice(0,firstLine<0?undefined:firstLine))){
+         if(firstLine<0&&!finished)break;
+         n=firstLine<0?rest.length:firstLine+1;
+       }
        if(!n){if(!finished)break;n=rest.length}
        cursor+=n;
        const line=rest.slice(0,n).trim();
        if(!line||!/[\p{L}\d]/u.test(line))continue;
-       const plain=line.replace(/https?:\/\/\S+/giu,"ссылка в чате").replace(/[*#_\x60]+/gu," ").replace(/\s+/gu," ").trim();
-       for(const item of speechParts(plain)){
+       for(const item of speechParts(line)){
          if(retry&&heard){
            if(heard===item.text||heard.startsWith(item.text+" ")){heard=heard.slice(item.text.length).trimStart();continue}
            if(item.text.startsWith(heard+" "))item.text=item.text.slice(heard.length).trimStart();
@@ -262,7 +317,19 @@ const AstraVoice=(()=>{
      else release();
      return true;
    }
-   const stream={feed,finish,abort};
+   async function speak(text){
+     // Reserve the player before yielding. Stop or a new turn invalidates the
+     // request even while the document and its download button are painting.
+     finished=true;started=true;current119=stream;talking=true;
+     if(!working&&!browserBusy111)$("stop").hidden=false;
+     await afterPaint121();
+     if(aborted||current119!==stream)return;
+     const items=window.AstraTour?.active?[{text,clear:true}]:text==="Привет! Я слушаю."?[{text,clear:false}]:speechParts(text);
+     if(!items.length){release();return}
+     queue.push(...items);
+     return play();
+   }
+   const stream={feed,finish,abort,speak};
    return stream;
  }
  return {init,save,issue,parts:speechParts,rate,live119,abort119,playbackEvent};

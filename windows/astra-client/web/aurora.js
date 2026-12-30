@@ -179,7 +179,8 @@ window.Aurora113=(()=>{
    const search={verified:"Поиск · проверено",disabled:"Поиск отключён",unavailable:"Поиск недоступен",unverified:"Поиск · без подтверждения",unused:"Поиск не использовался"};
    const output={saved:"Файл сохранён",unavailable:"Экспорт недоступен",partial:"Частичный экспорт",unused:"Экспорт не запрашивался"};
    if(Object.hasOwn(search,status.search))add(search[status.search],status.search==="verified"?"verified120":status.search==="unused"?"idle120":"uncertain120");
-   if(Object.hasOwn(output,status.export))add(output[status.export],status.export==="saved"?"verified120":status.export==="unused"?"idle120":"uncertain120");
+   const state=status.export==="saved"&&!m.file?"unavailable":status.export;
+   if(Object.hasOwn(output,state))add(output[state],state==="saved"?"verified120":state==="unused"?"idle120":"uncertain120");
    if(record?.id!=null){
      const id=String(record.id),version=record.version==null?"":" · v"+String(record.version).replace(/^v/i,"");
      add("Манифест источников · "+id+version,"manifest120");
@@ -190,11 +191,21 @@ window.Aurora113=(()=>{
   if(m.role!=="assistant"){el.textContent=m.text;return}
   const refs=sourceRows120(m.sources);
   const visible=visibleAnswer120(m.text,Array.isArray(m.sources)?m.sources.filter(r=>r?.url):[]);
-  visible.split("\x60\x60\x60").forEach((part,i)=>{if(i%2)el.append(node("pre",part));else markdown(el,part)});
+  const receipt=m.sourceManifest,modern=receipt?.version===2&&Array.isArray(receipt.entries);
+  const file=modern&&m.file&&["saved","partial"].includes(m.toolStatus?.export);
+  const view=file?node("details",""):el;
+  if(file){
+    view.className="document121";view.append(node("summary","Прочитать текст в чате"));
+    const line=visible.split("\n").find(t=>/^(?:Файл готов|Сохранён неполный черновик|Файл готовий|Збережено неповну чернетку) · /.test(t));
+    if(line)el.append(node("strong",line));
+  }
+  const copy=file?visible.replace(/\n\n(?:Файл готов|Сохранён неполный черновик|Файл готовий|Збережено неповну чернетку) · [^\n]+\n\n[^\n]+$/u,""):visible;
+  copy.split("\x60\x60\x60").forEach((part,i)=>{if(i%2)view.append(node("pre",part));else markdown(view,part)});
+  if(file)el.append(view);
   toolInfo120(el,m);
   const tools=node("div","");tools.className="tools113";
   const user=$("messages").lastElementChild?.textContent||"";
-  if(m.file){
+  if(m.file&&(!modern||file)){
     const f=m.file,b=node("button","Сохранить "+f.format.toUpperCase()+" · "+Math.ceil(f.size/1024)+" КБ",e=>{
       if(e.isTrusted)post("save117 "+f.sha256+" "+f.name);
     });
@@ -250,13 +261,32 @@ window.Aurora113=(()=>{
     el.append(cards);
   }
   const cards=refs.filter(r=>!m.videos?.some(v=>v.title&&v.url===r.url));
-  if(cards.length)tools.append(node("strong","Источники"));
+  const tier={tier_1_official:"Официальный источник",tier_1_wiki:"Википедия",tier_2_web:"Неофициальный источник"};
+  const research=modern&&(cards.length||m.toolStatus?.search==="unavailable"||file);
+  let list=tools;
+  if(research){
+    list=node("div","");list.className="research121";tools.append(list);
+    list.append(node("strong","Как исследовала и откуда взяла"));
+    const entries=receipt.entries;
+    const used=new Set((receipt.sections||[]).map(r=>r.source));
+    const info=entries.length
+      ? "До ответа прочитано материалов — "+entries.length+". "+(used.size?"В тексте есть отсылки к "+used.size+" из них.":"Прямых отсылок к материалам в тексте нет.")
+      : m.toolStatus?.search==="unverified"?"Ссылки из прошлого ответа повторно не открывались.":m.toolStatus?.search==="unavailable"?"Проверенных материалов получить не удалось.":"Внешние источники не использовались.";
+    list.append(node("small",info));
+  }else if(cards.length)tools.append(node("strong","Источники"));
   for(const r of cards){
-    const b=node("button","↗ "+(r.title||r.url),e=>go(r.url,e));
+    const entry=modern&&receipt.entries.find(e=>e.url===r.url),id=entry?.id?.slice(1);
+    const b=node("button",entry?"["+id+"] "+(r.title||r.url).replace(/^\d+\.\s*/u,""):"↗ "+(r.title||r.url),e=>go(r.url,e));
     b.className="source120";b.type="button";
-    for(const note of r.notes)b.append(node("small"," · "+note));
+    if(entry){
+      const sections=(receipt.sections||[]).filter(s=>s.source===entry.id).map(s=>s.section);
+      b.append(node("small",tier[entry.tier]||"Тип не определён"));
+      b.append(node("small",sections.length?sections.join(" · ")+" → ["+id+"]":"Без прямой ссылки в тексте"));
+      if(entry.fetched_at)b.append(node("small","Получено "+new Date(entry.fetched_at).toLocaleString()));
+    }else for(const note of r.notes)b.append(node("small"," · "+note));
     b.append(verification120(r));
-    b.title=r.url;tools.append(b)
+    b.title=r.url;list.append(b);
+    if(entry?.excerpt){const fragment=node("details","");fragment.append(node("summary","Прочитанный фрагмент"),node("p",entry.excerpt));list.append(fragment)}
   }
   if(/\bPrague\b|праг[аеуи]/i.test(user)&&/маршрут|мост|парк|площад|посетить|турист|прогул/i.test(m.text)){
    tools.append(node("button","Открыть карту",e=>go("https://www.openstreetmap.org/search?query="+encodeURIComponent("Praha "+(m.text.match(/Карлов мост/i)?.[0]||"")),e)),
@@ -266,6 +296,7 @@ window.Aurora113=(()=>{
     node("button","Озвучить",()=>talking?silent():say(visible,true)));
   if(user)tools.append(node("button","Повторить",()=>{if(!working){$("draft").value=user;$("send").requestSubmit()}}));
   el.append(tools);
+  if(file)el.append(node("small",visible.trim().split("\n").at(-1)));
  }
  function level(audio,wav){
   // Sample the PCM at the actual audio playhead, including pauses and rate changes.

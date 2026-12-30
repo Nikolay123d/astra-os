@@ -12,8 +12,11 @@ internal sealed partial class ChatWindow {
     int browserGeneration;
     bool browserRunning;
     WebView2 media111;
+    CoreWebView2 player121;
+    string playedAddress121,playedToken121;
     string dom111;
     void RevokeBrowsers(){
+        playedToken121=null;
         browserGeneration++;
         if(child113!=null)child113.browserGeneration++;
         if(service!=null&&!service.HasExited)service.StandardInput.WriteLine("{\"op\":\"browser111-revoke\",\"i\":-3}");
@@ -143,9 +146,123 @@ internal sealed partial class ChatWindow {
         }finally{switching=false;}
     }
 
-    async Task<string> Click118(CoreWebView2 core,string action,string arg,int epoch){
+    static string Query121(Uri uri,string name){
+        var matches=uri.Query.TrimStart('?').Split('&').Where(s=>s.StartsWith(name+"=",StringComparison.Ordinal)).ToArray();
+        return matches.Length==1?Uri.UnescapeDataString(matches[0].Substring(name.Length+1).Replace("+"," ")):"";
+    }
+    static string Watch121(string address){
+        if(!Allowed(address)||!AtSite116(address,Known116["YouTube"]))return "";
+        var uri=new Uri(address);
+        string id=Query121(uri,"v");
+        return uri.AbsolutePath=="/watch"&&System.Text.RegularExpressions.Regex.IsMatch(id,@"^[A-Za-z0-9_-]{11}$")?id:"";
+    }
+    static bool PublicLink121(string address){
+        if(!Allowed(address)||address.Length>4096||address.Contains("\\")||address.Any(Char.IsControl))return false;
+        var uri=new Uri(address);
+        return uri.HostNameType==UriHostNameType.Dns&&uri.Host.Contains(".")&&
+            !new[]{".local",".internal",".localhost"}.Any(s=>uri.Host.TrimEnd('.').EndsWith(s,StringComparison.OrdinalIgnoreCase));
+    }
+    static bool Destination121(string address,string target){
+        if(!Allowed(address)||!AtSite116(address,target))return false;
+        var current=new Uri(address);
+        var expected=new Uri(target);
+        if(current.AbsolutePath.TrimEnd('/')!=expected.AbsolutePath.TrimEnd('/'))return false;
+        if(AtSite116(target,Known116["YouTube"])){
+            if(expected.AbsolutePath=="/watch")return Watch121(target)!=""&&Watch121(target)==Watch121(address);
+            if(expected.AbsolutePath=="/results")return Query121(expected,"search_query")!=""&&
+                Query121(current,"search_query")==Query121(expected,"search_query");
+        }
+        return expected.Query==current.Query;
+    }
+    async Task Go121(CoreWebView2 core,string target,int epoch){
+        if(!PublicLink121(target))throw new BrowserError("Эта ссылка недоступна для автоматического перехода.","PERMISSION_REQUIRED");
+        Guard111(epoch);
+        if(page.CoreWebView2!=core||!page.Visible||!requested)throw new BrowserError("Вкладка изменилась.");
+        if(!Destination121(core.Source,target)||new Uri(core.Source).Fragment!=new Uri(target).Fragment){
+            var finish=new TaskCompletionSource<bool>();
+            EventHandler<CoreWebView2NavigationCompletedEventArgs> done=(s,e)=>finish.TrySetResult(e.IsSuccess);
+            core.NavigationCompleted+=done;
+            try{
+                core.Navigate(target);
+                if(await Task.WhenAny(finish.Task,Task.Delay(8500))!=finish.Task)throw new BrowserError("Страница загружается слишком долго. Не подтверждаю переход.");
+                Guard111(epoch);
+                if(!finish.Task.Result||page.CoreWebView2!=core||!Allowed(core.Source))throw new BrowserError("Не удалось загрузить выбранную страницу.");
+            }finally{core.NavigationCompleted-=done;}
+        }
+        var inspected=await Dom111(core,"inspect","",epoch);
+        if(!Destination121(core.Source,target)){
+            var host=new Uri(core.Source).Host;
+            if(host=="consent.youtube.com"||host=="consent.google.com")
+                throw new BrowserError("YouTube запрашивает выбор по cookie. Выбери вариант на странице, затем повтори просьбу.","NEEDS_CLARIFICATION");
+            throw new BrowserError("Адрес изменился при переходе. Проверь открытую страницу вручную.","NEEDS_CLARIFICATION");
+        }
+        if(!(bool)inspected["active"]||!(bool)inspected["ready"])throw new BrowserError("Выбранная вкладка ещё не готова или скрыта.");
+    }
+    async Task<Dictionary<string,object>> WaitPlayer121(CoreWebView2 core,string action,string arg,int epoch){
+        // NOT_READY means that the DOM found no target and performed no action.
+        // A navigation, a physical click, or a call to play() is never repeated.
+        string address=core.Source;
+        int[] delays={0,150,300,550,750,900};
+        for(int i=0;;i++){
+            if(delays[i]>0)await Task.Delay(delays[i]);
+            Guard111(epoch);
+            if(core.Source!=address)throw new BrowserError("Адрес вкладки изменился. Остановилась до запуска.");
+            try{return await Dom111(core,action,arg,epoch);}
+            catch(BrowserError e){
+                if(e.State!="NOT_READY")throw;
+                if(i==delays.Length-1)throw new BrowserError(e.Message);
+            }
+        }
+    }
+    async Task<string> StartPlayer121(CoreWebView2 core,string action,string arg,int epoch){
+        if(action!="play"){
+            if(String.IsNullOrWhiteSpace(arg))throw new BrowserError("Назови видео.","NEEDS_CLARIFICATION");
+            bool youtube=action=="playYouTube";
+            if(youtube)await Go121(core,"https://www.youtube.com/results?search_query="+Uri.EscapeDataString(arg),epoch);
+            string before=core.Source;
+            var match=await WaitPlayer121(core,action,arg,epoch);
+            if(core.Source!=before)throw new BrowserError("Страница изменилась. Выбор видео отменён.");
+            if(match.ContainsKey("link")){
+                var target=(string)match["link"];
+                if(Watch121(target)==""&&(youtube||!AtSite116(target,before)))
+                    throw new BrowserError("Ссылка ведёт на другой сайт. Открой её явно и попроси включить видео на странице.","NEEDS_CLARIFICATION");
+                await Go121(core,target,epoch);
+            }else if(youtube)throw new BrowserError("Не нашла прямую ссылку на выбранное видео YouTube.");
+            else if(!match.ContainsKey("player")||!true.Equals(match["player"])){
+                await Click118(core,action,arg,epoch,match);
+                if(!AtSite116(core.Source,before))throw new BrowserError("Кнопка открыла другой сайт. Проверь страницу вручную.","NEEDS_CLARIFICATION");
+            }
+        }
+        Guard111(epoch);
+        if(!Allowed(core.Source))throw new BrowserError("Открой страницу с видео и повтори просьбу.");
+        Activate();page.Focus();
+        var current=core.Source;
+        string token=Guid.NewGuid().ToString("N");
+        var start=await WaitPlayer121(core,"play",token,epoch);
+        int[] delays={250,300,400,550,750,950};
+        for(int i=0;;i++){
+            await Task.Delay(delays[i]);
+            Guard111(epoch);
+            if(core.Source!=current)throw new BrowserError("Страница изменилась. Воспроизведение не подтверждено.");
+            try{
+                var check=await Dom111(core,"checkplay",start["time"],epoch);
+                if(core.Source!=current)throw new BrowserError("Страница изменилась во время воспроизведения.","NEEDS_CLARIFICATION");
+                player121=core;playedAddress121=current;playedToken121=token;
+                media111=page;
+                return (string)check["message"];
+            }catch(BrowserError e){if(e.State!="FAILED"||i==delays.Length-1)throw;}
+        }
+    }
+    async Task<string> Click118(CoreWebView2 core,string action,string arg,int epoch,Dictionary<string,object> selected=null){
         var before=core.Source;
-        var point=await Dom111(core,action,arg,epoch);
+        var point=selected??await Dom111(core,action,arg,epoch);
+        if(core.Source!=before)throw new BrowserError("Страница изменилась до нажатия.");
+        if(point.ContainsKey("link")){
+            if(Destination121(before,(string)point["link"])&&new Uri(before).Fragment==new Uri((string)point["link"]).Fragment)
+                throw new BrowserError("Эта ссылка уже открыта. Нового перехода не произошло.");
+            await Go121(core,(string)point["link"],epoch);
+            return "Открыла выбранную ссылку и проверила адрес.";
+        }
         object x=point["x"],y=point["y"];
         await Dev111(core,"Input.dispatchMouseEvent",new{type="mouseMoved",x=x,y=y},epoch);
         await Dom111(core,"pointerCheck","",epoch);
@@ -156,18 +273,36 @@ internal sealed partial class ChatWindow {
             Guard111(epoch);
             if(core.Source!=before){
                 if(!Allowed(core.Source))break;
+                if(!AtSite116(core.Source,before))throw new BrowserError("Кнопка открыла другой сайт. Проверь страницу вручную.","NEEDS_CLARIFICATION");
                 if(busy)continue;
+                string destination=core.Source;
                 var info=await Dom111(core,"inspect","",epoch);
-                if((bool)info["active"]&&(bool)info["ready"])return "После нажатия открылась другая страница.";
+                if(core.Source==destination&&(bool)info["active"]&&(bool)info["ready"])return "После нажатия открылась другая страница.";
                 continue;
             }
-            var result=await Dom111(core,"pointerOutcome",delay==600?"last":"",epoch);
+            // NavigationStarting can arrive before SourceChanged. Do not query
+            // a new document for the old isolated world's click marker.
+            if(busy)continue;
+            Dictionary<string,object> result;
+            try{
+                result=await Dom111(core,"pointerOutcome",delay==600?"last":"",epoch);
+            }catch(BrowserError error){
+                if(error.State!="FAILED")throw;
+                Guard111(epoch);
+                if(page.CoreWebView2==core&&(busy||core.Source!=before))continue;
+                throw;
+            }
+            if(busy||core.Source!=before)continue;
             if((bool)result["confirmed"])return (string)result["message"];
         }
+        if(page.CoreWebView2==core&&Allowed(core.Source)&&!AtSite116(core.Source,before))
+            throw new BrowserError("Кнопка открыла другой сайт. Проверь страницу вручную.","NEEDS_CLARIFICATION");
         throw new BrowserError("Не удалось подтвердить результат нажатия. Не повторяю.");
     }
 
     async Task<string> Execute111(string action,string arg,int epoch,bool bing119=false){
+        var priorToken=playedToken121;
+        playedToken121=null;
         if(arg.Length>240)throw new BrowserError("Сократи запрос.");
         if(WindowState==FormWindowState.Minimized){WindowState=FormWindowState.Normal;Activate();}
         if(loading==null)loading=CreatePage();
@@ -232,21 +367,31 @@ internal sealed partial class ChatWindow {
             }finally{core.NavigationCompleted-=done;}
         }
         if(action=="click"||action=="color")return await Click118(core,action,arg,epoch);
-        if(action=="fullscreen"||action=="play"){Activate();page.Focus();}
+        if(action=="play"||action=="playTitle"||action=="playYouTube")return await StartPlayer121(core,action,arg,epoch);
+        var beforeFull=core.Source;
+        if(action=="fullscreen"){
+            if(arg!=""){
+                if(arg!="afterPlay121"||priorToken==null||player121!=core||beforeFull!=playedAddress121)
+                    throw new BrowserError("Вкладка с запущенным видео изменилась. Не разворачиваю другой плеер.","NEEDS_CLARIFICATION");
+                arg=priorToken;
+            }
+            Activate();page.Focus();
+        }
         var result=await Dom111(core,action,arg,epoch);
-        if(action=="play"||action=="fullscreen"||action=="exitfull"){
+        if(action=="fullscreen"||action=="exitfull"){
             for(int i=0;i<4;i++){
                 await Task.Delay(i==0?380:280);
                 try{
-                    result=await Dom111(core,action=="play"?"checkplay":action=="fullscreen"?"checkfull":"checkexit",
-                                        action=="play"?result["time"]:"",epoch);
+                    if(beforeFull!=core.Source)throw new BrowserError("Вкладка изменилась. Режим экрана не подтверждён.","NEEDS_CLARIFICATION");
+                    result=await Dom111(core,action=="fullscreen"?"checkfull":"checkexit",action=="fullscreen"?arg:"",epoch);
+                    if(beforeFull!=core.Source)throw new BrowserError("Страница изменилась. Режим экрана не подтверждён.","NEEDS_CLARIFICATION");
                     break;
                 }catch(BrowserError e){if(e.State!="FAILED"||i==3)throw;}
             }
             if(action=="fullscreen"&&!insideFull)InsideScreen(true);
             if(action=="exitfull"&&insideFull)InsideScreen(false);
         }
-        if(new[]{"play","pause","volume","fullscreen","mute","unmute","louder","softer","exitfull"}.Contains(action))media111=page;
+        if(new[]{"pause","volume","fullscreen","mute","unmute","louder","softer","exitfull"}.Contains(action))media111=page;
         return (string)result["message"];
     }
 }

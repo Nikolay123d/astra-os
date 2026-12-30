@@ -55,3 +55,10 @@
 #messages :is(.source120,.watch119) :is(.verified120,.uncertain120){display:block;font-size:13px;margin-top:4px}
 #chat #messages .tools113 button.source120:is(:hover,:focus-visible){border-color:#68f2e6;background:#0b3652}
 @media(max-height:650px){#chat #conversation112{gap:5px;padding-bottom:3px}#chat #head112{min-height:48px;padding-block:2px}#check119{margin-top:-3px}}
+.research121 {display:grid;grid-template-columns:minmax(0,1fr);flex:1 0 100%;width:100%;gap:7px;overflow-wrap:anywhere;padding-block:9px}
+.research121 .source120 {white-space:normal;height:auto;width:100%;display:flex;flex-flow:row wrap;gap:6px;align-items:center;text-align:left;overflow-wrap:anywhere}
+.research121 .source120 small {flex-basis:100%}
+.research121 details,.document121 {max-width:100%;min-width:0;overflow-wrap:anywhere;padding:6px 0}
+.research121 details {font-size:.87em;color:var(--secondary,#c6deef)}
+.research121 summary,.document121 summary {cursor:pointer;color:#79f4e3}
+.research121 details p {font-size:.96em;line-height:1.55;border-left:2px solid #67e9d8;padding-left:12px}

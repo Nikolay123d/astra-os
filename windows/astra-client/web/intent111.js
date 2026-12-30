@@ -106,6 +106,46 @@ function reorder(raw){
    .replace(/^((?:во?|у) (?:новой вкладке|новій вкладці|адресной строке|адресную строку|адресному рядку|адресний рядок|поле поиска|пол[еі] пошуку)) (найди|знайди|поищи|пошукай|введи|напиши|пропиши|набери|впиши|напечатай|надрукуй) (.+)$/iu,"$2 $1 $3")
 );
 }
+// A title is literal data. A description of the screen alone never clicks.
+// Resolve a deictic imperative before punctuation is split into steps.
+function namedTarget(raw){
+ const context=raw.match(/^(?:(?:ты |ти )?(?:видишь|бачиш)(?: сейчас| зараз)?(?: на экране| на екрані)?(?: [ву] браузер[еі])?|на (?:этой |цій )?(?:странице|сторінці|экране|екрані)(?: [ву] браузер[еі])?(?: есть| є| написано| написана кнопка| написано на кнопке)?)[, :?]+(.{1,165}?)[\s,.:;!?]+(?:и |і |теперь |тогда )?(открой|відкрий|нажми|кликни|натисни|включи|увімкни)(?: на)? (?:его|е[её]|это|него|не[её]|його|її|(?:ту|эту|цю|тую) (?:кнопку|ссылку|посилання)|этот (?:фильм|ролик)|это видео)$/iu);
+ if(!context||/(?:^| )не |(?:^|[\s,])(?:введи|поищи|открой|включи|нажми|перейди|запусти|прими|принять|accept all)(?: |$)/iu.test(context[1]))return raw;
+ const label=context[1].replace(/^(?:(?:вот |там )?(?:этот |это |цей |це )?(?:фильм|фільм|видео|відео|ролик|ссылку|кнопку)(?: с названием| с надписью| з назвою)? )/iu,"").replace(/^[«"“]|[»"”]$/g,"").trim();
+ if(!label||/[«"“»”]/u.test(label))return raw;
+ return (/^(?:включи|увімкни)$/iu.test(context[2])?"Включи вот это ":"Нажми ")+"«"+label+"»";
+}
+function playback(raw,arg){
+ const request=raw.match(/^(?:включи|увімкни|ввімкни|поставь|запусти|воспроизведи|проиграй|відтвори) (.+)$/iu);
+ if(!request||/(?:^| )(?:на паузу|вкладк|в чат|у чат|не надо|не нужно|не включай|не запускай|не відкривай|не вмикай)/iu.test(request[1]))return;
+ let title=request[1].replace(/^(?:мне|мені) /iu,"");
+ const full=/(?:,? (?:и |і )?(?:разверни |зроби )?(?:на|во) (?:весь|повний|полный) (?:экран|екран))$/iu;
+ const youtube=/(?:^на (?:ют[уь]б(?:е|і)?|ютьюб(?:е|і)?|youtube)[, ]+|[, ]+на (?:ют[уь]б(?:е|і)?|ютьюб(?:е|і)?|youtube)$)/iu;
+ const fullscreen=full.test(title);
+ title=title.replace(full,"");
+ const fromYT=youtube.test(title);
+ title=title.replace(youtube,"").trim();
+ const here=/^(?:вот это|вот этот|это|этот|це|цей|оце|на (?:этой |цій )?(?:странице|сторінці)) /iu;
+ const explicit=here.test(title);
+ title=title.replace(here,"");
+ const kind=/^(?:фильм|фільм|видео|відео|ролик|сериал|серіал|трейлер) /iu;
+ const genre=/^(?:(?:лютый|страшный|жуткий|хороший|новый|найстрашніший|страшний|новий) )?(?:фильм ужасов|фільм жахів)$/iu.test(title);
+ const movie=/^(?:фильм|фільм) /iu.test(title);
+ if(!fromYT&&!explicit&&!genre&&!kind.test(title)&&!/^([«"“]).+[»"”]$/u.test(title))return;
+ if(!fromYT&&!explicit&&/^(?:фильм на вечер|фільм на вечір)(?: |$)/iu.test(title))return clarify("Какой фильм включить? Назови заголовок.");
+ // An explicit on-page reference never leaves the tab for an external search.
+ // A movie title without a named provider uses YouTube search, not Google.
+ const useYT=fromYT||(!explicit&&(movie||genre));
+ if(!genre&&(!fromYT||movie||/^.+ [«"“]/u.test(title)))title=title.replace(kind,"");
+ if(!title||/^(?:воспроизведение|видео|відео|ролик|фильм|фільм|фильм на странице|звук|громче|тише)$/iu.test(title))return;
+ if(/(?:https?:|www\.|[\\\/]|(?:^|\s)(?:не|войти|регистрация|подтверди|удали|отправь|введи|нажми|запусти|оплати|скачай|прими|принять|accept|submit|delete|купить)(?:\s|$))/iu.test(title))
+    return unsupported("Для видео назови только его заголовок.");
+ if(useYT&&/(?:^| )(?:на сайте|на киного|на кинокраде?|на kinogo|на kinokrad|на netflix|на нетфликсе)(?: |$)/iu.test(title))
+    return clarify("Открой нужный сайт и скажи «Включи на этой странице», затем назови фильм.");
+ const step=arg(useYT?"playYouTube":"playTitle",title);
+ if(fullscreen&&step.action)step.fullscreen=true;
+ return step;
+}
 function part(input){
  let raw=head(normalize(input)).replace(/^(?:открывай|открыть|откроешь|открои|откройте|открий|відкрий|open) /iu,"Открой ")
    .replace(/^(?:запускай|запустить) /iu,"Запусти ")
@@ -118,6 +158,9 @@ function part(input){
  const where="(?:во?|у) (?:браузер[еі] )?("+names+")";
  const devices=new Set();
  function destination(s){browser=target(s);devices.add(browser);return ""}
+ if(/^(?:включи|увімкни|ввімкни|воспроизведи|запусти) /iu.test(raw)){
+   raw=raw.replace(new RegExp(" "+where+" (?=(?:на|во) (?:весь|повний|полный) (?:экран|екран)$)","iu"),(_,s)=>{destination(s);return " "});
+ }
  raw=head(raw.replace(new RegExp("^"+where+"[,.: ]+","iu"),(_,s)=>destination(s))
    .replace(new RegExp("^(открой(?: (?:новую |нову )?вкладку)?|перейди|переключись|найди|введи|поищи|включи|напиши|пропиши|создай|покажи|выбери|запусти|нажми|обнови|закрой) "+where+"[, ]+","iu"),(_,verb,b)=>{destination(b);return verb+" "})
    .replace(new RegExp("[,. ]+"+where+"$","iu"),(_,s)=>destination(s)));
@@ -150,7 +193,7 @@ function part(input){
    .replace(/^(?:вкладку|вкладці|окно|вікно) (прокрути|пролистай|листай|промотай|прогорни|гортай) /iu,"Страницу $1 ")
    .replace(/^(прокрути|пролистай|листай|промотай) (немного|трохи|чуть|чуть-чуть) (?:страницу|сторінку|вкладку) /iu,"$1 страницу $2 ")
    .replace(/^(?:[ву] |на )(?:этой |текущей |открытой |активной |поточній |відкритій |цій )(?:вкладке|вкладці)[, ]+(?=(?:пролист|прокрут|листай|нажми|кликни|натисни|клікни|скрол|гортай))/iu,"");
- raw=head(raw);
+ raw=head(raw).replace(/^((?:прокрути|пролистай|листай|пролистывай|промотай|скролль|гортай)(?: (?:страницу|сторінку|экран|сайт))?) (?:ещ[её]|ще) (?=(?:немного |чуть |трохи )?(?:выше|ниже|вниз|вверх|нижче|вище|донизу|вгору))/iu,"$1 ");
  raw=raw.replace(/^(опусти|опусти-ка|подними|опусти-но|підніми) (?:(чуть(?:-чуть)?|немного|трохи|чуток) )?(?:эту |цю )?(?:страницу|вкладку|окно|сторінку|вікно)(?: (немного|чуть(?:-чуть)?|трохи|чуток))?$/iu,
    (_,verb,before,after)=>"Прокрути страницу "+(before||after?"немного ":"")+(/^опусти/iu.test(verb)?"вниз":"вверх"));
  const s=raw.toLowerCase().replace(/ё/g,"е");
@@ -160,6 +203,7 @@ function part(input){
  if(/^(?:продолжи|продолжай)$/.test(s))return op("play");
  if(/^(?:открой|запусти) (?:powershell|cmd\.exe|file:|javascript:)/iu.test(s))return unsupported("Это действие оставляю тебе.");
  if(/^(?:включи|запусти|начни|возобнови)$/.test(s))return clarify("Что включить?");
+ if(/^(?:включи|увімкни|ввімкни|воспроизведи|запусти) (?:фильм|видео|ролик|фільм|відео) (?:на|во) (?:весь|полный|повний) (?:экран|екран)$/u.test(s))return {...op("play"),fullscreen:true};
  for(const [action,re] of table)if(re.test(s))return op(action);
  if((m=s.match(/^(?:(?:прокрути|пролистай|листай|пролистывай|гортай|проскроль|проскролль|скролл?|скролль|скроль|прокрутка|прокручуй|промотай|опусти|подними)(?: (?:эту |цю )?(?:страницу|сторінку|сайт|экран|екран))?|(?:страницу|сторінку) (?:прокрути|пролистай|листай))(?: немного| чуть(?:-чуть)?| трохи| чуток)? (вниз|ниже|пониже|нижче|вверх|выше|повыше|вище|вгору|угору|донизу)(?: немного| чуть| трохи)?$/u)))return op(/вниз|ниже|нижче|донизу/.test(m[1])?"down":"up",/немного|чуть|трохи|чуток/.test(s)?"small":"");
  if(/^(?:прокрути|листай|пролистай|скролл?|скролль|проскролль)(?: (?:эту )?(?:страницу|сторінку))?$/iu.test(s))return clarify("Прокрутить страницу вниз или вверх?");
@@ -182,6 +226,8 @@ function part(input){
     if((kind!=="find"&&(sensitive.test(value)||privateUk.test(value)))||kind==="click"&&/подтверд|удалить|отправить|регистрац|sign.?in|submit|checkout|buy|delete/iu.test(value)||/[\x00-\x1f|]/.test(value))return unsupported("Это действие оставляю тебе. Не передавай секреты.");
     return op(kind,value);
  };
+ const video=playback(raw,arg);
+ if(video)return video;
  // Address-bar dictation is different from typing into a form. Never send
  // malformed or local addresses to a public search engine as a fallback.
  function address(value,allowSearch){
@@ -283,7 +329,7 @@ function parse(text){
      const subject=(first?first[2]:last[1]).replace(/[, ]+(?:и|та|і) (?:открой|покажи|выведи|включи|відкрий|увімкни)(?: их| его| ее| её| їх| його)?(?: пожалуйста| будь ласка)?$/iu,"").trim();
      if(!/(?:^|[\s,])(?:не |без |вкладк|нажми|кликни|натисни|перейди|введи|пропиши|напиши|с источниками|з джерелами|пришли|отправь|надішли|проанализируй|проаналізуй)/iu.test(subject)){
        requestedViewer=target(first?first[1]:last[2]);
-       raw="Найди "+subject;
+       raw=(/^(?:включи|увімкни|ввімкни) /iu.test(raw)?"Включи ":"Найди ")+subject;
      }
    }
  }
@@ -310,6 +356,7 @@ function parse(text){
  if(/^(?:открой|перейди|нажми|введи|закрой|запусти|включи|найди)/iu.test(raw)&&/(?:пароль|капч|банковск|подтверди покупку|оплати|войти в аккаунт|javascript:|file:|powershell|cmd\.exe)/iu.test(raw))return unsupported("Это действие оставляю тебе.");
  if(/^(?:найди на странице|запусти поиск|введи текст)$/iu.test(raw))return clarify("Уточни текст.");
  raw=raw.replace(new RegExp("^((?:во?|у) (?:браузер[еі] )?"+names+")[,.:]+ ","iu"),"$1 ");
+ raw=namedTarget(raw);
  const spans=[];
  const masked=raw.replace(/[«“"][^»”"]*[»”"]/gu,s=>"\u0001"+(spans.push(s)-1)+"\u0001");
  const split=/^(?:введи|вставь?|напечатай|надрукуй|напиши) /iu.test(raw)?[raw]:
@@ -338,11 +385,16 @@ function parse(text){
      const blank=steps.pop();step.browser=step.browser||blank.browser;step.action="siteNew";
    }
    if(steps.length&&step.browser&&!steps.at(-1).browser&&["new","next","prev","ordinal","tab"].includes(steps.at(-1).action))steps.at(-1).browser=step.browser;
+   const fullscreen=step.fullscreen;
+   delete step.fullscreen;
    steps.push(step);
+   if(fullscreen)steps.push({action:"fullscreen",arg:"",browser:step.browser});
+   if(steps.length>6)return clarify("Раздели команду на несколько частей.");
  }
  if(requestedViewer){
-   if(steps.length!==1||steps[0].action!=="search"||steps[0].browser&&steps[0].browser!==requestedViewer)return clarifyBrowser();
-   steps[0].browser=requestedViewer;
+   if(!["search","play","playTitle","playYouTube"].includes(steps[0]?.action)||steps.some(step=>step.browser&&step.browser!==requestedViewer)||
+      steps.length>1&&!(steps.length===2&&steps[1].action==="fullscreen"&&steps[0].action!=="search"))return clarifyBrowser();
+   for(const step of steps)step.browser=requestedViewer;
  }
  return {state:"RECOGNIZED",steps};
 }

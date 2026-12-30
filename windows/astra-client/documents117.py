@@ -460,12 +460,15 @@ def _markdown(lines):
     if table:yield "\n".join(table)
 
 
-def _export(home,title,parts,fmt,language,planned=0,filename=""):
+def _export(home,title,parts,fmt,language,planned=0,filename="",*,clean=False):
     _require(language in _TXT and parts,"Добавь текст документа.")
     fmt=_format(fmt)
     title=_text(title,240,True)
     _require(sum(len(p["text"]) for p in parts)<=_LIMIT,"Раздели работу на несколько документов.")
-    lines=list(_lines(title,parts,language,planned))
+    # Keep evidence in the protected chat and draft. A separate export view
+    # prevents technical verification labels leaking into a reader's copy.
+    printed=[dict(p,sources=[]) for p in parts] if clean else parts
+    lines=list(_lines(title,printed,language,planned))
     _require(len(lines)<=30000 and sum(len(row[1]) for row in lines)<=4_000_000,"Слишком много разделов.")
     if fmt=="docx":
         data=_docx(lines,language)
@@ -499,9 +502,9 @@ def _export(home,title,parts,fmt,language,planned=0,filename=""):
                 sources=len({s["url"] for p in parts for s in p["sources"]}))
 
 
-def save_document(home,title,text,sources=(),fmt="docx",language="ru",*,filename=""):
+def save_document(home,title,text,sources=(),fmt="docx",language="ru",*,filename="",clean=False):
     part=dict(title="",text=_text(text),sources=_citations(sources))
-    return _export(home,title,[part],fmt,language,filename=filename)
+    return _export(home,title,[part],fmt,language,filename=filename,clean=clean)
 
 
 def _draft_path(home,identifier):
@@ -622,7 +625,7 @@ def add_chapter(home,draft_id,title,text,sources=()):
         return _status(state)
 
 
-def export_draft(home,draft_id,fmt=None):
+def export_draft(home,draft_id,fmt=None,*,clean=False):
     with _LOCK:
         state=_load(home,draft_id)
-    return _export(home,state["title"],state["parts"],fmt or state["format"],state["language"],len(state["chapters"]))
+    return _export(home,state["title"],state["parts"],fmt or state["format"],state["language"],len(state["chapters"]),clean=clean)

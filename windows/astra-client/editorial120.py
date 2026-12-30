@@ -47,6 +47,8 @@ class Manifest:
         self.search="unused"
         self.export="unused"
         self.checked=None
+        self.records=[]
+        self.links=[]
 
     def record(self,rows,*,fresh=True):
         keys=[]
@@ -67,14 +69,30 @@ class Manifest:
             if self.search=="verified":self.checked=datetime.now(timezone.utc).isoformat(timespec="seconds")
         return [self.rows[k] for k in keys]
 
+    def attach(self,materials):
+        """Freeze only excerpts retrieved for this turn. Never rehydrate old receipts."""
+        import research113
+        allowed={urldefrag(s["url"])[0] for s in self.rows.values() if s.get("verified")}
+        rows=research113.source_records(materials,verified_only=True,limit=12)
+        self.records=[{k:v for k,v in row.items() if k in
+                     ("id","url","title","tier","fetched_at","excerpt","status","verified","source_kind","section")}
+                     for row in rows if urldefrag(row["url"])[0] in allowed]
+        for i,row in enumerate(self.records,1):
+            row.update(id="S"+str(i),excerpt=row["excerpt"][:600],cache_hit=False)
+        if self.search=="verified" and self.rows and not self.records:
+            self.checked=None
+            self.search="unverified"
+        return self.records
+
     def tools(self):
         return {"search":self.search,"export":self.export}
 
     def finish(self,meta):
-        audit(self.client,event="source_manifest",manifest=self.id,version=1,cache_hit=self.hits,
+        audit(self.client,event="source_manifest",manifest=self.id,version=2,cache_hit=self.hits,
               cache_miss=self.misses,search=self.search,export=self.export)
-        meta.update(toolStatus=self.tools(),sourceManifest=dict(version=1,id=self.id,checkedAt=self.checked,
-                   cache_hit=self.hits,cache_miss=self.misses,count=len(self.rows)))
+        meta.update(toolStatus=self.tools(),sourceManifest=dict(version=2,id=self.id,checkedAt=self.checked,
+                   cache_hit=self.hits,cache_miss=self.misses,count=len(self.rows),no_sources=not self.records,
+                   entries=self.records,sections=self.links))
 
 def clean_body(text):
     # All bibliography labels and status markers come from the tool layer.
@@ -82,6 +100,8 @@ def clean_body(text):
                   r"(?:\s+(?:и|та|&|and)\s+(?:проверка|верификация|статус|проверки|перевірка|verification|ссылки))?"
                   r"\s*(?:\([^\n)]{1,55}\))?[:* \t]*$",text)[0].strip()
     text=re.sub(r"(?i)\bстатeless\b","stateless",text)
+    text=re.sub(r"(?i)\\?\[S?(\d{1,4})\\?\]",r"[\1]",text)
+    text=re.sub(r"\[(\d+(?:\s*,\s*\d+)+)\]",lambda m:"".join("["+n.strip()+"]" for n in m[1].split(",")),text)
     return re.sub(r"(?i)\[(?:unverified|verified|требует проверки|не проверено|проверено)\]", "",text).strip()
 
 def invalid(text,topic):
@@ -128,3 +148,59 @@ def criteria(text):
                                 (r"локальн\w* модел","локальная модель",r"локальн\w*|на компьютере")]:
             if re.search(pat,text,re.I):checks.append((name,search))
     return checks
+
+def bindings(text,records,lang="ru"):
+    """Map only explicit inline references. No assignments by keyword or position."""
+    seen=set()
+    result=[]
+    heading="Основний текст" if lang=="uk" else "Основной текст"
+    for line in text.splitlines():
+        m=re.match(r"^\s*#{1,6}\s+(.+)$",line)
+        if m:heading=re.sub(r"\[\d+\]","",m[1]).strip("* ")[:100]
+        for n in re.findall(r"\[(\d{1,4})\]",line):
+            number=int(n)
+            if not 1<=number<=len(records) or (heading,number) in seen:continue
+            seen.add((heading,number))
+            result.append(dict(section=heading,source=records[number-1]["id"],tier=records[number-1]["tier"]))
+    return result[:80]
+
+def integrity(body,refs,language,plan=None):
+    """Detect broken tables, truncated prose, foreign sentences and ungrounded references."""
+    if not body:return "пустой текст"
+    cites=re.findall(r"\[(\d{1,4})\]",body)
+    if any(not 1<=int(n)<=len(refs) for n in cites):return "ссылка на отсутствующую выдержку"
+    if refs and not cites:return "нет привязки тезисов к выдержкам"
+    if re.search(r"\[(?:S\d+|источник\s*\d+|source\s*\d+)\]",body,re.I):return "неверный номер ссылки"
+    if re.search(r"[а-яіїєґ]{3,}[a-z]{3,}|[a-z]{3,}[а-яіїєґ]{3,}",body,re.I):return "смешаны алфавиты в слове"
+    # Allow proper nouns, code, terms and quoted publication titles.
+    prose=re.sub(r"(?s)\x60{3}.*?\x60{3}|\x60[^\x60\n]+\x60|«[^»]+»","",body)
+    if language in ("ru","uk") and re.search(r"(?i)(?:^|[.!?]\s+|\n)(?:the|we|you|this|these|it|in|an|they|there)\s+(?:[a-z,-]+\s+){4}[a-z]+",prose):
+        return "предложение на другом языке"
+    other=r"\b(?:это|которые|для этого|что|использовать|является|позволяет|возможность)\b" if language=="uk" else r"\b(?:для цього|використовувати|цієї|що|дозволяє|можливість|який|перевірка)\b"
+    if len(re.findall(other,prose.lower()))>=2:return "смешаны языки"
+    table=[]
+    for line in [*body.splitlines(),""]:
+        if line.strip().startswith("|") and line.count("|")>=2:
+            row=re.split(r"(?<!\\)\|",line.strip().strip("|"))
+            if any(not x.strip() for x in row) or len(row)<2:return "пустая ячейка"
+            table.append(row)
+        elif table:
+            if (len(table)<3 or len(set(map(len,table)))!=1 or
+                not all(re.fullmatch(r"\s*:?-{3,}:?\s*",c) for c in table[1])):
+                return "нарушена структура таблицы"
+            table=[]
+    if body.count(chr(96)*3)%2 or re.search(r"(?i)(?:[,;:—–]|\s(?:что|когда|или|и|для|потому|щоб|та|який))\s*$",body):
+        return "обрыв текста"
+    if plan:
+        task=plan.get("task","").lower()
+        for ask,need,label in [
+                (r"резюме|кратк\w+ итог",r"резюме|коротко|введени|вступ|главное|итог","резюме"),
+                (r"\b(?:риски|ограничения|ризики|обмеження)\b",r"риск|огранич|ризик|обмеж|безопас|безпек","ограничения"),
+                (r"\b(?:выводы?|висновки)\b",r"вывод|итог|заключ|виснов|рекоменд","вывод")]:
+            if re.search(ask,task) and not re.search(need,body,re.I):return "не найден раздел «"+label+"»"
+    return ""
+
+def reader_body(text):
+    """Source IDs live with the chat's source map, not in an orphaned file."""
+    text=re.sub(r"[^\S\r\n]*(?:\[\d{1,4}\])+(?=\s|[.,!?;:|)]|$)","",text)
+    return re.sub(r"[ \t\u00a0\u202f]+(?=[.,!?;:](?:\s|$))","",text).strip()

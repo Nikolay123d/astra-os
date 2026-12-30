@@ -329,8 +329,8 @@ class Client:
                     sources=lookup.citations(refs)
                     manifest=works117.ed.Manifest(self)
                     sources=manifest.record(sources)
+                    manifest.attach(refs)
                     if not sources:manifest.search="unavailable"
-                    manifest.finish(extra)
                     result=("core",("Выдержки из открытых страниц. Не удалось проверить пересказ модели.\n\n" if evidence and mode!="commands" else "")+summary)
                     if evidence and sources and mode!="commands":
                         prompt=lookup.prompt(text,evidence)
@@ -344,12 +344,15 @@ class Client:
                                 for attempt in range(2):
                                     if self.cancel.is_set():break
                                     if attempt:
-                                        prompt[0]["content"]+=" Перескажи двумя-тремя короткими предложениями только прямо написанное. Каждое предложение опирай на одну выдержку, используй её термины. Без ссылок и нумерации."
+                                        prompt[0]["content"]+=" Перескажи двумя-тремя короткими предложениями только прямо написанное. Каждое предложение опирай на одну выдержку, используй её термины и отметь [N]."
                                     cloud=self.s.answer(works117.chat_prompt(json.dumps(prompt,ensure_ascii=False),text,grounded=True),"client",lambda x:None,self.cancel.is_set,accept=lambda x:lookup.supported(x,evidence))
                                     if cloud and lookup.supported(cloud[1],evidence):
                                         result=cloud
                                         break
                             except Exception:pass
+                    if evidence and result[0]!="core" and len(manifest.records)==len(evidence.splitlines()):
+                        manifest.links=works117.ed.bindings(result[1],manifest.records)
+                    manifest.finish(extra)
             if not result and lookup.wants_sources(text) and not lookup.no_search(text):
                 manifest=works117.ed.Manifest(self)
                 manifest.search="unavailable" if a.get("online") is True else "disabled"
@@ -460,6 +463,10 @@ class Client:
     def handle(self,a):
         op=a["op"]
         if op=="init":return self.describe()
+        if op=="warm-voice118":
+            import voice
+            speech=voice.settings(self.settings)
+            return dict(warm=bool(speech.get("enabled") and voice.prime(speech)))
         if op=="commands":
             with self.lock:
                 if self.active is not None:return dict(error="Сначала останови текущий ответ.")
@@ -543,12 +550,13 @@ class Client:
             if self.local.worker and self.local.worker.is_alive() and not planner112.is_command(a.get("text","")):
                 return dict(error="Модель ещё запускается.")
             return self.chat(a)
-        if op=="warm-voice118":
+        if op=="cancel-voice121":
             import voice
-            return dict(warm=voice.prime(voice.settings(self.settings)))
+            return dict(stopped=voice.cancel())
         if op=="voice":
             import voice
-            return voice.audio(a["line"],voice.settings(self.settings)["speaker"])
+            settings=voice.settings(self.settings)
+            return voice.audio(a["line"],settings["speaker"],rate=settings["rate"])
         if op=="export" and (ROOT/"tools").is_dir():
             from tools.tools import export
             with self.lock,self.memory.lock:return export(self.home)
