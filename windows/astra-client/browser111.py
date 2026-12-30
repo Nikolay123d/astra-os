@@ -92,6 +92,8 @@ class Browser:
         profile.mkdir(exist_ok=True)
         self.seq=0
         self.owned=[]
+        self.allow_startup_tab=name=="chrome"
+        self.first=self.allow_startup_tab
         self.sessions={}
         self.video=""
         self.answers=queue.Queue()
@@ -105,6 +107,13 @@ class Browser:
             st.lpAttributeList={"handle_list":handles}
             args=[str(exe),"--user-data-dir="+str(profile),"--no-first-run","--no-default-browser-check",
                   "--remote-debugging-pipe","--remote-debugging-io-pipes="+",".join(map(str,handles)),"about:blank"]
+            if name=="opera":
+                # Typing in Astra can cover the isolated Opera window. Keep
+                # its active tab responsive while covered. This applies only
+                # to this child process, never to the user's normal browser.
+                # Visibility, exact target and postcondition checks still run.
+                args[-1:-1]=["--disable-features=CalculateNativeWinOcclusion",
+                             "--disable-backgrounding-occluded-windows"]
             self.p=subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
                   startupinfo=st,creationflags=subprocess.CREATE_NO_WINDOW)
         except Exception:
@@ -139,7 +148,17 @@ class Browser:
     def tabs(self):
         data={r["targetId"]:r for r in self.rpc("Target.getTargets")["targetInfos"] if r["type"]=="page" and
             r["url"].startswith(("http://","https://","about:blank")) and not r.get("subtype")}
-        return [data[key] for key in self.owned if key in data]
+        # This pipe belongs exclusively to the browser started with Astra's
+        # own separate user-data-dir. Include user-created pages in that window,
+        # never pages from a personal profile or private browser UI targets.
+        # Opera exposes startup pages that report about:blank before their
+        # private start UI takes over. Never adopt any of those as Astra tabs.
+        if not self.allow_startup_tab:return [data[key] for key in self.owned if key in data]
+        self.owned=[key for key in self.owned if key in data]
+        for key,row in data.items():
+            if key not in self.owned and (self.first or self.owned) and (row["url"]!="about:blank" or (self.first and not self.owned)):
+                self.owned.append(key)
+        return [data[key] for key in self.owned]
 
     def attach(self,target):
         if target not in self.sessions:
@@ -181,18 +200,27 @@ class Browser:
         raise Stop("Не удалось подтвердить результат нажатия. Не повторяю.")
 
     def visible(self,tabs):
+        seen=[]
         for t in tabs:
             sid=self.attach(t["targetId"])
             visibility=self.rpc("Runtime.evaluate",sid,expression="document.visibilityState",returnByValue=True)
-            if visibility["result"].get("value")=="visible":return t
+            if visibility["result"].get("value")=="visible":seen.append(t)
+        if len(seen)==1:return seen[0]
+        if len(seen)>1:raise Stop("Вижу несколько окон. Сверни лишние окна браузера Астры.","NEEDS_CLARIFICATION")
         raise Stop("Покажи нужную вкладку в окне Астры.","NEEDS_CLARIFICATION")
 
-    def activate(self,tid):
+    def activate(self,tid,creating=False):
         self.rpc("Target.activateTarget",targetId=tid)
         sid=self.attach(tid)
-        for _ in range(16):
+        for i in range(45 if creating else 16):
             visibility=self.rpc("Runtime.evaluate",sid,expression="document.visibilityState",returnByValue=True)
             if visibility["result"].get("value")=="visible":return
+            if creating and i in (8,20) and not self.allow_startup_tab and tid in self.owned:
+                # The isolated Opera first-run UI can steal activation once.
+                # Only request focus for this freshly created tab, never for a
+                # foreign target, and always verify visibility before acting.
+                self.rpc("Target.activateTarget",targetId=tid)
+                self.rpc("Page.bringToFront",sid)
             time.sleep(.06)
         raise Stop("Не удалось подтвердить переключение вкладки.")
 
@@ -200,13 +228,16 @@ class Browser:
         before=len(self.tabs())
         tid=self.rpc("Target.createTarget",url="about:blank")["targetId"]
         self.owned.append(tid)
-        self.activate(tid)
+        self.activate(tid,creating=True)
         if len(self.tabs())!=before+1:raise Stop("Не подтвердила новую вкладку.")
         return tid
 
     def run(self,action,arg):
         self.deadline=time.monotonic()+(35 if self.seq==0 else 13)
         tabs=self.tabs()
+        first,self.first=self.first,False
+        # Startup already opens about:blank. Do not accumulate phantom tabs.
+        blank=first and len(tabs)==1 and tabs[0]["url"]=="about:blank"
         destination=None
         if action in ("site","siteNew"):
             destination=SITES.get(arg)
@@ -220,15 +251,14 @@ class Browser:
                 if not any(r["targetId"]==tid and same_site(r["url"],destination) for r in self.tabs()):
                     raise Stop("Вкладка успела измениться.")
                 return "Перешла на вкладку "+arg+"."
-            tid=self.create()
+            tid=tabs[0]["targetId"] if blank else self.create()
             action,arg="navigate",destination
         elif action in ("new","open","searchNew") or (action in ("navigate","search") and not tabs):
             if action=="open" and tabs:
-                try:current=self.visible(tabs)
-                except Stop:current=tabs[0]
+                current=tabs[0] if len(tabs)==1 else self.visible(tabs)
                 self.activate(current["targetId"])
                 return "Открыла выделенное окно браузера."
-            tid=self.create()
+            tid=tabs[0]["targetId"] if blank else self.create()
             if action in ("new","open"):return "Открыла вкладку в выделенном окне."
         else:
             if not tabs:raise Stop("Открой вкладку в выделенном окне Астры.")
@@ -291,8 +321,11 @@ class Browser:
                     frame=self.rpc("Page.getFrameTree",sid)["frameTree"]["frame"]
                     if frame.get("unreachableUrl"):raise Stop("Страница недоступна. Проверь соединение.")
                     if before.get("loaderId")==frame.get("loaderId") and before["url"]==frame["url"]:continue
-                    if action.startswith("search") and parse_qs(urlsplit(frame["url"]).query).get("q")!=[arg]:continue
                     info=self.evaluate(sid,"inspect")
+                    if action.startswith("search") and parse_qs(urlsplit(frame["url"]).query).get("q")!=[arg]:
+                        if info["ready"] and urlsplit(frame["url"]).hostname=="consent.google.com":
+                            raise Stop("Поисковик спрашивает о cookie. Выбери вариант вручную или назови кнопку.","NEEDS_CLARIFICATION")
+                        continue
                     if info["ready"]:
                         if action=="link" and (not info["active"] or not same_site(frame["url"],target)):
                             raise Stop("Ссылка открыла другой сайт. Проверь страницу вручную.","PERMISSION_REQUIRED")
@@ -324,7 +357,10 @@ def action(home,a):
             engine=clients[name]
         text=engine.run(op,arg)
         return dict(state="VERIFIED",message=text)
-    except Stop as e:return dict(state=e.state,message=str(e))
+    except Stop as e:
+        with registry:
+            connected=name in clients and not clients[name].closed and clients[name].p.poll() is None
+        return dict(state=e.state,message=str(e),connected119=connected)
     except queue.Empty:
         return dict(state="FAILED",message="Браузер ещё не ответил. Проверь окно. Команду не повторяю.")
     except (EOFError,OSError,ValueError,KeyError):

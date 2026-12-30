@@ -84,3 +84,11 @@ body:has(#tour112[open],#tourCard112:not([hidden])) #empty{visibility:hidden}
 #accessMessage118:empty{display:none}
 @media(max-height:650px){#consent118{padding-block:20px;gap:12px}}
 @media(max-width:720px){#card:has(#consent118:not([hidden])){grid-template-columns:1fr}#consent118{padding:22px}#consent118:not([hidden])~#intro{display:none}}
+
+#boot119:not([hidden]),#startup119:not([hidden]){display:flex;align-items:center;gap:10px;font-size:15px;color:#dcfffb}
+#boot119{justify-content:center;align-self:center;min-height:180px}
+#boot119[hidden],#startup119[hidden],#consent118[hidden],#home[hidden]{display:none!important}
+#startup119{position:fixed;left:45%;transform:translateX(-50%);bottom:clamp(74px,12vh,114px);z-index:6;pointer-events:none;padding:9px 16px;border:1px solid #78ffeaa0;border-radius:22px;background:#071a39ee;box-shadow:0 0 24px #18dbff38;max-width:51vw}
+#boot119::before,#startup119::before{content:"";flex:none;width:15px;height:15px;border-radius:50%;border:2px solid #56ffe032;border-top-color:#56ffe0;border-left-color:#b995ff;animation:rotate119 .9s linear infinite}
+@keyframes rotate119{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){#boot119::before,#startup119::before{animation:none}}

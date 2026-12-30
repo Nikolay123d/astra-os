@@ -26,7 +26,9 @@ internal sealed partial class ChatWindow {
     void Guard111(int epoch){
         if(!entered||!full||userControl||epoch!=browserGeneration||IsDisposed||
             parent113!=null&&(!Visible||!parent113.entered||!parent113.full||parent113.userControl))
-            throw new BrowserError("Управление остановлено. Верни управление Астре.","CANCELLED");
+            throw userControl||parent113!=null&&parent113.userControl
+                ?new BrowserError("Управление у тебя. Заверши ручной вход или проверку и верни управление Астре.","PERMISSION_REQUIRED")
+                :new BrowserError("Управление остановлено.","CANCELLED");
     }
     async void Browser111(Dictionary<string,object> req){
         object id=req["i"];
@@ -37,7 +39,7 @@ internal sealed partial class ChatWindow {
         int epoch=browserGeneration;
         try{
             Guard111(epoch);
-            message=await Execute111(Convert.ToString(req["action"]),req.ContainsKey("arg")?Convert.ToString(req["arg"]):"",epoch);
+            message=await Execute111(Convert.ToString(req["action"]),req.ContainsKey("arg")?Convert.ToString(req["arg"]):"",epoch,req.ContainsKey("engine119")&&"bing".Equals(req["engine119"]));
             Guard111(epoch);
         }catch(BrowserError e){state=e.State;message=e.Message;}
         catch(Exception){state="FAILED";message="Не удалось подтвердить действие. Проверь вкладку и повтори команду.";}
@@ -165,7 +167,7 @@ internal sealed partial class ChatWindow {
         throw new BrowserError("Не удалось подтвердить результат нажатия. Не повторяю.");
     }
 
-    async Task<string> Execute111(string action,string arg,int epoch){
+    async Task<string> Execute111(string action,string arg,int epoch,bool bing119=false){
         if(arg.Length>240)throw new BrowserError("Сократи запрос.");
         if(WindowState==FormWindowState.Minimized){WindowState=FormWindowState.Normal;Activate();}
         if(loading==null)loading=CreatePage();
@@ -195,7 +197,7 @@ internal sealed partial class ChatWindow {
                 return "Перешла на вкладку "+arg+".";
             }
         }
-        if(action=="search"||action=="searchNew")url="https://www.google.com/search?q="+Uri.EscapeDataString(arg);
+        if(action=="search"||action=="searchNew")url=(bing119?"https://www.bing.com/search?q=":"https://www.google.com/search?q=")+Uri.EscapeDataString(arg);
         else if(action=="navigate")url=arg;
         else if(action=="result"||action=="resultNew"||action=="link")url=(string)(await Dom111(core,action,arg,epoch))["link"];
         if(url!=null&&!Allowed(url))throw new BrowserError("Этот адрес не разрешён.");
@@ -216,8 +218,10 @@ internal sealed partial class ChatWindow {
                 if(!finish.Task.Result||page.CoreWebView2!=core||!Allowed(core.Source))throw new BrowserError("Загрузка страницы не подтверждена.");
                 if(site||action=="link"){
                     if(!AtSite116(core.Source,url)){Handoff();throw new BrowserError("Сайт перенаправил на другую страницу. Проверь её вручную.","PERMISSION_REQUIRED");}
-                    await Dom111(core,"inspect","",epoch);
                 }
+                // A challenge can be returned with HTTP 200 on an ordinary
+                // search URL. Detect that before reporting a verified search.
+                await Dom111(core,"inspect","",epoch);
                 if(action.StartsWith("search")){
                     var query=new Uri(core.Source).Query;
                     if(!query.TrimStart('?').Split('&').Any(s=>s.StartsWith("q=")&&Uri.UnescapeDataString(s.Substring(2).Replace("+"," "))==arg))

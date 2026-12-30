@@ -108,5 +108,162 @@ const AstraVoice=(()=>{
    await say("Привет! Я Астра. Рада тебя слышать.",true);
   };
  }
- return {init,save,issue,parts:speechParts,rate};
+ // Every request owns one text cursor. Only a stable prefix is spoken.
+ // The final answer drains the tail; it does not restart the whole player.
+ function boundary119(text){
+   for(const hit of text.matchAll(/[.?!…]+["»”)]?(?=\s|$)|\n+|[,;:](?=\s)|[—–](?=\s)/gu)){
+     const end=hit.index+hit[0].length,part=text.slice(0,end);
+     if(/^[,;:—–]/u.test(hit[0])&&end<42)continue;
+     if((/^(?:\s*[-#*]?\s*\d{1,3}\.|\s*)$/u.test(part)||/(?:^|\s)(?:[А-ЯІЇЄA-Z]|г|стр|т|и т|напр|рис|см|им|ул)\.$/u.test(part)))continue;
+     if(end===text.length&&/\d\.$/u.test(part))continue;
+     if(end>2)return end;
+   }
+   if(text.length>=145)return Math.max(0,text.lastIndexOf(" ",130));
+   return 0;
+ }
+ let current119=null,sapi119=null;
+ function playbackEvent(value){
+   if(!sapi119)return false;
+   if(value==="1")sapi119.started=true;
+   if(value==="0"&&sapi119.started)sapi119.resolve(true);
+   return true;
+ }
+ function abort119(){
+   current119?.abort();
+   sapi119?.resolve(false);
+ }
+ function live119(){
+   const voice=config.speech;
+   if(!$("voice").checked||window.AstraTour?.active||!voice)return null;
+   let source="",cursor=0,finished=false,aborted=false,busy=false,started=false;
+   let retry=false,heard="",generation=0,playing=false;
+   const queue=[];
+   function release(){
+     if(current119!==stream)return;
+     current119=null;
+     talking=false;
+     if(!working&&!browserBusy111)$("stop").hidden=true;
+     if(!working)work(false);
+   }
+   function reset(){
+     generation++;queue.length=0;busy=false;playing=false;
+     if(current119===stream){
+       if(player){player.pause();player=null}
+       if(sapi119){sapi119.resolve(false);post("speak ")}
+       talking=false;
+     }
+   }
+   function abort(){aborted=true;reset();release()}
+   function prepare(){
+     const item=queue[0];
+     if(item&&!item.request&&voice.speaker!=="windows")item.request=rpc("voice",{line:item.text});
+   }
+   function windows(line){
+     return new Promise(resolve=>{
+       const timer=setTimeout(()=>sapi119?.resolve(false),45000);
+       sapi119={started:false,resolve(ok){clearTimeout(timer);sapi119=null;resolve(ok)}};
+       post("speak "+line);
+     });
+   }
+   async function play(){
+     if(aborted||busy||!queue.length)return;
+     if(!started){
+       if(talking)silent();
+       current119=stream;started=true;
+     }
+     if(current119!==stream)return;
+     busy=true;
+     const id=generation;
+     try{
+       while(id===generation&&queue.length){
+         prepare();
+         const item=queue.shift(),line=item.text;
+         talking=true;
+         if(!playing)txt("phase","Готовлю озвучку");
+         let done;
+         if(voice.speaker==="windows"){
+           done=windows(line);
+         }else{
+           const r=await item.request;
+           if(id!==generation)return;
+           if(!r.wav){issue(r.error||"Проверь установку Silero.");abort();return}
+           player=new Audio("data:audio/wav;base64,"+r.wav);
+           window.Aurora113?.level(player,r.wav);
+           player.preservesPitch=true;
+           player.defaultPlaybackRate=player.playbackRate=rate(line,item.clear,voice.rate);
+           done=new Promise(resolve=>{
+             player.onended=()=>resolve(true);
+             player.onpause=()=>resolve(player?.ended===true);
+             player.onerror=()=>resolve(false);
+           });
+           await player.play();
+           if(id!==generation)return;
+         }
+         playing=true;heard+=(heard?" ":"")+line;
+         globalThis.astraWake?.speech(line);
+         mood("speaking");
+         prepare(); // At most one future phrase in the local synthesizer.
+         const ok=await done;
+         if(id!==generation)return;
+         player=null;playing=false;
+         if(!ok)throw Error();
+       }
+       if(id!==generation)return;
+       busy=false;
+       txt("speechStatus","Готово");
+       if(finished)release();
+       else{talking=false;if(working)mood("thinking")}
+     }catch{
+       if(id===generation){
+         issue("Не удалось воспроизвести звук. Проверь устройство вывода.");
+         abort();
+       }
+     }
+   }
+   function drain(){
+     if(aborted||!$("voice").checked)return;
+     while(cursor<source.length){
+       const rest=source.slice(cursor);
+       let n=boundary119(rest);
+       if(!n){if(!finished)break;n=rest.length}
+       cursor+=n;
+       const line=rest.slice(0,n).trim();
+       if(!line||!/[\p{L}\d]/u.test(line))continue;
+       const plain=line.replace(/https?:\/\/\S+/giu,"ссылка в чате").replace(/[*#_\x60]+/gu," ").replace(/\s+/gu," ").trim();
+       for(const item of speechParts(plain)){
+         if(retry&&heard){
+           if(heard===item.text||heard.startsWith(item.text+" ")){heard=heard.slice(item.text.length).trimStart();continue}
+           if(item.text.startsWith(heard+" "))item.text=item.text.slice(heard.length).trimStart();
+           heard="";
+         }
+         queue.push(item);
+       }
+     }
+     if(playing)prepare();
+     else play();
+   }
+   function feed(delta,restart){
+     if(aborted||finished)return;
+     if(restart){
+       reset();source="";cursor=0;retry=started;
+     }
+     source+=delta;
+     if(!retry)drain();
+   }
+   function finish(answer){
+     if(aborted){if(!working&&!talking)work(false);return true}
+     if(!started)return false;
+     if(source.trim()!==answer.trim()){
+       reset();retry=true;cursor=0;source=answer;
+     }
+     finished=true;
+     drain();
+     if(busy)$("stop").hidden=false;
+     else release();
+     return true;
+   }
+   const stream={feed,finish,abort};
+   return stream;
+ }
+ return {init,save,issue,parts:speechParts,rate,live119,abort119,playbackEvent};
 })();

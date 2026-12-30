@@ -71,6 +71,13 @@ def _connect(address,timeout,source_address=None):
     # Prefer IPv4 on dual-stack Windows networks where the IPv6 route times out.
     # This applies to this client only. Keep the hostname for TLS/SNI validation.
     options=socket.getaddrinfo(*address,type=socket.SOCK_STREAM)
+    # Connect to the checked address itself. No redirects, fresh DNS lookup
+    # or mixed public/private records between validation and the TLS socket.
+    for _,_,_,_,endpoint in options:
+        ip=ipaddress.ip_address(endpoint[0])
+        ip=getattr(ip,"ipv4_mapped",None) or ip
+        if not ip.is_global or ip.is_multicast or ip.is_reserved:
+            raise OSError("Non-public address refused")
     options.sort(key=lambda info:info[0]!=socket.AF_INET)
     deadline=time.monotonic()+timeout
     error=TimeoutError()
@@ -106,7 +113,10 @@ def fetch(url):
                 pause=r.getheader("Retry-After","")
                 _backoff[p.hostname]=time.monotonic()+(int(pause) if pause.isdecimal() else 60)
             if r.status!=200:return ""
-            return r.read(360000).decode("utf-8","replace")
+            # YouTube's ordinary results page puts its public metadata after
+            # the static player styles. Never request media streams here.
+            maximum=2500000 if (p.hostname,p.path)==("www.youtube.com","/results") else 360000
+            return r.read(maximum).decode("utf-8","replace")
     except http.client.HTTPException as e:raise OSError("HTTP error") from e
     finally:conn.close()
 

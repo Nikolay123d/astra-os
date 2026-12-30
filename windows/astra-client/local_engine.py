@@ -184,10 +184,10 @@ class Local:
         except Exception:
             if proc and proc.poll() is None:proc.terminate()
             raise
-    def reply(self,messages,cancel,schema=None):
+    def reply(self,messages,cancel,schema=None,*,max_tokens=384):
         if not self.name or (self.proc and self.proc.poll() is not None):raise RuntimeError()
         compact=messages[0]["content"].startswith("You are ") and "requested language and format" in messages[0]["content"]
-        payload=dict(model=self.name,messages=messages,max_tokens=384,temperature=0 if compact else .35,stream=True)
+        payload=dict(model=self.name,messages=messages,max_tokens=min(1250,max(48,int(max_tokens))),temperature=0 if compact else .35,stream=True)
         if schema:
             payload.update(temperature=0,max_tokens=96,response_format={"type":"json_schema","json_schema":{"name":"skill","strict":True,"schema":schema}})
         if self.proc:
@@ -206,13 +206,15 @@ class Local:
         with build_opener(ProxyHandler({}),NoRedirect()).open(req,timeout=70) as r:
             for line in r:
                 if cancel.is_set():return ""
-                if time.monotonic()-start>110:raise TimeoutError()
+                if time.monotonic()-start>(165 if max_tokens>384 else 110):raise TimeoutError()
                 if not line.startswith(b"data:"):continue
                 line=line[5:].strip()
                 if line==b"[DONE]":break
                 data=json.loads(line)
                 if data.get("usage"):self.last_usage=data["usage"]
                 if data.get("choices"):
+                    if max_tokens>384 and data["choices"][0].get("finish_reason")=="length":
+                        raise ValueError("Модель исчерпала лимит ответа.")
                     token=data["choices"][0]["delta"].get("content")
                     if token:
                         if not out:self.ttft=round((time.monotonic()-start)*1000)

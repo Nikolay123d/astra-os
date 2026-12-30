@@ -88,7 +88,7 @@ _ONES = "|".join(k for k,v in _NUM.items() if v<10)
 _LENGTH = re.compile(
     r"\b(?:(?:объ[её]м\w*|обсяг\w*|длиной|довжиною)\s*)?(?:(?:на|из|із|з|в|до|около|близько)\s+)?"
     r"(?P<count>\d{1,6}(?: \d{3})?|(?:"+_TENS+r") (?:"+_ONES+r")|"+'|'.join(_NUM)+r")\s*(?P<scale>тыс\.?|тысяч\w*|тис\.?|тисяч\w*)?\s*"
-    r"(?P<unit>страниц\w*|сторін\w*|стр|стор|глав\w*|раздел\w*|розділ\w*|слов\w*|слів|слівця)\b\.?",re.I)
+    r"(?P<unit>страниц\w*|сторін\w*|стр|стор|глав(?:а|ы|у|е|і)?|раздел(?:ы|а|ов)?|розділ(?:и|у|ів)?|слов\w*|слів|слівця)\b\.?",re.I)
 
 
 def chat_only(text):
@@ -99,11 +99,30 @@ def chat_only(text):
         r"(?:ответь|отвечай|напиши|пришли|пиши|відповідай|відповідь|выведи|покажи|виведи|лише|только|просто)\s+(?:(?:прямо|сразу|здесь|тут|только|лише|сам текст|текст|мне|мені)\s+){0,3}(?:[ву] чат[еі]?|здесь|тут)|"
         r"(?:только|лише) (?:связный |звичайний )?текст|do not create (?:a )?file|no file)\b",text))
 
+def single_request(text):
+    """Collapse an exact duplicate long paste, retaining paragraph boundaries."""
+    text=text.strip()
+    if len(text)>=300:
+        middle=len(text)//2
+        if text[:middle].rstrip()==text[middle:].lstrip():
+            return text[:middle].rstrip()
+    return text
+
+
+def requested_name(text):
+    # Only a plain basename can be suggested. Reject paths, device names,
+    # compound extensions, leading dots and embedded NTFS stream names.
+    for m in re.finditer(r"(?i)(?:^|[\s«\x60\"“'(])([\w][\w-]{0,54})\.(docx|txt|md)(?=$|[\s,;!?»\x60\"”')]|[.](?:\s|$))",text):
+        if not re.fullmatch(r"(?i)(?:con|nul|prn|aux|com[0-9¹²³]|lpt[0-9¹²³])",m[1]):
+            return m[1]+"."+m[2].lower()
+    return ""
+
+
 def parse_request(text):
     """Return a structured intent or None. A missing size is 0, not an estimate."""
-    if not isinstance(text,str) or not text.strip() or len(text)>12000:
+    if not isinstance(text,str) or not text.strip() or len(text)>32000:
         return None
-    phrase=" ".join(text.replace("’","'").split())
+    phrase=" ".join(single_request(text).replace("’","'").split())
     def has(pattern):
         return re.search(r"\b(?:"+pattern+r")\b",phrase,re.I)
     if chat_only(phrase) or has(r"не\s+(?:"+_CREATE+"|"+_EXPORT+r"|продолжай|продовжуй|добавляй (?:главу|раздел))") or re.match(
@@ -136,6 +155,17 @@ def parse_request(text):
     uk=bool(has(r"українськ\w*|украинск\w*|створи|підготуй|зроби|збережи|проєкт\w*|джерел\w*|сторін\w*|розділ\w*|слів|зві\w*|чернет\w*|продовж\w*|додай|відповідь"))
     kind="md" if has(_MARKDOWN) else "txt" if has(_PLAIN) and not has(r"docx?|word|ворд[аеі]?") else "docx"
     counts=dict(words=0,pages=0,chapters=0)
+    filename=requested_name(phrase)
+    if filename:
+        kind=filename.rsplit(".",1)[1]
+        counts["filename"]=filename
+        phrase=re.sub(re.escape(filename)," ",phrase,count=1,flags=re.I)
+    bounds=re.search(r"(?i)\b(?:от\s+|від\s+)?(\d{1,5})\s*(?:[-–—]|до)\s*(\d{1,5})\s+(?:слов\w*|слів)\b",phrase)
+    ceiling=None
+    if bounds:
+        counts.update(word_min=int(bounds[1]),word_max=int(bounds[2]))
+    elif ceiling:=re.search(r"(?i)\b(?:до|максимум|не более|не більше|не длиннее)\s+(\d{1,5})\s+(?:слов\w*|слів)\b",phrase):
+        counts.update(word_min=0,word_max=int(ceiling[1]))
     def size(match):
         raw=match["count"].lower()
         n=int(raw.replace(" ","")) if raw[0].isdecimal() else sum(_NUM[k] for k in raw.split())
@@ -144,6 +174,12 @@ def parse_request(text):
         counts[key]=n*(1000 if match["scale"] else 1)
         return " "
     topic=_LENGTH.sub(size,phrase)
+    span=bounds or ceiling
+    if span:
+        topic=_LENGTH.sub(" ",phrase[:span.start()]+" "+phrase[span.end():])
+        counts["words"]=counts["word_max"]
+    topic=re.sub(r"(?i)\s+(?:с|со|з|із)\s+(?:(?:проверенн|підтверджен|перевірен|официальн|офіційн|реальн)\w+\s+)?(?:источник(?:ом|ами)|джерелами|выводом|висновком)\b(?:\s+(?:и|та|і)\s+(?:вывод\w*|виснов\w*|заключением))?"," ",topic)
+    topic=re.sub(r"(?i)\s+(?:на|объ[её]мом|обсягом)\s*[.?!]?\s*$","",topic)
     quote=re.search(r'[«“"]([^»”"]+)[»”"]',topic)
     if quote:
         topic=quote[1]
@@ -152,7 +188,7 @@ def parse_request(text):
         topic=re.sub(r"\b(?:со? (?:ссылками на )?(?:перво)?источник(?:ами|и)|на основе источников|"
                      r"і?з посиланнями(?: на джерела)?|і?з джерелами|по главам|за розділами|"
                      r"пожалуйста|будь ласка|на русском(?: языке)?|українською(?: мовою)?|на украинском(?: языке)?)\b"," ",topic,flags=re.I)
-        marker=re.search(r"(?i)\b(?:на тему|по теме|за темою|про|о|об)\s*[:—-]?\s+",topic)
+        marker=re.search(r"(?i)\b(?:на тему|по теме|за темою|тема(?=\s*:)|про|о|об)\s*[:—-]?\s+",topic)
         if marker:
             topic=topic[marker.end():]
         else:
@@ -386,9 +422,16 @@ def _words(text):
 def _markdown(lines):
     # A model cannot supply raw tags, inline images or file/action links. Only
     # the separately validated URL field may generate Markdown link syntax.
+    table=[]
     for kind,line,url,_ in lines:
         if url:line=line.removesuffix(url).rstrip().removesuffix("·").rstrip()
         line=re.sub(r"([\\\[\]<>])",r"\\\1",line)
+        if kind=="Normal" and line.count("|")>=2:
+            table.append(line)
+            continue
+        if table:
+            yield "\n".join(table)
+            table.clear()
         if url:
             yield "["+line+"](<"+url+">)"
         elif kind=="Title":yield "# "+line
@@ -396,9 +439,10 @@ def _markdown(lines):
         elif kind=="Heading2":yield "### "+line
         elif line.startswith("• "):yield "- "+line[2:]
         else:yield line
+    if table:yield "\n".join(table)
 
 
-def _export(home,title,parts,fmt,language,planned=0):
+def _export(home,title,parts,fmt,language,planned=0,filename=""):
     _require(language in _TXT and parts,"Добавь текст документа.")
     fmt=_format(fmt)
     title=_text(title,240,True)
@@ -414,6 +458,9 @@ def _export(home,title,parts,fmt,language,planned=0):
     expected=hashlib.sha256(data).hexdigest()
     part=re.sub(r"[^\w -]"," ",title)
     part=" ".join(part.split())[:55].strip(" -") or "Astra"
+    if filename:
+        _require(filename==requested_name(filename) and filename.endswith("."+fmt),"Проверь имя и формат файла.")
+        part=filename.rsplit(".",1)[0]
     folder=_dir(home)
     path=folder/(part+"-"+secrets.token_hex(8)+"."+fmt)
     with path.open("xb") as f:
@@ -421,14 +468,14 @@ def _export(home,title,parts,fmt,language,planned=0):
         f.flush()
         os.fsync(f.fileno())
     resolve_file(home,path.name,expected)
-    return dict(name=path.name,path=str(path),format=fmt,size=len(data),sha256=expected,
+    return dict(name=path.name,suggested=part+"."+fmt,path=str(path),format=fmt,size=len(data),sha256=expected,
                 words=sum(_words(p["text"]) for p in parts),
                 sources=len({s["url"] for p in parts for s in p["sources"]}))
 
 
-def save_document(home,title,text,sources=(),fmt="docx",language="ru"):
+def save_document(home,title,text,sources=(),fmt="docx",language="ru",*,filename=""):
     part=dict(title="",text=_text(text),sources=_citations(sources))
-    return _export(home,title,[part],fmt,language)
+    return _export(home,title,[part],fmt,language,filename=filename)
 
 
 def _draft_path(home,identifier):

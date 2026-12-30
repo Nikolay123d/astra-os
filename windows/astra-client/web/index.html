@@ -16,7 +16,8 @@
 <div class="brand" data-native="drag"><span id="brandSpark"></span><img src="logo.png" alt=""> ASTRA OS <i></i><small id="status">Запускаю локальный модуль…</small><button data-native="minimize" title="Свернуть"></button><button data-native="maximize" title="Развернуть"></button><button data-native="close" title="Закрыть"></button></div>
 <main id="gate">
 <section id="card">
-<section id="consent118" aria-labelledby="accessTitle118">
+<div id="boot119" role="status">Открываю профиль…</div>
+<section id="consent118" aria-labelledby="accessTitle118" hidden>
 <small class="eyebrow">ПЕРВЫЙ ВХОД</small>
 <h1 id="accessTitle118">Доступ для <em>Астры</em></h1>
 <p>По твоей команде я смогу читать экран, нажимать кнопки, вводить текст и отправлять поисковые запросы в интернет.</p>
@@ -70,7 +71,12 @@
 <button id="models">Модели</button><button id="memory">Память</button><button id="more112">Ещё</button>
 <div id="spacer112"></div><button id="prefs112">Настройки</button></nav>
 <div id="pane112"><article id="conversation112">
-<div id="head112"><span id="headStar"></span><h2 id="title112"></h2><span id="latency"></span><button id="recents112" title="История чатов"></button></div>
+<div id="head112"><span id="headStar"></span>
+<div id="heading119">
+<div id="topic119"><h2 id="title112"></h2><span id="latency"></span></div>
+<div id="aiInfo119" class="hint119"><span aria-hidden="true">ⓘ</span> ИИ может ошибаться <span id="mode119"></span></div>
+</div>
+<button id="recents112" title="История чатов"></button></div>
 <div id="recentBox" hidden><div id="history"></div></div>
 <div id="messages" role="log"></div>
 <form id="send">
@@ -80,6 +86,7 @@
 <button type="button" id="mic" title="Сказать одну команду без приветствия" aria-label="Сказать одну команду без приветствия"></button>
 <button class="primary" id="submit" title="Отправить"></button><button type="button" id="stop" hidden>Стоп</button>
 </form>
+<div id="check119" class="hint119"><span aria-hidden="true">ⓘ</span> Проверяйте важные ответы и файлы.</div>
 </article>
 <section id="plannerView" hidden></section><section id="browserView" hidden></section>
 <section id="toolsView" hidden>

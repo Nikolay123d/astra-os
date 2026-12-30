@@ -61,11 +61,15 @@
    clearTimeout(timer);status.textContent=line;status.hidden=!line;
    if(line)timer=setTimeout(()=>status.hidden=true,5500);
  }
+ function engine119(){
+   try{return localStorage.getItem("astra.engine119")==="bing"?"bing":"google"}catch{return "google"}
+ }
+ function search119(){return engine119()==="bing"?"https://www.bing.com/search?q=":"https://www.google.com/search?q="}
  function endpoint(text){
    const q=text.trim();
    if(!q||q.length>2048)return "";
    const candidate=/^https?:\/\//i.test(q)?q:/^[\p{L}\d.-]+\.[\p{L}]{2,}(?:[\/?#][^\s]*)?$/u.test(q)?"https://"+q:"";
-   if(!candidate)return /^(?:[a-z][\w+-]*:|[\\\/])/i.test(q)?"":"https://www.google.com/search?q="+encodeURIComponent(q);
+   if(!candidate)return /^(?:[a-z][\w+-]*:|[\\\/])/i.test(q)?"":search119()+encodeURIComponent(q);
    try{const u=new URL(candidate);return u.username||u.password||!/^https?:$/.test(u.protocol)?"":u.href}catch{return ""}
  }
  const back=action("back","Назад",e=>manual(e,"back")),forward=action("forward","Вперёд",e=>manual(e,"forward")),reload=action("reload","Обновить страницу",e=>manual(e,"reload"));
@@ -181,6 +185,11 @@
    function option(img,label,fn){const b=node("button","",()=>{d.close();fn()});b.append(svg(img),node("span",label));d.append(b)}
    option("star","Закладки",()=>library(false));option("history","История сайтов",()=>library(true));
    option("browser","Выбор браузера",()=>adapter111.click());
+   const alt=engine119()==="google"?"Bing":"Google";
+   option("search","Поиск через "+(alt==="Bing"?"Google":"Bing")+" · сменить на "+alt,()=>{
+    try{localStorage.setItem("astra.engine119",alt.toLowerCase());hint("Следующий поиск пойдёт через "+alt+".")}
+    catch{hint("Не удалось сохранить выбор поиска.")}
+   });
    if(!separate)option("maximize","Открыть в отдельном окне",()=>post("window113 open"));
    option("chat","В чат",()=>close.click());
  });
@@ -293,6 +302,7 @@
  // Use the packaged wallpaper. The CSS background also works offline.
  stars.remove();
  function open(on=false){
+   if(typeof target111!=="undefined")target111="webview";
    web=true;bar.hidden=false;surface(on);control();drawTabs();
    if(on){url.value=current;AstraNative.bounds()}
    else{url.value="";post("hide");address.focus()}
@@ -309,5 +319,5 @@
    }
    event.preventDefault();
  });
- window.Browser112=Object.freeze({open,close:leave,isDetached:()=>detached,history:()=>library(true),bookmarks:()=>library(false)});
+ window.Browser112=Object.freeze({engine119,open,close:leave,isDetached:()=>detached,history:()=>library(true),bookmarks:()=>library(false)});
 })();

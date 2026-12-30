@@ -164,7 +164,7 @@ internal sealed partial class ChatWindow {
                     if(input.Length<1||input.Length>16000000||
                         BitConverter.ToString(hash.ComputeHash(input)).Replace("-","").ToLowerInvariant()!=match.Groups[1].Value)
                         throw new IOException();
-                    using(var dialog=new SaveFileDialog{Title="Сохранить документ Астры",FileName=file,
+                    using(var dialog=new SaveFileDialog{Title="Сохранить документ Астры",FileName=Regex.Replace(file,@"-[0-9a-f]{16}(?=\.(docx|md|txt)$)",""),
                         AddExtension=true,DefaultExt=ext,Filter=ext.ToUpperInvariant()+"|*."+ext,
                         RestoreDirectory=true,OverwritePrompt=true,CheckPathExists=true}){
                         if(dialog.ShowDialog(this)!=DialogResult.OK)return true;

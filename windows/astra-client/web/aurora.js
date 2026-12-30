@@ -106,7 +106,9 @@ window.Aurora113=(()=>{
     const f=m.file,b=node("button","Сохранить "+f.format.toUpperCase()+" · "+Math.ceil(f.size/1024)+" КБ",e=>{
       if(e.isTrusted)post("save117 "+f.sha256+" "+f.name);
     });
-    b.className="file117";b.title=f.name;tools.append(b);
+    b.className="file117";b.title=f.suggested||f.name;
+    if(f.suggested)b.textContent="Сохранить "+f.suggested+" · "+Math.ceil(f.size/1024)+" КБ";
+    tools.append(b);
   }
   const latest=()=>sessions.find(s=>s.id===sid)?.messages.at(-1);
   function submitDocument(e,phrase){
@@ -137,7 +139,23 @@ window.Aurora113=(()=>{
     }
     el.append(row);
   }
-  for(const r of m.sources||[]){
+  if(m.videos?.length){
+    const cards=node("div","");cards.className="watch119";
+    for(const video of m.videos){
+      if(!video.url||!video.title)continue;
+      const card=node("button","",e=>go(video.url,e));
+      card.type="button";card.title=video.url;
+      const icon=node("span",video.kind==="video"?"▶":"↗");
+      const label=node("span","");label.append(node("strong",video.title));
+      label.append(node("small",[video.source,video.year,video.duration].filter(Boolean).join(" · ")));
+      card.append(icon,label);
+      if(video.rating)card.append(node("b",[video.ratingSource,video.rating].filter(Boolean).join(" ")));
+      if(video.description)card.append(node("small",video.description));
+      cards.append(card);
+    }
+    el.append(cards);
+  }
+  for(const r of m.videos?.length?[]:m.sources||[]){
     const b=node("button","↗ "+r.title,e=>go(r.url,e));
     if(r.note)b.append(node("small"," · "+r.note));
     b.title=r.url;tools.append(b)

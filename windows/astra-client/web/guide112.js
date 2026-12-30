@@ -25,6 +25,7 @@ window.AstraAccess118=(()=>{
    profile={accepted:false,pc:false,internet:false};
    check.checked=false;check.disabled=button.disabled=true;
    if(!update(initial.access118)){
+     $("boot119").hidden=true;
      section.hidden=false;$("home").hidden=true;
      txt("status","Для первого входа подтверди доступ");
      check.disabled=false;check.focus();
@@ -45,7 +46,7 @@ window.AstraAccess118=(()=>{
        };
      });
    }
-   section.hidden=true;$("home").hidden=false;
+   section.hidden=true;$("home").hidden=!!initial.providers;
    sync();place();
  }
  async function set(name,value){

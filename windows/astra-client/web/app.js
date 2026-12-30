@@ -9,8 +9,14 @@ function node(type,text,action){
 function rpc(op,data={},onDelta){
  const i=++number;
  return new Promise(res=>{
-  const alarm=setTimeout(()=>{pending.delete(i);res({error:"Истекло время ожидания."});},op==="browser111"?38000:op==="test"?22000:op==="reminders-due"?10000:125000);
-  pending.set(i,{finish:r=>{clearTimeout(alarm);res(r)},onDelta});
+  const timeout=op==="browser111"?38000:op==="test"?22000:op==="reminders-due"?10000:op==="chat"?600000:125000;
+  let alarm;
+  const renew=()=>{
+   clearTimeout(alarm);
+   alarm=setTimeout(()=>{pending.delete(i);if(op==="chat")rpc("stop");res({error:"Истекло время ожидания."});},timeout);
+  };
+  renew();
+  pending.set(i,{finish:r=>{clearTimeout(alarm);res(r)},onDelta,renew});
   post("rpc "+JSON.stringify({...data,i,op}).replace(/[^\x00-\x7f]/g,c=>"\\u"+c.charCodeAt(0).toString(16).padStart(4,"0")));
  });
 }
@@ -41,13 +47,18 @@ function restSoon(){
 for(const name of ["pointerdown","keydown","visibilitychange"])document.addEventListener(name,restSoon);
 function loadScene112(){
  if(frame.getAttribute("src"))return;
- frame.onload=()=>{actor((talking?"speaking":working?"acting":phase)+" 0");if(working)actor("office sit")};
+ frame.onload=()=>{actor("mode "+headsetMode119);actor((talking?"speaking":working?"acting":phase)+" 0");if(working)actor("office sit")};
  frame.src=frame.dataset.src;
 }
 function actor(s){
  if(!frame.getAttribute("src"))return;
  frame.contentWindow.postMessage(s,location.origin)
 }
+let headsetMode119="off";
+globalThis.addEventListener("astra-mic",e=>{
+ const mode=e.detail.error?"off":e.detail.mode;
+ if(mode!==headsetMode119){headsetMode119=mode;actor("mode "+mode);post("desk-mode "+mode)}
+});
 function mood(name){
  if((name==="thinking"||name==="speaking"||name==="working")&&!window.AstraTour?.active)loadScene112();
  clearTimeout(reactionTimer);
@@ -71,14 +82,25 @@ function work(on){
  }
 }
 let voiceEpoch=0,player=null;
+const startup119=node("div","");
+startup119.id="startup119";startup119.hidden=true;startup119.setAttribute("role","status");
+$("chat").append(startup119);
+const startupJobs119=new Map();
+function loading119(task,label){
+ if(label)startupJobs119.set(task,label);else startupJobs119.delete(task);
+ startup119.textContent=Array.from(startupJobs119.values()).join("  ·  ");
+ startup119.hidden=!startupJobs119.size;
+}
 let warmed118=-Infinity;
 function warmVoice118(){
  if(!active||!config?.speech?.enabled||config.speech.speaker==="windows"||talking||performance.now()-warmed118<90000)return;
  warmed118=performance.now();
- rpc("warm-voice118").catch(()=>{});
+ loading119("voice","Подготовка голоса");
+ rpc("warm-voice118").then(r=>{if(!r.warm)warmed118=performance.now()-75000}).finally(()=>loading119("voice"));
 }
 $("draft").addEventListener("input",warmVoice118);
 function silent(){
+ AstraVoice.abort119?.();
  ++voiceEpoch;talking=false;
  if(player){player.pause();player=null}
  post("speak ");
@@ -131,6 +153,11 @@ host.addEventListener("message",async e=>{
  if(tag==="reply"){
    const msg=JSON.parse(v),entry=pending.get(msg.i);
    if(!entry)return;
+   if(msg.document119){
+     entry.renew?.();
+     if(!stopping)notice(({compress:"Разбираю задание · часть "+msg.part+" из "+msg.parts,sources:"Проверяю источники…",outline:"Составляю план и тезисы…",model:"Модель пишет документ…",review:"Сверяю текст с материалами…",save:"Проверяю файл…"})[msg.document119]||"Готовлю документ…");
+     return;
+   }
    if(msg.searching){if(!stopping){const line="Секундочку, проверяю информацию в интернете.";notice(line);if($("voice").checked)say(line)}return}
    if(typeof msg.delta==="string"){entry.onDelta?.(msg.delta,!!msg.restart);return}
    pending.delete(msg.i);entry.finish(msg);return;
@@ -140,9 +167,9 @@ host.addEventListener("message",async e=>{
   else txt("modelStatus",v==="0"?"Выбор отменён.":v);
   return;
  }
- if(tag==="fatal"){txt("status",v);return}
+ if(tag==="fatal"){txt("status",v);txt("boot119",v);if(active)notice(v);return}
  if(tag==="access"){full=v==="on";permission();if(full)notice("");if(!full){resetBrowser111();if(web)browser(false)}return}
- if(tag==="talking"){talking=v==="1";if(talking)mood("speaking");else if(!working)work(false);return}
+ if(tag==="talking"){if(AstraVoice.playbackEvent?.(v))return;talking=v==="1";if(talking)mood("speaking");else if(!working)work(false);return}
  if(tag==="desk-patrol-click"&&active)listen("patrol");
  if(tag==="listen-tick"&&listening!=="off")listen("poll");
  if(tag==="desk-render")window.spriteStatus=v;
@@ -239,13 +266,20 @@ function updateActive116(){
  $("active").title=localOnly?"Для смены модели открой «Модели ИИ»":"Основной облачный провайдер";
  $("active").setAttribute("aria-label",$("active").title);
  txt("status",modeText());
+ const pick=config.providers?.[$("active").value]?.[0];
+ const current=config.mode==="local"?["Локально",config.localName]:
+   config.mode==="hybrid"?["Гибридный режим",config.localName,pick]:
+   config.mode==="cloud"?["Облако",pick]:[modeText()];
+ txt("mode119","· "+current.filter(Boolean).join(" · "));
+ $("aiInfo119").title="Текущий режим · "+current.filter(Boolean).join(" · ")+". Модель, которая подготовила ответ, указана под ним.";
 }
 function reveal(){
  if(!window.AstraAccess118.ready)return;
+ $("boot119").hidden=true;
  post("access resume");
  if($("modelDialog").open)$("modelDialog").close();
  $("gate").hidden=true;$("chat").hidden=false;active=true;place();render();
- setTimeout(warmVoice118,450);
+ setTimeout(warmVoice118,30);
  updateActive116();
  restSoon();
  pollReminders();
@@ -307,7 +341,7 @@ function render(){
  }));
  if(!sessions.length)$("history").append(node("small","Здесь появятся ваши чаты"));
  window.Shell112?.title(row);
- const area=$("messages");area.replaceChildren();txt("latency","");
+ const area=$("messages");area.replaceChildren();txt("latency","");$("latency").title="";
  if(!row){
    const empty=node("div","");empty.id="empty";
    window.Shell112?.welcome(empty);area.append(empty);
@@ -320,7 +354,7 @@ function message(m){
  const latestDraft118=sessions.find(r=>r.id===sid)?.messages?.at(-1);
  window.Aurora113.format(el,m.draft && (latestDraft118!==m || !m.file || m.failedDocument) ? {...m,remaining:0}:m);
  if(m.model)window.Shell112?.illustrate(el,m);
- if(m.model){const label=m.model+" · "+(m.ms/1000).toFixed(2)+" с";el.append(node("small",label));txt("latency",label)}
+ if(m.model){const label=m.model+" · "+(m.ms/1000).toFixed(2)+" с";el.append(node("small",label));txt("latency",label);$("latency").title="Последний ответ · "+label}
  const area=$("messages");area.append(el);area.scrollTop=area.scrollHeight;
 }
 $("new").onclick=()=>{if(!working){sid="";render();notice("");$("draft").focus()}};
@@ -514,7 +548,7 @@ function routeBrowser111(text){
      // Only transient read-only lookups may repeat. Never replay a navigation or a click.
      do{
        item.attempts++;
-       result=await rpc("browser111",{browser:browserId,action:step.action==="type"&&step.searchField?"typeSearch":step.action,arg:step.arg||""});
+       result=await rpc("browser111",{browser:browserId,engine119:browserId==="webview"?window.Browser112?.engine119?.():"",action:step.action==="type"&&step.searchField?"typeSearch":step.action,arg:step.arg||""});
        if(token!==epoch111||!full||!$("resume").hidden)break;
        if(result.state!=="FAILED"||!["find","findField"].includes(step.action)||item.attempts>=2||performance.now()-began>2400)break;
        await new Promise(resolve=>setTimeout(resolve,230));
@@ -522,6 +556,9 @@ function routeBrowser111(text){
      item.ms=Math.round(performance.now()-began);item.state=result.state||"FAILED";
      if(token!==epoch111)return;
      if(result.state!=="VERIFIED"){
+        // A consent dialog can interrupt navigation. Keep the next explicit
+        // click on that browser, without ever replaying the previous action.
+        if(result.connected119||browserId==="webview")target111=browserId;
         if(result.error)post("browser-cancel");
         adapter111.textContent=adapters111[browserId]+" · проверь окно";
         break;
@@ -613,10 +650,11 @@ function local(text,skill=""){
  else{react("working",3200);post(command)}
  return true;
 }
-$("stop").onclick=()=>{if(browserBusy111){routeBrowser111("Стоп");if(!working)$("stop").hidden=true;return}stopping=true;post("speak ");rpc("stop");notice("Останавливаю…")};
+$("stop").onclick=()=>{if(browserBusy111){routeBrowser111("Стоп");if(!working)$("stop").hidden=true;return}silent();if(!working)return;stopping=true;rpc("stop");notice("Останавливаю…")};
 $("draft").onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();$("send").requestSubmit()}};
 $("send").onsubmit=async e=>{
  e.preventDefault();let text=$("draft").value.trim();if(!text||!active||!$("gate").hidden||$("profileDialog").open)return;
+ if(text.length>32000&&Array.from(text).length>32000){notice("Раздели запрос на части до 32 000 символов. Текст сохранён в поле ввода.");return}
  if(globalThis.AstraTour?.handle(text)){$("draft").value="";return}
  if(!working&&!connecting&&!browserBusy111)text=Clarify117.resolve(text);
  if(!text){$("draft").value="";return}
@@ -624,15 +662,20 @@ $("send").onsubmit=async e=>{
  const information=Clarify117.info(text);
  if(!information&&(window.Aurora113?.route(text)||window.AstraNative?.route(text)||routeBrowser111(text))){$("draft").value="";return}
  if(working||connecting||$("modelDialog").open)return;
+ if(startupJobs119.has("model")&&config.mode==="commands"){
+  notice("Модель запускается. Оставила текст в поле ввода. Команды браузера уже работают.");return;
+ }
  $("draft").value="";notice("");if(!information&&local(text))return;
  working=true;stopping=false;deferredMood="";silent();work(true);warmVoice118();
  $("submit").hidden=true;$("stop").hidden=false;$("active").disabled=true;
  $("empty")?.remove();message({role:"user",text});notice("Готовлю ответ…");
  const area=$("messages");
+ const live=AstraVoice.live119?.();
  let partial=null;
  const r=await rpc("chat",{text,sid,online:window.astraInternetAllowed?.()===true},(delta,restart)=>{
    if(stopping)return;
    if(restart){partial?.remove();partial=null;notice("Проверяю другой вариант…")}
+   live?.feed(delta,restart);
    if(!delta)return;
    const follow=area.scrollHeight-area.scrollTop-area.clientHeight<48;
    if(!partial){
@@ -643,6 +686,7 @@ $("send").onsubmit=async e=>{
    if(follow)area.scrollTop=area.scrollHeight;
  });
  partial?.remove();
+ if(stopping||r.skill||r.error||!r.session?.messages?.length)live?.abort();
  working=false;$("submit").hidden=false;$("stop").hidden=true;$("active").disabled=config.mode==="local";
  if(stopping){work(false);notice("Остановила ответ.");if(!$("draft").value)$("draft").value=text;render();return}
  if(r.skill&&!r.error){work(false);runSkill(r.skill);return}
@@ -650,6 +694,7 @@ $("send").onsubmit=async e=>{
  sid=r.session.id;sessions=[r.session,...sessions.filter(s=>s.id!==sid)];render();notice("");
  deferredMood=["playful","surprised","happy"].includes(r.emotion)?r.emotion:/шутк|анекдот|рассмеши|joke/i.test(text)?"playful":"happy";
  const reply=r.session.messages.at(-1);
+ if(live?.finish(reply.speech||reply.text))return;
  if($("voice").checked)say(reply.speech||reply.text);else work(false);
 };
 function modal(title){txt("modalTitle",title);$("inside").replaceChildren();$("modal").showModal();return $("inside")}
@@ -973,7 +1018,42 @@ function useProfile(r){
  if(!active)sid=sessions[0]?.id||"";
  reveal();
 }
+// Restore the model in the background without opening the picker or closing
+// a tab, replacing a draft, or replaying onboarding when the connection finishes.
+async function resumeLocal119(hybrid){
+ await commandsOnly();
+ if(!active)return;
+ const initial=config;
+ const saved=hybrid&&config.access118.internet?order.filter(p=>config.states[p]==="Сохранён"):[];
+ loading119("model","Запуск локальной модели");
+ const checking=Promise.all(saved.map(test));
+ try{
+  let r=await rpc("connect-model",{id:"saved",resume119:true});
+  for(;;){
+   if(r.error||!["ready","starting","checking","downloading"].includes(r.progress?.state)){
+    notice(r.error||r.progress?.message||"Модель недоступна. Выбери другую в разделе «Модели».");return;
+   }
+   if(r.progress.state==="ready"&&r.entered&&r.sessions)break;
+   await new Promise(resolve=>setTimeout(resolve,240));
+   r=await rpc("local-status");
+  }
+  localReady=true;
+  if(config!==initial||pendingKeys.size)return;
+  loading119("model",saved.length?"Проверка облачного резерва":"");
+  await checking;
+  if(config!==initial||pendingKeys.size)return;
+  if(saved.some(p=>config.states[p]==="OK")&&config.access118.internet){
+   const h=await rpc("mode",{mode:"hybrid"});
+   if(h.entered&&!h.error)r=h;
+  }
+  config=r;progress=r.progress;updateActive116();
+  $("active").hidden=config.mode==="local";$("modelChoice112").hidden=!$("active").hidden;
+  $("modelChoice112").firstElementChild.textContent=config.localName||"Локально";
+  if(hybrid&&config.mode!=="hybrid")notice("Работаю локально. Облачный резерв не подключён.");
+ }finally{loading119("model")}
+}
 async function startModel(id){
+ if(startupJobs119.has("model"))return notice("Дождись запуска модели.");
  if(connecting||working)return;
  showModels(false);
  ++listVersion;
@@ -995,6 +1075,7 @@ async function startModel(id){
  if(!$("modelList").children.length)refreshModels();
 }
 async function changeMode(mode){
+ if(startupJobs119.has("model"))return notice("Дождись запуска модели.");
  if(connecting||working)return;
  if(mode==="local"&&!localReady){
   if(config.savedModel)return startModel("saved");
@@ -1042,9 +1123,10 @@ $("acceptHybrid").onclick=()=>{consentView(false);changeMode("hybrid")};
 (async()=>{
  if(document.readyState==="loading"||!window.Shell112)await new Promise(r=>document.addEventListener("DOMContentLoaded",r,{once:true}));
  place();config=await rpc("init");
- if(config.error)return txt("status",config.error);
+ if(config.error)return txt("boot119",config.error);
  if(!config.access118?.accepted)loadScene112();
  await window.AstraAccess118.ensure(config);
+ $("boot119").hidden=false;$("home").hidden=true;
  AstraVoice.init();
  $("onlyCommands").disabled=false;
  order=config.order.slice();
@@ -1061,17 +1143,15 @@ $("acceptHybrid").onclick=()=>{consentView(false);changeMode("hybrid")};
  busyModels(false);
  if(progress.state==="paused")txt("downloadLocalLabel","Продолжить загрузку");
  if((config.mode==="local"||config.mode==="hybrid")&&config.savedModel){
-  const hybrid=config.mode==="hybrid";
-  await startModel("saved");
-  if(hybrid&&localReady)notice("Сейчас отвечаю локально. Чтобы использовать облачный резерв, выбери «Модели ИИ» → «Гибридный».");
+  await resumeLocal119(config.mode==="hybrid");
  }else if(config.mode==="cloud"){
   const saved=order.filter(p=>config.states[p]==="Сохранён");
   if(saved.length){
    // The WebView and local skills are usable even if an endpoint is taking 18s.
    await commandsOnly();
    const initial=config;
-   notice("Проверяю подключение к облаку. Команды уже доступны.");
-   await Promise.all(saved.map(test));
+   loading119("model","Проверка облачной модели");
+   try{await Promise.all(saved.map(test))}finally{loading119("model")}
    if(config!==initial||config.mode!=="commands"||!$("gate").hidden||$("modelDialog").open||connecting||pendingKeys.size)return;
    if(saved.some(n=>config.states[n]==="OK")){
     if(working)return notice("Облако готово. Переключиться можно в разделе «Модели».");
@@ -1085,5 +1165,6 @@ $("acceptHybrid").onclick=()=>{consentView(false);changeMode("hybrid")};
    }else notice("Облако недоступно. Команды работают. Модель можно выбрать в разделе «Модели».");
   }
  }
- if(!active&&!config.savedModel&&config.mode!=="cloud")await commandsOnly();
+ if(!active)await commandsOnly();
+ if(!active)txt("boot119","Не удалось открыть профиль. Перезапусти приложение.");
 })();
