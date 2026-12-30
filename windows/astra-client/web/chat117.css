@@ -32,5 +32,26 @@
 #chat .hint119{display:flex;align-items:center;gap:5px;flex-shrink:0;white-space:nowrap;font-size:clamp(12px,.92vw,14px);line-height:1.32;color:#b1c9db}
 #chat .hint119>[aria-hidden]{font-family:"Segoe UI Symbol",sans-serif;font-size:1.1em;color:#7ce6dd}
 #mode119{color:#9edfdc}
-#chat #check119{align-self:center;max-width:100%;margin-top:-4px;justify-content:center;border-radius:9px;padding-inline:8px;color:#c3d6e8;background:#06153099}
+#chat #check119{align-self:center;max-width:100%;margin-top:-4px;justify-content:center;border-radius:9px;padding-inline:8px;color:#d5e5f4;background:#061530ed;white-space:normal;text-align:center;overflow-wrap:anywhere}
+#chat #head112,#chat #check119,#chat #send{position:relative;flex-shrink:0;z-index:1}
+#chat #head112{min-width:0}
+#chat #aiInfo119{min-width:0;line-height:1.4}
+#chat #aiInfo119>[aria-hidden],#chat #check119>[aria-hidden]{flex-shrink:0}
+#chat #messages .scrollTable120{margin:.65em 0;overflow:auto;max-width:100%;border:1px solid #78d8ea65;border-radius:11px;background:#05182d;overscroll-behavior-inline:contain}
+#chat #messages .scrollTable120:focus-visible{outline:2px solid #68f2e6;outline-offset:2px}
+#chat #messages .scrollTable120 table{display:table;width:100%;border-collapse:collapse;white-space:normal;font-size:.92em;line-height:1.35}
+#chat #messages .scrollTable120 :is(th,td){min-width:8em;vertical-align:top;padding:9px 12px;overflow-wrap:anywhere}
+#chat #messages .scrollTable120 th{background:#113854;color:#bcfff5}
+#chat #messages .scrollTable120 tr:nth-child(even) td{background:#142843}
+#messages .toolInfo120{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 5px;line-height:1.35;font-size:13px;white-space:normal}
+#messages .toolInfo120>span{display:inline-block;border:1px solid currentColor;border-radius:10px;padding:3px 8px;max-width:100%;overflow-wrap:anywhere;background:#071934}
+#messages .verified120{color:#8df2d9}
+#messages .uncertain120{color:#ffcf8e}
+#messages .idle120{color:#afc7dc}
+#messages .manifest120{color:#c6caff}
+#messages .tools113>strong{display:block;flex-basis:100%;font-size:15px;margin-top:3px}
+#chat #messages .tools113 button.source120{display:block;flex:0 0 100%;min-width:0;text-align:left;white-space:normal;line-height:1.4;background:#092740;padding:9px 12px;font-size:15px;border-color:#5cc7ce66}
+#messages .source120 small{display:inline;color:#bed3eb;line-height:inherit}
+#messages :is(.source120,.watch119) :is(.verified120,.uncertain120){display:block;font-size:13px;margin-top:4px}
+#chat #messages .tools113 button.source120:is(:hover,:focus-visible){border-color:#68f2e6;background:#0b3652}
 @media(max-height:650px){#chat #conversation112{gap:5px;padding-bottom:3px}#chat #head112{min-height:48px;padding-block:2px}#check119{margin-top:-3px}}

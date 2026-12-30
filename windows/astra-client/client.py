@@ -291,8 +291,13 @@ class Client:
             mode=self.mode
         t=time.monotonic()
         try:
+            docspec=works117.docs.parse_request(text)
+            article=bool(docspec or works117.ed.is_mcp(text) and re.search(
+                r"(?i)что такое|объясни|чем отличается|поясни|ответь",text))
             with self.lock:
-                if planner112.is_command(text):
+                if article:
+                    recollection=step=None
+                elif planner112.is_command(text):
                     recollection=None
                     reminder=self.planner(dict(action="quick",text=text))
                     if "saved" in reminder:
@@ -308,7 +313,7 @@ class Client:
             extra={}
             if not result:
                 try:
-                    work=self.media119(a,mode) or works117.produce(self,a,turns,mode)
+                    work=(None if article else self.media119(a,mode)) or works117.produce(self,dict(a,routeChat120=True),turns,mode)
                 except (ValueError,OSError,KeyError,TypeError):
                     return dict(error="Не удалось проверить материалы или записать файл. Проверь тему и место на диске.")
                 if self.cancel.is_set():return dict(error="Остановлено")
@@ -322,6 +327,10 @@ class Client:
                 if inquiry:
                     summary,refs,evidence=inquiry
                     sources=lookup.citations(refs)
+                    manifest=works117.ed.Manifest(self)
+                    sources=manifest.record(sources)
+                    if not sources:manifest.search="unavailable"
+                    manifest.finish(extra)
                     result=("core",("Выдержки из открытых страниц. Не удалось проверить пересказ модели.\n\n" if evidence and mode!="commands" else "")+summary)
                     if evidence and sources and mode!="commands":
                         prompt=lookup.prompt(text,evidence)
@@ -341,6 +350,12 @@ class Client:
                                         result=cloud
                                         break
                             except Exception:pass
+            if not result and lookup.wants_sources(text) and not lookup.no_search(text):
+                manifest=works117.ed.Manifest(self)
+                manifest.search="unavailable" if a.get("online") is True else "disabled"
+                manifest.finish(extra)
+                result=("core","Поиск недоступен. Свежих подтверждений нет. Подготовить текст без проверки источников?" if a.get("online") is True else
+                        "Для проверки источников разреши интернет в настройках. В сеть ничего не отправлено.")
             if not result and mode=="commands":
                 return dict(error="Сейчас доступны локальные команды. Для беседы выбери модель в разделе «Модели ИИ».")
             if not result and mode in ("local","hybrid"):
@@ -368,7 +383,7 @@ class Client:
                 finally:self.local.on_delta=None
             if not result and mode in ("cloud","hybrid") and not self.cancel.is_set() and self.order():
                 public=[r for r in turns if not r.get("private",False) and not r.get("memoryHidden") and not r.get("file") and not r.get("draft") and not lookup.privacy_rule(r["text"])]
-                prompt=preferences.instructions(self.settings,False)+"\nОтветь на последний вопрос.\n"+json.dumps(
+                prompt=preferences.instructions(self.settings,False)+"\nОтветь на последний вопрос. У тебя нет результата поиска или экспорта. Не утверждай, что проверила ссылки или сохранила файл.\n"+json.dumps(
                     [[r["role"],core.recall119(r["text"],text,1350)] for r in public[-6:]]+[["user",text]],ensure_ascii=False)
                 stream={"on_delta":partial119} if self.stream else {}
                 result=self.s.answer(works117.chat_prompt(prompt,text),"client",lambda x:None,self.cancel.is_set,accept=lambda answer:bool(answer.strip()),**stream)

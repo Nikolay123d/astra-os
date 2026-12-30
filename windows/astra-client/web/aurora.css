@@ -40,8 +40,15 @@ body:has(#chat.live112) #portrait112{visibility:hidden!important;display:none!im
 #look113 label{display:flex;align-items:center;gap:12px;justify-content:space-between;color:#e5f7ff}#look113 input[type=range]{width:46%;accent-color:var(--ice)}
 #look113 input[type=checkbox]{accent-color:#58ffdd;width:21px;height:21px}#look113 .row{flex-wrap:wrap}
 #appearance113{font-size:clamp(12px,1.24vw,18px)}
-body[data-theme=aurora] dialog{background:linear-gradient(160deg,#051d43dc,#10184cde);border-color:#9adbff;backdrop-filter:blur(16px);box-shadow:inset 0 0 calc(20px * var(--aura)) #7fcbff38,0 0 calc(33px * var(--aura)) #677aff8a}
-body[data-theme=aurora] dialog::backdrop{background:#020c200d}
+/* A native modal occupies the top layer. The panel must also stay opaque
+   with blur disabled, or when an animated avatar is behind the dialog. */
+body dialog[open]{z-index:6100;isolation:isolate;overflow:auto;overscroll-behavior:contain}
+body[data-theme=aurora] dialog[open]{background:linear-gradient(160deg,#071d3f,#111936) #071831;border-color:#9adbff;box-shadow:inset 0 0 calc(20px * var(--aura)) #7fcbff38,0 0 calc(33px * var(--aura)) #677aff8a}
+body dialog[open]::backdrop,body #tour112[open]::backdrop{background:#010719bd}
+/* Keep the modal fully opaque. Feather the shade only over the portrait rail. */
+@media(min-width:900px){body[data-theme=aurora] dialog[open]::backdrop{mask-image:linear-gradient(to right,#000 72%,#0007 80%,#0007)}}
+body #tour112[open],body #tourCard112:not([hidden]){background-color:#07152f}
+body:has(dialog[open]) #clarify117{visibility:hidden}
 body[data-theme=aurora] #pane112 :is(.machine112,.record112,.plCard,#traits112,#security){background-color:rgba(4,19,51,var(--glass))}
 body.noMotion113 *,body.noMotion113 *:before,body.noMotion113 *:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
 body.eco113 *,body.eco113 *:before,body.eco113 *:after{backdrop-filter:none!important;filter:none!important;box-shadow:none!important}

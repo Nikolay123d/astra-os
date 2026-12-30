@@ -137,6 +137,11 @@ def parse_request(text):
         action="status"
     elif portion and explicit_part and has(r"продолжи|продолжай|продовжуй|продовж|допиши|добавь|додай|напиши следующ\w*|напиши наступн\w*") and not has(r"создай|сделай|подготовь|собери|створи|зроби|підготуй"):
         action="append"
+    elif (doc or fmt) and has(_CREATE) and exp and not has(r"(?:предыдущ\w*|последн\w*|этот|попередн\w*|цю) (?:ответ\w*|відповід\w*)|сохрани это|оформи это") and (
+            re.search(r"(?i)(?:^|\s)1[.)]\s+.+?\s2[.)]\s",phrase)
+            or has(r"напиши|придумай|объясни|сгенерируй|склади|підготуй|зроби|придумай")
+            and has(r"на тему|по теме|про|о|об|о том|написать|задани\w*")):
+        action="create"
     elif (exp and (doc or fmt or has(r"ответ|відповідь|черновик|чернетку|результат"))) or (
             (doc or fmt) and has(_CREATE) and has(r"из (?:этого|предыдущего|последнего) ответа|"
                 r"(?:последний|этот|предыдущий) ответ|(?:з|із) (?:цієї|попередньої) відповіді|цю відповідь|сохрани это|оформи это")):
@@ -180,7 +185,8 @@ def parse_request(text):
         counts["words"]=counts["word_max"]
     topic=re.sub(r"(?i)\s+(?:с|со|з|із)\s+(?:(?:проверенн|підтверджен|перевірен|официальн|офіційн|реальн)\w+\s+)?(?:источник(?:ом|ами)|джерелами|выводом|висновком)\b(?:\s+(?:и|та|і)\s+(?:вывод\w*|виснов\w*|заключением))?"," ",topic)
     topic=re.sub(r"(?i)\s+(?:на|объ[её]мом|обсягом)\s*[.?!]?\s*$","",topic)
-    quote=re.search(r'[«“"]([^»”"]+)[»”"]',topic)
+    quote=next((m for m in re.finditer(r'[«“"]([^»”"]+)[»”"]',topic)
+                if not re.fullmatch(r"(?i)(?:источники|джерела|ссылки|sources|источники и проверка|резюме|введение|выводы?|безопасность|что нужно проверить вручную|нет данных|требует проверки)",m[1].strip())),None)
     if quote:
         topic=quote[1]
     else:
@@ -202,6 +208,9 @@ def parse_request(text):
     if action=="status" or (action=="append" and not quote and not re.search(r"(?i)\b(?:на тему|про|о|об)\b",phrase)) or (
             action=="export" and has(r"ответ\w*|відповід\w*|этот|це|это|результат\w*")):
         topic=""
+    if action=="create" and not quote:
+        focus=re.search(r'(?i)\b(?:что такое|що таке|как работает|тема\s*:)\s*([^?!;:\n]{2,130}?)(?=\s+(?:и чем|та чим|[2-9][.)])|[.?!;:]|$)',phrase)
+        if focus:topic=focus[1].strip(" «»")
     return dict(action=action,topic=topic,format=kind,language="uk" if uk else "ru",**counts)
 
 
@@ -221,6 +230,9 @@ def _citations(sources):
             if not re.fullmatch(r"(?:[a-z0-9-]+\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]+)",domain) or domain.endswith((".local",".internal",".localhost",".lan",".home",".invalid")):
                 continue
             ref={"title":_text(row.get("title") or domain,400,True),"url":_text(url,2048)}
+            if "verified" in row or "status" in row:
+                ref["verified"]=row.get("verified") is True and row.get("status","verified")=="verified" and row.get("source_kind")!="snippet"
+                ref["status"]="verified" if ref["verified"] else "unverified"
             if row.get("note"):
                 ref["note"]=_text(row["note"],200,True)
         except (ValueError,UnicodeError):
@@ -408,12 +420,18 @@ def _lines(title,parts,language,planned):
                 elif re.match(r"[-*]\s+",line):
                     line="• "+line[2:].strip()
             yield kind,line,None,False
-        if part["sources"]:
-            yield "Heading2",sources,None,False
-            for ref in annotate_sources(part["sources"],language,i if planned else 0):
-                url=ref["url"]
-                yield "Link",ref["title"]+"  ·  "+url,url,False
-                yield "Note",ref["note"],None,False
+    bibliography={}
+    for i,part in enumerate(parts,1):
+        for ref in annotate_sources(part["sources"],language,i if planned else 0):
+            entry=bibliography.setdefault(ref["url"],[ref["title"],[],ref.get("verified") is True])
+            if ref["note"] not in entry[1]:entry[1].append(ref["note"])
+            entry[2]=entry[2] and ref.get("verified") is True
+    if bibliography:
+        yield "Heading2",sources,None,False
+        for url,(label,notes,checked) in bibliography.items():
+            yield "Link",label+"  ·  "+url,url,False
+            status=("Перевірено" if checked else "Не перевірено") if language=="uk" else ("Проверено" if checked else "Не проверено")
+            yield "Note",status+" · "+" / ".join(notes),None,False
 
 
 def _words(text):
@@ -454,7 +472,15 @@ def _export(home,title,parts,fmt,language,planned=0,filename=""):
     elif fmt=="md":
         data=("\n\n".join(_markdown(lines))+"\n").encode("utf-8")
     else:
-        data=("\r\n\r\n".join(line for _,line,_,_ in lines)+"\r\n").encode("utf-8-sig")
+        # Preserve table rows as consecutive lines even in the plain text format.
+        plain=[]
+        previous_table=False
+        for kind,line,_,_ in lines:
+            table=kind=="Normal" and line.count("|")>=2
+            if plain and not (table and previous_table):plain.append("")
+            plain.append(line)
+            previous_table=table
+        data=("\r\n".join(plain)+"\r\n").encode("utf-8-sig")
     expected=hashlib.sha256(data).hexdigest()
     part=re.sub(r"[^\w -]"," ",title)
     part=" ".join(part.split())[:55].strip(" -") or "Astra"
@@ -563,7 +589,7 @@ def draft_context(home,draft_id):
         # Fail closed on the complete section, even if the private data falls
         # outside the excerpt. Never include a filename or the draft ID.
         if any(privacy_rule(s) for s in (part["title"],part["text"])) or any(
-                privacy_rule(s) or privacy_rule(unquote(s)) for ref in refs for s in ref.values()):
+                privacy_rule(s) or privacy_rule(unquote(s)) for ref in refs for s in ref.values() if isinstance(s,str)):
             raise ValueError("Убери конфиденциальные данные из предыдущих глав.")
         name=part["title"]
         if not re.match(r"(?i)^(?:глава|розділ|раздел)\s+\d+",name):

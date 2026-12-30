@@ -1,31 +1,80 @@
-# Astra OS Aurora для Windows x64 · 1.1.1-rc9
+# Astra OS Aurora 1.1.1-rc10 · Windows x64
 
-Рабочий каталог в архиве исходников — `windows/astra-client`. Нужны Windows x64, Python 3.14, Node.js, компилятор C# из .NET Framework 4 и WebView2 для проверки. Библиотеки и голосовые данные берутся из [публичной RC8](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.1-windows-rc8). Отдельно нужен пакет AstraOS-1.1.0-Chess.zip. У сторонних компонентов свои лицензии в licenses и vendor. Большие языковые модели и GigaAM загружаются отдельно.
+## Что входит в архив
 
-Скачайте EXE RC8 и шахматный пакет. Замените каталог C:\BuildInput в командах ниже на свой.
+Распакуйте `AstraOS-1.1.1-rc10-Windows-Source.zip` в новый каталог. Запустите PowerShell в `windows\astra-client`. Сохраните соседние каталоги `windows\astra-incoming` и `windows\licenses`, а также вложенные `out\win110`, `out\win113`, `vendor` и `shared`. Они содержат модель, лицензии, исходники хоста, ресурсы и музыку. В корне ZIP находится `NOTICE.md`.
+
+Для сборки нужны Windows x64, Python 3.14 x64, Node.js и компилятор .NET Framework по пути `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`. Для проверки интерфейса нужны интерактивный рабочий стол, WebView2 Runtime, Pillow и поддержка WebGL. Для отдельного теста макета установите Playwright для Python и его Chromium. Система сборки использует жёсткие ссылки внутри рабочего тома. Выберите локальный каталог NTFS с коротким путём и запасом свободного места для исходных файлов, промежуточного каталога, EXE и временной распаковки.
+
+Исполняемые зависимости берутся из проверенного установщика RC9. Скачайте два файла в `C:\BuildInput` или измените путь ниже.
+
+| Файл | SHA-256 |
+|---|---|
+| [AstraOS-1.1.1-rc9-Windows-x64.exe](https://github.com/Nikolay123d/astra-os/releases/download/v1.1.1-windows-rc9/AstraOS-1.1.1-rc9-Windows-x64.exe) | `e0764916afc63ad5ab5b4ffbd3e36fbe4dbf91625e90715c29415b59f1b20815` |
+| [AstraOS-1.1.0-Chess.zip](https://github.com/Nikolay123d/nikolaj-dev-landing/releases/download/v1.1.0-windows-beta/AstraOS-1.1.0-Chess.zip) | `6d333556f9ff5194b1bff253016ef524818f33620902c27e6ce3d570c3433d38` |
+
+## Подготовка
+
+Выполняйте блоки по порядку в одной сессии. Функция останавливает блок при ненулевом коде команды. При ошибке сначала устраните причину.
 
 ```powershell
-python -B -X utf8 restore119.py --installer C:\BuildInput\AstraOS-1.1.1-rc8-Windows-x64.exe --sha256 2172d8a40d6e75623d4fab265fab85b14db091a66cef581f4277310f2e388167 --chess C:\BuildInput\AstraOS-1.1.0-Chess.zip
-python -B -X utf8 pack119.py --stage
-node test_clarify117.cjs
-node test_117_browser.js
-node test_119_browser.js
-node test_119_browser_cookie.js
-node test_native119.cjs --stage
-node test_voice119.cjs --stage
-python -B -X utf8 test_stream119.py --stage
-python -B -X utf8 test_scene119.py out/win119/release/web
-python -B -X utf8 test_documents119.py --stage --live
-python -B -X utf8 test_access119.py --stage
-python -B -X utf8 test_mic119.py --stage
-python -B -X utf8 test_research119.py --stage --live
-python -B -X utf8 -m unittest test_documents117.py test_works119.py -v
-python -B -X utf8 verify119.py
-python -B -X utf8 pack119.py --pack --setup
-$exe = 'dist\AstraOS-1.1.1-rc9-Windows-x64.exe'
-$sha = (Get-FileHash $exe -Algorithm SHA256).Hash
-python -B -X utf8 restore119.py --installer $exe --sha256 $sha --check-only --chess C:\BuildInput\AstraOS-1.1.0-Chess.zip --report out\win119\stream-check.json
-(Start-Process -FilePath $exe -ArgumentList '--verify' -PassThru -Wait).ExitCode
+$ErrorActionPreference = 'Stop'
+function Invoke-AstraBuildStep {
+    param([string]$Tool, [string[]]$Arguments)
+    & $Tool @Arguments
+    if ($LASTEXITCODE -ne 0) { throw "Ошибка запуска $Tool $Arguments ($LASTEXITCODE)" }
+}
+$inputDir = 'C:\BuildInput'
+$base = Join-Path $inputDir 'AstraOS-1.1.1-rc9-Windows-x64.exe'
+$chess = Join-Path $inputDir 'AstraOS-1.1.0-Chess.zip'
+$pin = 'e0764916afc63ad5ab5b4ffbd3e36fbe4dbf91625e90715c29415b59f1b20815'
+Invoke-AstraBuildStep python @('-B','-X','utf8','restore120.py','--installer',$base,'--sha256',$pin,'--chess',$chess)
+Invoke-AstraBuildStep python @('-B','-X','utf8','pack120.py','--stage')
 ```
 
-Проверки источников и изображений требуют сети. Тесты профиля выполняются под Windows, используют временный каталог и DPAPI. При обновлении закройте Астру. Копии профиля и ключей должны оставаться у того же пользователя Windows. Для отката сохраните резервную копию профиля и используйте EXE RC8. Не загружайте на сайт каталоги пользовательских данных, снимки личных чатов и журналы рабочих аккаунтов.
+`restore120.py` читает RC9 как контейнер, сверяет хеши и записывает путь к донору в `out\win120\base.json`. Оставьте EXE на месте до конца сборки. `pack120.py` собирает `out\win120\release`, включая `editorial120.py`. При сборке из чистого архива данные извлекаются из донора. В рабочем дереве с RC9 сборщик может повторно использовать неизменяемые библиотеки после сверки SHA-256. Не редактируйте их прямо в каталоге выпуска.
+
+## Проверки
+
+В публичном ZIP доступны отдельные тесты. Внутренние инструменты передачи в GitHub, рабочие журналы и ключи провайдеров для них не нужны. Для сетевых сценариев используйте тестовый профиль без личных переписок. Тесты, обращающиеся за погодой, изображениями и материалами, требуют подключения к сети. Тесты с синтетическим ответом проверяют обработку данных. Качество реального ответа модели проверьте отдельно.
+
+```powershell
+foreach ($script in @(
+    'test_clarify117.cjs','test_117_browser.js','test_119_browser.js',
+    'test_119_browser_cookie.js','test_119_route_docs.cjs','test_120_ui.cjs'
+)) { Invoke-AstraBuildStep node @($script) }
+foreach ($script in @('test_native120.cjs','test_voice120.cjs')) {
+    Invoke-AstraBuildStep node @($script,'--stage')
+}
+Invoke-AstraBuildStep python @('-B','-X','utf8','test_documents117.py','-v')
+Invoke-AstraBuildStep python @('-B','-X','utf8','-m','unittest','test_works120.py','-v')
+foreach ($script in @(
+    'test_doc_export120.py','test_access120.py','test_mic120.py',
+    'test_stream120.py','test_120_documents_mcp.py','test_videos120.py',
+    'test_sources120.py','test_editorial120.py'
+)) { Invoke-AstraBuildStep python @('-B','-X','utf8',$script,'--stage') }
+foreach ($script in @('test_documents120.py','test_120_context.py','test_research120.py')) {
+    Invoke-AstraBuildStep python @('-B','-X','utf8',$script,'--stage','--live')
+}
+Invoke-AstraBuildStep python @('-B','-X','utf8','test_120_layout.py')
+Invoke-AstraBuildStep python @('-B','-X','utf8','verify120.py')
+```
+
+Откройте `out\win120\qa.txt`, `ui120.json` и свежие PNG. Проверьте согласие, возврат из настроек, заголовок, читаемость чата, окна подтверждения, персонажа и перезапуск. Тест макета запускает Chromium и отдельно компилирует код установщика. Сам мастер установки оцените в одноразовой Windows VM.
+
+## Упаковка и сверка
+
+```powershell
+Invoke-AstraBuildStep python @('-B','-X','utf8','pack120.py','--pack','--setup')
+$exe = 'dist\AstraOS-1.1.1-rc10-Windows-x64.exe'
+$sha = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+$expected = (Get-Content -LiteralPath "$exe.sha256" -Raw).Split(' ')[0]
+if ($sha -ne $expected) { throw 'SHA-256 установщика не совпадает' }
+Invoke-AstraBuildStep python @('-B','-X','utf8','restore120.py','--installer',$exe,'--sha256',$sha,'--chess',$chess,'--check-only')
+$check = Start-Process -FilePath $exe -ArgumentList '--verify' -WindowStyle Hidden -PassThru -Wait
+if ($check.ExitCode -ne 0) { throw "Ошибка проверки установщика $($check.ExitCode)" }
+```
+
+Итоговые файлы находятся в `dist`. `restore120.py --check-only` проверяет встроенные компоненты, ведомость, SHA-256 и CRC ZIP с записью `out\win120\stream-check.json`. Для повторения с чистого листа распакуйте исходники в отдельный каталог. Скрипты сохраняют предыдущие артефакты и отклоняют перезапись. Сборка другим компилятором или в другой среде может получить иной SHA-256.
+
+`--verify` использует временный каталог. Для приёмки на отдельной VM пройдите установку с нуля, обновление поверх RC9 и отмену. Убедитесь, что сохраняются настройки, диалоги, разрешения и выбор локальной модели. Загрузка GGUF и дополнительных речевых компонентов проверяется отдельно. Перед обновлением сохраните резервную копию тестового профиля. При откате используйте копию профиля для соответствующей версии и того же пользователя Windows. Не публикуйте `base.json`, профиль и журналы с персональными данными.

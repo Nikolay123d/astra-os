@@ -77,29 +77,121 @@ window.Aurora113=(()=>{
    else p.append(document.createTextNode(s));
   }
  }
+ function tableCells120(line){
+   if(!line?.includes("|"))return null;
+   const cells=[];let s="",code=false;
+   for(const c of line.trim().replace(/^\|/,"")){
+    if(c==="|"&&s.endsWith("\\")){s=s.slice(0,-1)+"|";continue}
+    if(c==="\x60")code=!code;
+    if(c==="|"&&!code){cells.push(s.trim());s=""}else s+=c;
+   }
+   if(s)cells.push(s.trim());
+   return cells.length>1?cells:null;
+ }
  function markdown(el,str){
-   let list=null,table=null;
-   for(const line of str.split("\n")){
-    let m=line.match(/^ *(?:([-*•])|\d+[.)]) +(.+)/);
-    if(!m)list=null;
-    if(!/^\s*\|.+\|\s*$/.test(line))table=null;
-    else{
-     if(/^[ |:-]+$/.test(line))continue;
-     const kind=table?"td":"th";
-     if(!table){table=node("table","");el.append(table)}
-     const row=node("tr","");table.append(row);
-     for(const cell of line.trim().slice(1,-1).split("|")){const col=node(kind,"");inline(col,cell.trim());row.append(col)}
+   const lines=str.split(/\r?\n/);
+   let list=null;
+   for(let i=0;i<lines.length;i++){
+    const line=lines[i],head=tableCells120(line),divider=head&&tableCells120(lines[i+1]);
+    if(divider&&divider.length===head.length&&divider.every(c=>/^:?-{2,}:?$/.test(c))){
+     const scroll=node("div",""),table=node("table",""),thead=node("thead",""),tbody=node("tbody","");
+     scroll.className="scrollTable120";scroll.tabIndex=0;
+     scroll.setAttribute("role","region");scroll.setAttribute("aria-label","Таблица ответа");
+     table.append(thead,tbody);scroll.append(table);el.append(scroll);
+     function drawRow(container,cells,tag){
+      const tr=node("tr","");container.append(tr);
+      for(const value of cells){const cell=node(tag,"");if(tag==="th")cell.scope="col";inline(cell,value);tr.append(cell)}
+     }
+     drawRow(thead,head,"th");list=null;i++;
+     while(i+1<lines.length){
+       const row=tableCells120(lines[i+1]);
+       if(!row||row.length!==head.length)break;
+       drawRow(tbody,row,"td");i++;
+     }
      continue;
     }
+    let m=line.match(/^ *(?:([-*•])|\d+[.)]) +(.+)/);
+    if(!m)list=null;
     if(m){
      if(!list){list=node(m[1]?"ul":"ol","");el.append(list)}
      const li=node("li","");inline(li,m[2]);list.append(li)
-    }else{const p=node(/^#{1,4} /.test(line)?"h4":"div","");inline(p,line.replace(/^#{1,4} /,"")||"\u00a0");el.append(p)}
+    }else{const p=node(/^#{1,6} /.test(line)?"h4":"div","");inline(p,line.replace(/^#{1,6} /,"")||"\u00a0");el.append(p)}
    }
+ }
+ // Only remove matching, generated references from the visible answer. Never
+ // edit the stored Markdown, anchors, fenced code or any following disclosure.
+ function visibleAnswer120(text,refs){
+   if(!refs.length)return text;
+   const lines=text.split(/\r?\n/);let code=false,start=-1;
+   for(let i=0;i<lines.length;i++){
+    if((lines[i].match(/\x60{3}/g)||[]).length%2)code=!code;
+    if(code)continue;
+    if(/^#{1,6}\s/.test(lines[i].trim()))start=-1;
+    if(/^(?:#{1,6}\s*)?(?:\*\*)?(?:источники|список источников|джерела|список джерел|sources|references)\s*:?(?:\*\*)?:?\s*$/iu.test(lines[i].trim()))start=i;
+   }
+   if(start<0)return text;
+   const tokens=new Set();
+   for(const r of refs){
+     const title=String(r.title||"").trim(),note=String(r.note||"").trim();
+     const names=[title,r.url,"<"+r.url+">","["+title+"]("+r.url+")"];
+     if(note)names.push(title+" — "+note,title+" · "+note);
+     for(const name of names)if(name){
+       tokens.add(name);
+       for(const sep of [" "," — ",": "," · "])tokens.add(name+sep+r.url);
+     }
+   }
+   let stop=start+1,matched=false;
+   for(;stop<lines.length;stop++){
+     const raw=lines[stop].trim();
+     if(!raw)continue;
+     const value=raw.replace(/^(?:[-*•] |\d+[.)]\s+|\[\d+\]\s*)/u,"").trim();
+     if(!tokens.has(raw)&&!tokens.has(value)&&!tokens.has(value.replace(/^\*\*(.+?)\*\*/,"$1")))break;
+     matched=true;
+   }
+   if(!matched)return text;
+   lines.splice(start,stop-start);
+   return lines.join("\n").trimEnd();
+ }
+ function sourceStatus120(r){
+   return r.status==="verified"||(!r.status&&r.verified===true);
+ }
+ function sourceRows120(rows){
+   const distinct=new Map();
+   for(const r of Array.isArray(rows)?rows:[]){
+    if(typeof r?.url!=="string"||!r.url)continue;
+    const known=distinct.get(r.url);
+    if(!known)distinct.set(r.url,{...r,status:sourceStatus120(r)?"verified":"unverified",notes:new Set(r.note?[r.note]:[])});
+    else{
+     if(!sourceStatus120(r))known.status="unverified";
+     if(r.note)known.notes.add(r.note);
+    }
+   }
+   return [...distinct.values()];
+ }
+ function verification120(r){
+   const ok=sourceStatus120(r),mark=node("span",ok?"Проверено":"Не проверено");
+   mark.className=ok?"verified120":"uncertain120";return mark;
+ }
+ function toolInfo120(el,m){
+   const status=m.toolStatus||{},record=m.sourceManifest;
+   const panel=node("div","");panel.className="toolInfo120";let count=0;
+   const add=(line,style)=>{const entry=node("span",line);entry.className=style;panel.append(entry);count++};
+   const search={verified:"Поиск · проверено",disabled:"Поиск отключён",unavailable:"Поиск недоступен",unverified:"Поиск · без подтверждения",unused:"Поиск не использовался"};
+   const output={saved:"Файл сохранён",unavailable:"Экспорт недоступен",partial:"Частичный экспорт",unused:"Экспорт не запрашивался"};
+   if(Object.hasOwn(search,status.search))add(search[status.search],status.search==="verified"?"verified120":status.search==="unused"?"idle120":"uncertain120");
+   if(Object.hasOwn(output,status.export))add(output[status.export],status.export==="saved"?"verified120":status.export==="unused"?"idle120":"uncertain120");
+   if(record?.id!=null){
+     const id=String(record.id),version=record.version==null?"":" · v"+String(record.version).replace(/^v/i,"");
+     add("Манифест источников · "+id+version,"manifest120");
+   }
+   if(count)el.append(panel);
  }
  function format(el,m){
   if(m.role!=="assistant"){el.textContent=m.text;return}
-  m.text.split("\x60\x60\x60").forEach((part,i)=>{if(i%2)el.append(node("pre",part));else markdown(el,part)});
+  const refs=sourceRows120(m.sources);
+  const visible=visibleAnswer120(m.text,Array.isArray(m.sources)?m.sources.filter(r=>r?.url):[]);
+  visible.split("\x60\x60\x60").forEach((part,i)=>{if(i%2)el.append(node("pre",part));else markdown(el,part)});
+  toolInfo120(el,m);
   const tools=node("div","");tools.className="tools113";
   const user=$("messages").lastElementChild?.textContent||"";
   if(m.file){
@@ -149,15 +241,21 @@ window.Aurora113=(()=>{
       const label=node("span","");label.append(node("strong",video.title));
       label.append(node("small",[video.source,video.year,video.duration].filter(Boolean).join(" · ")));
       card.append(icon,label);
+      const source=refs.find(r=>r.url===video.url);
+      if(source)label.append(verification120(source));
       if(video.rating)card.append(node("b",[video.ratingSource,video.rating].filter(Boolean).join(" ")));
       if(video.description)card.append(node("small",video.description));
       cards.append(card);
     }
     el.append(cards);
   }
-  for(const r of m.videos?.length?[]:m.sources||[]){
-    const b=node("button","↗ "+r.title,e=>go(r.url,e));
-    if(r.note)b.append(node("small"," · "+r.note));
+  const cards=refs.filter(r=>!m.videos?.some(v=>v.title&&v.url===r.url));
+  if(cards.length)tools.append(node("strong","Источники"));
+  for(const r of cards){
+    const b=node("button","↗ "+(r.title||r.url),e=>go(r.url,e));
+    b.className="source120";b.type="button";
+    for(const note of r.notes)b.append(node("small"," · "+note));
+    b.append(verification120(r));
     b.title=r.url;tools.append(b)
   }
   if(/\bPrague\b|праг[аеуи]/i.test(user)&&/маршрут|мост|парк|площад|посетить|турист|прогул/i.test(m.text)){
@@ -165,7 +263,7 @@ window.Aurora113=(()=>{
      node("button","В план",()=>{Shell112.open("planner");AstraPlanner.compose(m.text.slice(0,150))}));
   }
   tools.append(node("button","Копировать",async()=>{try{await navigator.clipboard.writeText(m.text);notice("Скопировала ответ.")}catch{notice("Разреши копирование или выдели текст.")}}),
-    node("button","Озвучить",()=>talking?silent():say(m.text,true)));
+    node("button","Озвучить",()=>talking?silent():say(visible,true)));
   if(user)tools.append(node("button","Повторить",()=>{if(!working){$("draft").value=user;$("send").requestSubmit()}}));
   el.append(tools);
  }

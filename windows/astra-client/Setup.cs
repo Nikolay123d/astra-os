@@ -16,12 +16,12 @@ using Microsoft.Win32;
 
 [assembly:System.Reflection.AssemblyVersion("1.1.1.0")]
 [assembly:System.Reflection.AssemblyFileVersion("1.1.1.0")]
-[assembly:System.Reflection.AssemblyInformationalVersion("1.1.1-rc9")]
+[assembly:System.Reflection.AssemblyInformationalVersion("1.1.1-rc10")]
 [assembly:System.Reflection.AssemblyProduct("Astra OS")]
 [assembly:System.Reflection.AssemblyTitle("Astra OS • Установка и обновление")]
 
 partial class Setup:Form {
-    const string VersionName="1.1.1-rc9",Asset="AstraOS-1.1.0-Chess.zip";
+    const string VersionName="1.1.1-rc10",Asset="AstraOS-1.1.0-Chess.zip";
     static readonly string[] Sources={
         "https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/downloads/"+Asset,
         "https://github.com/Nikolay123d/nikolaj-dev-landing/releases/download/v1.1.0-windows-beta/"+Asset};
@@ -127,10 +127,10 @@ partial class Setup:Form {
             "Закрой Астру. Чаты, модели и ключи сохранятся. Выбранные ранее Whisper или Vosk останутся активными.":
             "Для старта ключи не нужны. Распознавание речи работает на ПК. Микрофон включается только в приложении.",10,soft,false);
         giga.SetBounds(55,234,385,30);giga.Text="  Скачать GigaAM v3  ·  русский  ·  до 247 МБ";
-        giga.Checked=true;giga.ForeColor=aqua;giga.Cursor=Cursors.Hand;Controls.Add(giga);
+        giga.Checked=true;giga.ForeColor=aqua;giga.BackColor=night;giga.UseVisualStyleBackColor=false;giga.Cursor=Cursors.Hand;Controls.Add(giga);
         chess.SetBounds(55,267,380,30);chess.Text="  Шахматы со Stockfish  ·  дополнительно";
         chess.Checked=!update||File.Exists(Path.Combine(app,"OperaBoard.exe"))||(!Directory.Exists(app)&&File.Exists(Path.Combine(previous,"OperaBoard.exe")));
-        chess.ForeColor=aqua;chess.Cursor=Cursors.Hand;Controls.Add(chess);
+        chess.ForeColor=aqua;chess.BackColor=night;chess.UseVisualStyleBackColor=false;chess.Cursor=Cursors.Hand;Controls.Add(chess);
         LabelAt(state,52,309,386,28,"Установка для текущего пользователя",10,ForeColor,true);
         string destination=@"%LOCALAPPDATA%\AstraOS";
         if(update)try{
@@ -138,7 +138,7 @@ partial class Setup:Form {
             if(current.Length>0&&current.Length<24)destination=current+"   →   "+VersionName+"\n"+destination;
         }catch(IOException){}catch(UnauthorizedAccessException){}
         LabelAt(detail,52,345,386,63,destination,10,soft,false);
-        bar.SetBounds(55,260,375,14);bar.Visible=false;Controls.Add(bar);
+        bar.SetBounds(55,246,375,16);bar.BackColor=night;bar.Visible=false;Controls.Add(bar);
         ButtonAt(go,53,425,232,51,update?"Обновить":"Установить",true);go.Click+=Start;
         ButtonAt(cancel,298,425,136,51,"Отмена",false);cancel.Click+=(s,e)=>Close();
         ButtonAt(sound,668,31,161,35,"",false);
@@ -172,14 +172,14 @@ partial class Setup:Form {
     }
     void LabelAt(Label l,int x,int y,int w,int h,string text,float size,Color color,bool bold){
         l.SetBounds(x,y,w,h);l.Text=text;l.Font=new Font("Segoe UI",size,bold?FontStyle.Bold:FontStyle.Regular);
-        l.ForeColor=color;Controls.Add(l);
+        l.UseMnemonic=false;l.BackColor=night;l.ForeColor=color;Controls.Add(l);
     }
     void ButtonAt(Button b,int x,int y,int w,int h,string text,bool primary){
         b.SetBounds(x,y,w,h);b.Text=text;b.FlatStyle=FlatStyle.Flat;b.Cursor=Cursors.Hand;
         b.FlatAppearance.BorderSize=0;
         ((ActionButton)b).Primary=primary;
         b.Font=new Font("Segoe UI",primary?12:h<40?9:11,primary?FontStyle.Bold:FontStyle.Regular);
-        b.BackColor=Color.Transparent;b.ForeColor=primary?night:Color.White;
+        b.UseVisualStyleBackColor=false;b.BackColor=night;b.ForeColor=primary?night:Color.White;
         Controls.Add(b);
     }
     void ToggleAudio(){
@@ -363,7 +363,7 @@ partial class Setup:Form {
             var star=new[]{new Point(65,46),new Point(69,56),new Point(79,60),new Point(69,64),new Point(65,75),new Point(61,64),new Point(51,60),new Point(61,56)};
             bg.Color=aqua;g.FillPolygon(bg,star);
             using(var card=Box(485,85,347,380,21)){
-                bg.Color=Color.FromArgb(231,night);g.FillPath(bg,card);
+                bg.Color=night;g.FillPath(bg,card);
                 var state=g.Save();g.SetClip(card);
                 if(orbit!=null)g.DrawImage(orbit,485,85,347,245);
                 g.Restore(state);line.Color=Color.FromArgb(159,170,253);g.DrawPath(line,card);
@@ -408,7 +408,8 @@ partial class Setup:Form {
         bool selection=chess.Checked;
         wantVoice=giga.Checked&&!test;voiceNote="";skipVoice=false;
         working=true;stopping=locked=false;cancel.Enabled=true;go.Enabled=chess.Enabled=false;
-        bar.Value=-1;bar.Visible=true;chess.Visible=giga.Visible=false;go.Text="Подожди…";heading.Text=Directory.Exists(app)?"Обновляем Астру":"Устанавливаем Астру";
+        chess.Visible=giga.Visible=false;bar.Value=-1;bar.Visible=true;bar.BringToFront();
+        go.Text="Подожди…";heading.Text=Directory.Exists(app)?"Обновляем Астру":"Устанавливаем Астру";
         ShowTransfer(1,"Проверяю папку установки","Подготавливаю файлы…",-1);
         Refresh();
         try{
@@ -419,7 +420,7 @@ partial class Setup:Form {
             state.Text="Установка завершена    ·    100 %";bar.Value=100;bar.Invalidate();
         }catch(Exception ex){
             heading.Text=stopping?"Установка отменена":"Не удалось установить";
-            go.Text="Повторить";chess.Enabled=chess.Visible=giga.Visible=true;cancel.Text="Закрыть";
+            bar.Visible=false;go.Text="Повторить";chess.Enabled=chess.Visible=giga.Visible=giga.Enabled=true;cancel.Text="Закрыть";
             info.Text=UserMessage(ex);detail.Text="Чаты, модели и настройки остаются в профиле.";
             state.Text=phase>0?"Шаг "+phase+" из "+StepCount+"   ·   "+stages[phase]:"Проверка системы";if(skipped)chess.Checked=false;
         }finally{bar.Visible=done;voiceActive=false;working=false;go.Enabled=cancel.Enabled=true;}
@@ -558,6 +559,22 @@ partial class Setup:Form {
     long spaceOverride=-1;
     bool fault;
     string adjacent,origin;
+    // Keep retry dialogs owned by this installer. Stop the animated background
+    // while the modal is open, including on an update of an existing profile.
+    DialogResult AskUser(Form prompt){
+        bool restart=slides.Enabled;
+        slides.Stop();
+        try{
+            prompt.ShowInTaskbar=false;
+            prompt.BackColor=night;prompt.ForeColor=Color.White;
+            prompt.Shown+=(s,e)=>{prompt.BringToFront();prompt.Activate();};
+            foreach(Control c in prompt.Controls){
+                if(c is Label){c.BackColor=night;((Label)c).UseMnemonic=false;}
+                if(c is Button){((Button)c).UseVisualStyleBackColor=false;c.ForeColor=Color.White;}
+            }
+            return prompt.ShowDialog(this);
+        }finally{if(restart&&!IsDisposed&&!Disposing)slides.Start();}
+    }
     Func<int,DialogResult> resolve;
     DialogResult Choice(Exception ex,int attempt){
         Check();
@@ -573,7 +590,7 @@ partial class Setup:Form {
                 var results=new[]{DialogResult.Retry,DialogResult.Ignore,DialogResult.Cancel};
                 for(int i=0;i<3;i++)prompt.Controls.Add(new Button{Bounds=new Rectangle(18+i*166,112,151,42),Text=labels[i],
                     DialogResult=results[i],BackColor=Color.FromArgb(17,52,67),ForeColor=Color.White,FlatStyle=FlatStyle.Flat});
-                return prompt.ShowDialog(this);
+                return AskUser(prompt);
             }
         }));
     }
@@ -769,7 +786,7 @@ partial class Setup:Form {
                             DialogResult=DialogResult.Cancel,BackColor=Color.FromArgb(17,52,67),FlatStyle=FlatStyle.Flat};
                         prompt.Controls.Add(retry);prompt.Controls.Add(skip);
                         prompt.CancelButton=skip;prompt.AcceptButton=retry;
-                        return prompt.ShowDialog(this);
+                        return AskUser(prompt);
                     }
                 }));
                 if(choice!=DialogResult.Retry)return;
