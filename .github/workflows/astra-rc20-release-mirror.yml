@@ -1,0 +1,57 @@
+name: Mirror exact verified Astra Linux RC20 experimental prerelease
+on:
+  push:
+    branches: [astra-rc20-release-mirror]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - name: Fetch actual original public prerelease and verify seven exact assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/rc20-mirror
+          gh api repos/Nikolay123d/nikolaj-dev-landing/releases/tags/v1.1.0-linux-rc20 > /tmp/rc20-origin-meta.json
+          python3 - <<'PY'
+          import json
+          r=json.load(open('/tmp/rc20-origin-meta.json'))
+          assert r['id']==503239662 and not r['draft'] and r['prerelease'] and r['target_commitish']=='75b128c8de70b41a3a16e88354f94857ddea0431'
+          expected={"astra-os_1.1.0.rc20_amd64.deb":[65325036,"sha256:f0e65846512ab70cb577b56cd13472ce4a60e8a004374ec1ea0498712cfbab09"],"astra-os_1.1.0.rc20_amd64.deb.sha256":[96,"sha256:8b6fe1b505e3d8769169dce7aa2f4b2bcda17088a58e7322103afc694dd55a76"],"ASTRA-RC20-QA-RU.md":[15546,"sha256:64b23768be7d6ac17f720bb231c7a04572d672a25cf8f08527bd46a8329de37e"],"AstraOS-Dot-Linux-1.1.0-rc20-Evidence.zip":[46304388,"sha256:de0512374f7a777c457deca5c2fd90c699cfa995f47227baa642c173594fda10"],"AstraOS-Dot-Linux-1.1.0-rc20.zip":[82414657,"sha256:ac7a08a9f4faf274fc993e180f139065215ae7d82650a4e810b21744c2863e7c"],"AstraOS-Dot-Linux-1.1.0-rc20.zip.sha256":[99,"sha256:e7c89e8d63c21d4fe5bb4f60123a11202958328079c4148c74d1512d5b8f99d0"],"SHA256SUMS.txt":[389,"sha256:a5daa16c31c4d03412478ff20b6831539099e4a4de1d226ffaed631a4c2ee19c"]}
+          actual={x['name']:[x['size'],x['digest']] for x in r['assets']}
+          assert actual==expected,actual
+          PY
+          gh release download v1.1.0-linux-rc20 --repo Nikolay123d/nikolaj-dev-landing --dir /tmp/rc20-mirror
+          cd /tmp/rc20-mirror
+          sha256sum -c SHA256SUMS.txt
+          sha256sum -c *.sha256
+          echo 'f0e65846512ab70cb577b56cd13472ce4a60e8a004374ec1ea0498712cfbab09  astra-os_1.1.0.rc20_amd64.deb' | sha256sum -c
+          echo '8b6fe1b505e3d8769169dce7aa2f4b2bcda17088a58e7322103afc694dd55a76  astra-os_1.1.0.rc20_amd64.deb.sha256' | sha256sum -c
+          echo '64b23768be7d6ac17f720bb231c7a04572d672a25cf8f08527bd46a8329de37e  ASTRA-RC20-QA-RU.md' | sha256sum -c
+          echo 'de0512374f7a777c457deca5c2fd90c699cfa995f47227baa642c173594fda10  AstraOS-Dot-Linux-1.1.0-rc20-Evidence.zip' | sha256sum -c
+          echo 'ac7a08a9f4faf274fc993e180f139065215ae7d82650a4e810b21744c2863e7c  AstraOS-Dot-Linux-1.1.0-rc20.zip' | sha256sum -c
+          echo 'e7c89e8d63c21d4fe5bb4f60123a11202958328079c4148c74d1512d5b8f99d0  AstraOS-Dot-Linux-1.1.0-rc20.zip.sha256' | sha256sum -c
+          echo 'a5daa16c31c4d03412478ff20b6831539099e4a4de1d226ffaed631a4c2ee19c  SHA256SUMS.txt' | sha256sum -c
+          test "$(find . -maxdepth 1 -type f | wc -l)" = 7
+          test "$(dpkg-deb -f astra-os_1.1.0.rc20_amd64.deb Version)" = '1.1.0~rc20'
+      - name: Publish identical official experimental release only after verified draft roundtrip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd /tmp/rc20-mirror
+          gh release view v1.1.0-linux-rc20 --repo Nikolay123d/nikolaj-dev-landing --json body --jq .body > /tmp/rc20-notes.md
+          if gh release view v1.1.0-linux-rc20 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo 'Refuse existing RC20 release overwrite';exit 1;fi
+          gh release create v1.1.0-linux-rc20 --repo "$GITHUB_REPOSITORY" --target "${{ github.sha }}" --draft --prerelease --latest=false --title 'Astra OS 1.1.0 RC20 · Aurora, local speech and verified browser' --notes-file /tmp/rc20-notes.md ./*
+          mkdir -p /tmp/mirror-check
+          gh release download v1.1.0-linux-rc20 --repo "$GITHUB_REPOSITORY" --dir /tmp/mirror-check
+          cd /tmp/mirror-check
+          sha256sum -c SHA256SUMS.txt
+          sha256sum -c *.sha256
+          for f in /tmp/rc20-mirror/*;do cmp "$f" "$(basename "$f")";done
+          gh release edit v1.1.0-linux-rc20 --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
+          gh release view v1.1.0-linux-rc20 --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease --jq '.isDraft == false and .isPrerelease == true' | grep -Fx true
