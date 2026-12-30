@@ -53,8 +53,14 @@ else{
   const aurora=fs.readFileSync(__dirname+"/web/aurora.js","utf8");
   const native=fs.readFileSync(__dirname+"/web/native112.js","utf8");
   vm.runInContext(native.slice(0,native.indexOf(' if($("apps"))'))+"})();",ctx);
-  vm.runInContext("window.Aurora113=(()=>{"+aurora.slice(aurora.indexOf(" function route(t){"),aurora.indexOf(" return {format,go"))+"return {route}})();",ctx);
+  const startRoute=aurora.indexOf(" function route(t){"),endRoute=aurora.indexOf(" return {format,",startRoute);
+  assert(startRoute>=0&&endRoute>startRoute,"Aurora route boundaries changed");
+  vm.runInContext("window.Aurora113=(()=>{"+aurora.slice(startRoute,endRoute)+"return {route}})();",ctx);
   const variants=[
+    ["Привет, Астра, открой браузер","open","","webview"],
+    ["Відкрий нову вкладку в браузері Opera","new","","opera"],
+    ["Вкладку новую открой в Опере","new","","opera"],
+    ["В опере найди десять фотографий Праги","search","десять фотографий Праги","opera"],
     ["Принять всё","click","Принять все"],["Нажми прямо на принять все","click","Принять все"],
     ["Опусти немного страницу","down","small"],["Подними немного страницу","up","small"],
     ["Прокрути вкладку немного ниже","down","small"],["Прокрути эту вкладку выше","up",""],

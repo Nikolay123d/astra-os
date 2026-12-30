@@ -122,9 +122,16 @@ def _key(text,speaker,rate):
 def _remember(key,wav):
     global _cache_size
     if len(wav)>_cache_limit:return
+    now=time.monotonic()
+    # Access order differs from insertion order. Purge expired entries even
+    # during continuous speech, and account for replacement only once.
+    for k,(stamp,stored) in list(_cache.items()):
+        if k==key or now-stamp>180:
+            _cache_size-=len(stored)
+            del _cache[k]
     while _cache and (_cache_size+len(wav)>_cache_limit or len(_cache)>=32):
         _cache_size-=len(_cache.popitem(last=False)[1][1])
-    _cache[key]=(time.monotonic(),wav)
+    _cache[key]=(now,wav)
     _cache_size+=len(wav)
 def _lookup(key):
     global _cache_size
@@ -169,15 +176,37 @@ def prime(speech):
     finally:guard.release()
     return bool(audio("Привет, я слушаю.",speech["speaker"],_prime=True).get("wav"))
 
+def _spoken122(text):
+    """Keep normal text and captions. Do not send destinations or tables to TTS."""
+    lines=[]
+    fence=""
+    for line in text.splitlines():
+        s=line.lstrip()
+        if fence:
+            if re.fullmatch(re.escape(fence)+re.escape(fence[0])+r"*\s*",s):fence=""
+            continue
+        marker=re.match(r"(\x60{3,}|~{3,})",s)
+        if marker:
+            fence=marker[0]
+            continue
+        if "|" in line or re.match(r"\[[^]]+\]:",s):continue
+        line=re.sub(r"!?\[([^]\n]*)\]\((?:[^()\n]|\([^()\n]*\))*\)",r"\1",line)
+        line=re.sub(r"!?\[([^]\n]+)\]\[[^]\n]*\]",r"\1",line)
+        line=re.sub(r"(?i)\[(?:s?\d+(?:\s*[,–-]\s*s?\d+)*|\^[^]]+)\]|</?[a-z][^>]*>"," ",line)
+        line=re.sub(r"(?i)(?:[a-z][a-z0-9+.-]{1,20}://|www\.|mailto:|data:|[\w.+-]+@)\S+"," ",line)
+        line=re.sub(r"(?i)(?<![\w.-])(?:[\w-]+\.)+(?:com|org|net|io|dev|gov|edu|info|ai|ru|рф|ua|uk|cz|de|eu|me|app|test|example|[a-z]{2,20}(?=[/?#]))(?![\w-])(?:[/?#:\x25]\S*)?"," ",line)
+        line=re.sub(r"^\s*(?:#{1,6}\s*|[-+*>]\s+|[-=_]{3,}\s*$)"," ",line)
+        lines.append(re.sub(r"[*#_\x60~<>\[\]]+"," ",line))
+    line=" ".join(" ".join(lines).split())
+    return re.sub(r"\s+([.,!?])",r"\1",line) if re.search(r"\w",line) else ""
+
 def audio(line,speaker="kseniya",*,rate=1.16,_prime=False):
     global proc,alarm,_active,_priming
     if speaker not in SPEAKERS or not isinstance(line,str) or len(line)>420 or rate not in RATES:
         return dict(error="Выбери доступный голос в настройках озвучки.")
     epoch=_epoch
-    line=re.sub(r"!?\[([^\]\n]*)\]\([^\n)]*\)",r"\1",line)
-    line=re.sub(r"(?i)(?:https?://|www\.)\S+|(?m:^\s*\|.*$)"," ",line)
+    line=_spoken122(line)
     line=re.sub("codex","Кодекс",line,flags=re.I)
-    line=" ".join(re.sub(r"[*#_\x60|]+"," ",line).split())
     if not line:return dict(error="Нет текста для озвучивания.")
     clip=prompt(line,speaker)
     if clip:return clip

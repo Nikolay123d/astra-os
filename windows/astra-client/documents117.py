@@ -39,6 +39,7 @@ def secret_rule(text):
     return ""
 _INVALID = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff\u202a-\u202e\u2066-\u2069]")
 _TXT = {
+    "en":("Sources","Chapter","Draft","Completed"),
     "ru": ("Источники","Глава","Черновик","Подготовлено глав"),
     "uk": ("Джерела","Розділ","Чернетка","Підготовлено розділів"),
 }
@@ -63,13 +64,13 @@ def _format(fmt):
     return fmt.lower()
 
 
-_DOC = (r"документ\w*|файл\w*|реферат\w*|отч[её]т\w*|звіт\w*|доклад\w*|доповід\w*|"
+_DOC = (r"document|report|essay|article|file|документ\w*|файл\w*|реферат\w*|отч[её]т\w*|звіт\w*|доклад\w*|доповід\w*|"
         r"курсов\w*|дипломн\w*|диссертаци\w*|дисертаці\w*|исследовани\w*|дослідженн\w*|"
         r"книг[ауи]|рукопис\w*|эссе|есе|стать[юя]|статт[яю]|черновик\w*|чернетк\w*")
 _PLAIN = r"txt|тхт|текстов(?:ый|ом|ий|ому)\s+(?:файл|документ)\w*"
 _MARKDOWN = r"markdown|маркдаун|маркдовн|md"
 _FORMAT = r"docx?|word|ворд[аеі]?|док[сх]|"+_MARKDOWN+"|"+_PLAIN
-_CREATE = (r"создай|создать|подготовь|подготовить|сделай|составь|собери|напиши|оформи|"
+_CREATE = (r"write|create|prepare|compose|создай|создать|подготовь|подготовить|сделай|составь|собери|напиши|оформи|"
            r"сформируй|сгенерируй|створи|зроби|підготуй|склади|сформуй|хочу|нужен|нужна|треба|потріб\w+")
 _EXPORT = r"сохрани|сохранить|экспортируй|выгрузи|скачай|перенеси|збережи|експортуй|завантаж|запиши"
 _CHAPTER = r"глав\w*|раздел\w*|розділ\w*|част[ьиі]\w*|документ\w*|черновик\w*|чернет\w*|работ\w*|робот\w*|книг\w*"
@@ -88,7 +89,7 @@ _ONES = "|".join(k for k,v in _NUM.items() if v<10)
 _LENGTH = re.compile(
     r"\b(?:(?:объ[её]м\w*|обсяг\w*|длиной|довжиною)\s*)?(?:(?:на|из|із|з|в|до|около|близько)\s+)?"
     r"(?P<count>\d{1,6}(?: \d{3})?|(?:"+_TENS+r") (?:"+_ONES+r")|"+'|'.join(_NUM)+r")\s*(?P<scale>тыс\.?|тысяч\w*|тис\.?|тисяч\w*)?\s*"
-    r"(?P<unit>страниц\w*|сторін\w*|стр|стор|глав(?:а|ы|у|е|і)?|раздел(?:ы|а|ов)?|розділ(?:и|у|ів)?|слов\w*|слів|слівця)\b\.?",re.I)
+    r"(?P<unit>words?|sections?|chapters?|страниц\w*|сторін\w*|стр|стор|глав(?:а|ы|у|е|і)?|раздел(?:ы|а|ов)?|розділ(?:и|у|ів)?|слов\w*|слів|слівця)\b\.?",re.I)
 
 
 def chat_only(text):
@@ -109,6 +110,17 @@ def single_request(text):
     return text
 
 
+def language(text):
+    # Explicit output language overrides the language of the instructions.
+    for pattern,code in [(r"англійською|английском|in English|language\s*[:=]\s*English","en"),
+                         (r"українською|украинском|in Ukrainian","uk"),
+                         (r"російською|русском|in Russian","ru")]:
+        if re.search(r"\b(?:"+pattern+r")\b",text,re.I):return code
+    if re.search(r"(?i)\b(?:створи|підготуй|зроби|збережи|джерел\w*|звіт\w*|слів|розділ\w*|надішли|знайди)\b|[іїґє]",text):return "uk"
+    if re.search(r"(?i)\b(?:write|create|prepare|compose|yes, draft)\b",text):return "en"
+    return "ru"
+
+
 def requested_name(text):
     # Only a plain basename can be suggested. Reject paths, device names,
     # compound extensions, leading dots and embedded NTFS stream names.
@@ -122,6 +134,7 @@ def parse_request(text):
     """Return a structured intent or None. A missing size is 0, not an estimate."""
     if not isinstance(text,str) or not text.strip() or len(text)>32000:
         return None
+    if re.search(r"(?i)\b(?:do not|don.t|never)\s+(?:write|create|prepare|export)\b",text):return None
     phrase=" ".join(single_request(text).replace("’","'").split())
     def has(pattern):
         return re.search(r"\b(?:"+pattern+r")\b",phrase,re.I)
@@ -149,7 +162,7 @@ def parse_request(text):
     elif (fmt or doc) and (has(_CREATE) or re.match(r"(?i)^(?:реферат|отчёт|звіт|документ) (?:о |про |на тему )",phrase)):
         # A document as the subject of a question is not an output request.
         subject=r"(?!про\b|о\b|об\b|почему\b|як\b|как\b|что\b|що\b|зачем\b|поясн\w*|пример\w*|функци\w*|код\b|структур\w*)[\w-]+"
-        deliverable=(r"документ|файл|реферат|отч[её]т|звіт|доклад|доповідь|курсовую|курсову|дипломную|дипломну|"
+        deliverable=(r"document|report|essay|article|file|документ|файл|реферат|отч[её]т|звіт|доклад|доповідь|курсовую|курсову|дипломную|дипломну|"
                      r"(?:мини-|міні-)?(?:диссертацию|дисертацію)|исследование|дослідження|книгу|рукопись|рукопис|эссе|есе|статью|статтю|черновик|чернетку|работу|роботу")
         if not re.search(r"(?i)\b(?:"+_CREATE+r")\b(?:[ \t,:-]+"+subject+r"){0,6}[ \t,:-]+(?:"+deliverable+r"|"+_FORMAT+r")\b|"
                          r"^(?:реферат|отчёт|звіт|документ) (?:о |про |на тему )|\b(?:в|у) (?:один |єдиний )?(?:файл|документ|(?:формате |форматі )?(?:"+_FORMAT+r"))\b",phrase):
@@ -165,17 +178,17 @@ def parse_request(text):
         kind=filename.rsplit(".",1)[1]
         counts["filename"]=filename
         phrase=re.sub(re.escape(filename)," ",phrase,count=1,flags=re.I)
-    bounds=re.search(r"(?i)\b(?:от\s+|від\s+)?(\d{1,5})\s*(?:[-–—]|до)\s*(\d{1,5})\s+(?:слов\w*|слів)\b",phrase)
+    bounds=re.search(r"(?i)\b(?:от\s+|від\s+)?(\d{1,5})\s*(?:[-–—]|до)\s*(\d{1,5})\s+(?:слов\w*|слів|words?)\b",phrase)
     ceiling=None
     if bounds:
         counts.update(word_min=int(bounds[1]),word_max=int(bounds[2]))
-    elif ceiling:=re.search(r"(?i)\b(?:до|максимум|не более|не більше|не длиннее)\s+(\d{1,5})\s+(?:слов\w*|слів)\b",phrase):
+    elif ceiling:=re.search(r"(?i)\b(?:up to|at most|до|максимум|не более|не більше|не длиннее)\s+(\d{1,5})\s+(?:слов\w*|слів|words?)\b",phrase):
         counts.update(word_min=0,word_max=int(ceiling[1]))
     def size(match):
         raw=match["count"].lower()
         n=int(raw.replace(" ","")) if raw[0].isdecimal() else sum(_NUM[k] for k in raw.split())
         unit=match["unit"].lower()
-        key="chapters" if unit.startswith(("глав","раздел","розділ")) else "words" if unit.startswith(("слов","слів")) else "pages"
+        key="chapters" if unit.startswith(("section","chapter","глав","раздел","розділ")) else "words" if unit.startswith(("word","слов","слів")) else "pages"
         counts[key]=n*(1000 if match["scale"] else 1)
         return " "
     topic=_LENGTH.sub(size,phrase)
@@ -194,7 +207,7 @@ def parse_request(text):
         topic=re.sub(r"\b(?:со? (?:ссылками на )?(?:перво)?источник(?:ами|и)|на основе источников|"
                      r"і?з посиланнями(?: на джерела)?|і?з джерелами|по главам|за розділами|"
                      r"пожалуйста|будь ласка|на русском(?: языке)?|українською(?: мовою)?|на украинском(?: языке)?)\b"," ",topic,flags=re.I)
-        marker=re.search(r"(?i)\b(?:на тему|по теме|за темою|тема(?=\s*:)|про|о|об)\s*[:—-]?\s+",topic)
+        marker=re.search(r"(?i)\b(?:on|about|на тему|по теме|за темою|тема(?=\s*:)|про|о|об)\s*[:—-]?\s+",topic)
         if marker:
             topic=topic[marker.end():]
         else:
@@ -205,13 +218,15 @@ def parse_request(text):
         topic=re.sub(r"(?i)\b(?:без (?:интернета|ссылок|пошуку|пошука|поиска|источников|джерел)|по (?:главам|источникам)|"
                      r"(?:не ищи|не добавляй|не шукай|не додавай) (?:ссылки|источники|джерела|посилання))\b"," ",topic)
         topic=" ".join(topic.split()).strip(" .,:;!?–—-")
+    if not quote:
+        topic=re.split(r"(?i)[.;]\s+(?:[1-9][.)]|таблиц|включ|порівн|потріб|додай|раздел|розділ|structure|include)|\s+(?:на английском|англійською|in English|with sources)\b",topic)[0].strip(" .")
     if action=="status" or (action=="append" and not quote and not re.search(r"(?i)\b(?:на тему|про|о|об)\b",phrase)) or (
             action=="export" and has(r"ответ\w*|відповід\w*|этот|це|это|результат\w*")):
         topic=""
     if action=="create" and not quote:
         focus=re.search(r'(?i)\b(?:что такое|що таке|как работает|тема\s*:)\s*([^?!;:\n]{2,130}?)(?=\s+(?:и чем|та чим|[2-9][.)])|[.?!;:]|$)',phrase)
         if focus:topic=focus[1].strip(" «»")
-    return dict(action=action,topic=topic,format=kind,language="uk" if uk else "ru",**counts)
+    return dict(action=action,topic=topic,format=kind,language=language(text),**counts)
 
 
 def _citations(sources):
@@ -231,7 +246,7 @@ def _citations(sources):
                 continue
             ref={"title":_text(row.get("title") or domain,400,True),"url":_text(url,2048)}
             if "verified" in row or "status" in row:
-                ref["verified"]=row.get("verified") is True and row.get("status","verified")=="verified" and row.get("source_kind")!="snippet"
+                ref["verified"]=row.get("verified") is True and row.get("status","verified") in {"verified","fetched"} and row.get("source_kind")!="snippet"
                 ref["status"]="verified" if ref["verified"] else "unverified"
             if row.get("note"):
                 ref["note"]=_text(row["note"],200,True)
@@ -330,7 +345,7 @@ def _styles(language):
         _w(rp,"sz",val=size)
         if key=="Link":
             _w(rp,"u",val="single")
-        _w(rp,"lang",val="uk-UA" if language=="uk" else "ru-RU")
+        _w(rp,"lang",val={"uk":"uk-UA","ru":"ru-RU","en":"en-US"}[language])
     return root
 
 
@@ -413,7 +428,7 @@ def _lines(title,parts,language,planned):
                 line=line.strip()
                 m=re.fullmatch(r"(#{1,6})\s+(.+)|\*\*(.{1,180})\*\*",line)
                 if m:
-                    kind="Heading2" if part["title"] or (m[1] and len(m[1])>1) else "Heading1"
+                    kind="Heading2" if part["title"] or (m[1] and len(m[1])>2) else "Heading1"
                     line=m[2] or m[3]
                     if line in (title,part["title"]):
                         continue
@@ -625,7 +640,7 @@ def add_chapter(home,draft_id,title,text,sources=()):
         return _status(state)
 
 
-def export_draft(home,draft_id,fmt=None,*,clean=False):
+def export_draft(home,draft_id,fmt=None,*,clean=False,filename=""):
     with _LOCK:
         state=_load(home,draft_id)
-    return _export(home,state["title"],state["parts"],fmt or state["format"],state["language"],len(state["chapters"]),clean=clean)
+    return _export(home,state["title"],state["parts"],fmt or state["format"],state["language"],len(state["chapters"]),clean=clean,filename=filename)

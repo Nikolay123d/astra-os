@@ -9,16 +9,54 @@ function node(type,text,action){
 function rpc(op,data={},onDelta){
  const i=++number;
  return new Promise(res=>{
+  const progress=op==="chat"?turn122():null;
   const timeout=op==="browser111"?38000:op==="test"?22000:op==="reminders-due"?10000:op==="chat"?600000:125000;
   let alarm;
   const renew=()=>{
    clearTimeout(alarm);
-   alarm=setTimeout(()=>{pending.delete(i);if(op==="chat")rpc("stop");res({error:"Истекло время ожидания."});},timeout);
+   alarm=setTimeout(()=>{pending.delete(i);progress?.end();if(op==="chat")rpc("stop");res({error:"Истекло время ожидания."});},timeout);
   };
   renew();
-  pending.set(i,{finish:r=>{clearTimeout(alarm);res(r)},onDelta,renew});
+  pending.set(i,{finish:r=>{clearTimeout(alarm);progress?.end();res(r)},onDelta,renew,progress});
   post("rpc "+JSON.stringify({...data,i,op}).replace(/[^\x00-\x7f]/g,c=>"\\u"+c.charCodeAt(0).toString(16).padStart(4,"0")));
  });
+}
+// The header belongs to the current request until its final RPC or timeout.
+// Count total time from dispatch, including retries, never the previous turn.
+function turn122(){
+ const clock=$("latency"),status=$("job122"),start=performance.now();
+ let lang="ru",step="preparing",done="",ended=false;
+ const label=()=>window.Aurora113?.stage122?.(lang,step)||"Готовлю ответ…";
+ function tick(){
+  if(ended)return;
+  const sec=Math.max(0,Math.floor((performance.now()-start)/1000));
+  const timer=[Math.floor(sec/60),sec%60].map(n=>String(n).padStart(2,"0")).join(":");
+  const line=(stopping?window.Aurora113?.stage122?.(lang,"stop"):label())+done;
+  if(status.textContent!==line)status.textContent=line;
+  if(clock.textContent!==timer)clock.textContent=timer;
+  clock.title=line+" · "+timer;
+ }
+ function update(msg){
+  if(ended)return;
+  if(["ru","uk","en"].includes(msg.documentLanguage))lang=msg.documentLanguage;
+  const next=msg.document119||(msg.searching?"sources":msg.restart&&!msg.delta?"retry":"stream");
+  if(next!==step||msg.restart)done="";
+  step=next;
+  const count=msg.document||msg;
+  if(Number.isSafeInteger(count.planned)&&count.planned>0&&Number.isSafeInteger(count.done)&&count.done>=0&&count.done<=count.planned)
+    done=" · "+count.done+"/"+count.planned;
+  else if(step==="compress"&&Number.isSafeInteger(msg.part)&&Number.isSafeInteger(msg.parts)&&msg.part>0&&msg.part<=msg.parts)
+    done=" · "+msg.part+"/"+msg.parts;
+  tick();
+ }
+ clock.classList.add("running122");
+ status.hidden=false;tick();
+ const token=setInterval(tick,500);
+ return {update,end(){
+   if(ended)return;
+   ended=true;clearInterval(token);status.hidden=true;status.textContent="";
+   clock.classList.remove("running122");clock.textContent=clock.title="";
+ }};
 }
 const frame=$("avatar").firstElementChild;
 function place(){
@@ -84,7 +122,9 @@ function work(on){
 let voiceEpoch=0,player=null;
 const startup119=node("div","");
 startup119.id="startup119";startup119.hidden=true;startup119.setAttribute("role","status");
-$("chat").append(startup119);
+const job122=node("div","");
+job122.id="job122";job122.hidden=true;job122.setAttribute("role","status");
+$("messages").before(startup119,job122);
 const startupJobs119=new Map();
 function loading119(task,label){
  if(label)startupJobs119.set(task,label);else startupJobs119.delete(task);
@@ -125,12 +165,11 @@ host.addEventListener("message",async e=>{
  if(tag==="reply"){
    const msg=JSON.parse(v),entry=pending.get(msg.i);
    if(!entry)return;
-   if(msg.document119){
-     entry.renew?.();
-     if(!stopping)notice(({compress:"Разбираю задание · часть "+msg.part+" из "+msg.parts,sources:"Проверяю источники…",outline:"Составляю план и тезисы…",model:"Модель пишет документ…",review:"Сверяю текст с материалами…",save:"Проверяю файл…"})[msg.document119]||"Готовлю документ…");
-     return;
+   if(msg.document119||msg.searching||typeof msg.delta==="string"){
+     entry.renew?.();entry.progress?.update(msg);
    }
-   if(msg.searching){if(!stopping){const line="Секундочку, проверяю информацию в интернете.";notice(line);if($("voice").checked)say(line)}return}
+   if(msg.document119)return;
+   if(msg.searching){if(!stopping&&!talking&&$("voice").checked)say(window.Aurora113?.stage122?.(msg.documentLanguage,"sources")||"Проверяю источники.");return}
    if(typeof msg.delta==="string"){entry.onDelta?.(msg.delta,!!msg.restart);return}
    pending.delete(msg.i);entry.finish(msg);return;
  }
@@ -326,7 +365,11 @@ function message(m){
  const latestDraft118=sessions.find(r=>r.id===sid)?.messages?.at(-1);
  window.Aurora113.format(el,m.draft && (latestDraft118!==m || !m.file || m.failedDocument) ? {...m,remaining:0}:m);
  if(m.model)window.Shell112?.illustrate(el,m);
- if(m.model){const label=m.model+" · "+(m.ms/1000).toFixed(2)+" с";el.append(node("small",label));txt("latency",label);$("latency").title="Последний ответ · "+label}
+ if(m.model){
+   const label=m.model+(Number.isFinite(m.ms)&&m.ms>=0?" · "+(m.ms/1000).toFixed(2)+(m.documentLanguage==="en"?" s":" с"):"");
+   el.append(node("small",label));
+   if(!working){txt("latency",label);$("latency").title=({uk:"Остання відповідь",en:"Last reply"})[m.documentLanguage]||"Последний ответ";$("latency").title+=" · "+label}
+ }
  const area=$("messages");area.append(el);area.scrollTop=area.scrollHeight;
 }
 $("new").onclick=()=>{if(!working){sid="";render();notice("");$("draft").focus()}};
@@ -654,13 +697,13 @@ $("send").onsubmit=async e=>{
  $("draft").value="";notice("");if(!information&&local(text))return;
  working=true;stopping=false;deferredMood="";silent();work(true);warmVoice118();
  $("submit").hidden=true;$("stop").hidden=false;$("active").disabled=true;
- $("empty")?.remove();message({role:"user",text});notice("Готовлю ответ…");
+ $("empty")?.remove();message({role:"user",text});
  const area=$("messages");
  const live=AstraVoice.live119?.();
  let partial=null;
  const r=await rpc("chat",{text,sid,online:window.astraInternetAllowed?.()===true},(delta,restart)=>{
    if(stopping)return;
-   if(restart){partial?.remove();partial=null;notice("Проверяю другой вариант…")}
+   if(restart){partial?.remove();partial=null}
    if(!delta){if(restart)live?.feed("",true);return}
    const follow=area.scrollHeight-area.scrollTop-area.clientHeight<48;
    if(!partial){

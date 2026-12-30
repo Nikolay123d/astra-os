@@ -28,9 +28,12 @@ const noop=()=>{};
 function form(){
  const controls=Object.create(null),traffic=[],gallery=[],notices=[];
  let clock=0,wire="",submitted;
+ const intervals=new Map();
  const el=()=>({value:"",style:{},hidden:true,open:false,dataset:{},classList:{add:noop,remove:noop},click:noop,insertAdjacentElement:noop,append:noop,remove:noop,setAttribute:noop});
  const ctrl=id=>controls[id]??=el();
  const ctx={console,setTimeout:()=>0,clearTimeout:noop,performance:{now:()=>clock+=1000},addEventListener:noop,
+  setInterval(fn,ms){assert(ms>0);const key=Symbol();intervals.set(key,fn);return key},
+  clearInterval(key){assert(intervals.delete(key),"Unexpected timer cleanup")},
   document:{getElementById:ctrl,createElement:el,body:el()},startupJobs119:new Set(),
   AstraVoice:{},silent:noop,react:noop,mood:noop,warmVoice118:noop,browser:noop,work:noop,render:noop,
   say:noop,message:noop,notice:s=>notices.push(s),openProfile:n=>gallery.push(n),Shell112:{open:noop},
@@ -40,6 +43,12 @@ function form(){
     assert(wire.length<cap&&!/[^\x20-\x7e]/.test(wire));
     const r=JSON.parse(wire);traffic.push(r);
     // Browser calls return success. A chat error should preserve user input.
+    if(r.op==="chat"){
+      assert.equal(intervals.size,1);
+      assert(!ctrl("job122").hidden);
+      for(const tick of intervals.values())tick();
+      assert.match(ctrl("latency").textContent,/^\d+:\d\d$/);
+    }
     ctx.reply=r.op==="chat"?{error:"synthetic rejection"}:{state:"VERIFIED",message:"fixture"};
     vm.runInContext("pending.get("+r.i+").finish(reply)",ctx);
   }}}
@@ -52,7 +61,7 @@ function form(){
  for(const code of [read("web/clarify117.js"),read("web/intent111.js"),read("../browser_intent.js")])run(code);
  run(source(app,"const adapters111","function modal("));
  run(source(native,"(() => {",' if($("apps"))')+"})();");
- run("window.Aurora113=(()=>{"+source(aurora," function route(t){"," return {format,go")+"return {route}})();");
+ run("window.Aurora113=(()=>{"+source(aurora," function route(t){"," return {format,")+"return {route}})();");
  run("window.AstraTour=(()=>{const activeTour=false,dialog={open:false};"+source(guide," function handle(raw){"," return {get active(){")+"return {handle}})();");
  ctrl("send").requestSubmit=()=>submitted=ctrl("send").onsubmit({preventDefault:noop});
  return async text=>{
@@ -61,6 +70,8 @@ function form(){
    assert(!submitted);
    ctrl("draft").onkeydown({key:"Enter",shiftKey:false,preventDefault:noop});
    await submitted;await new Promise(r=>setImmediate(r));
+   assert.equal(intervals.size,0,"Request timer leaked");
+   assert(ctrl("job122").hidden);
    return {traffic,gallery,restored:ctrl("draft").value===text.trim(),wireBytes:Buffer.byteLength(wire),notices};
  };
 }
@@ -77,6 +88,9 @@ async function check(id,text,expected="chat",argument,target){
   ["long",requests.long],["short",requests.short],["long+long",requests.long+requests.long],
   ["long x4",[requests.long,requests.long,requests.long,requests.long].join("\n")],
   ["new subject","Подготовь эссе о вулканах Исландии. Сохрани в файле вулканы.md."],
+  ["rc12 Ukrainian","Підготуй документ українською мовою про історію Праги, додай 3 джерела."],
+  ["rc12 English","Write a two-part overview of Prague in English and save it as a Markdown file."],
+  ["rc12 ten photos","Найди десять фотографий Праги и отправь в чат."],
   ["report","Напиши отчёт о выращивании яблонь"],
   ["markdown","Напиши в файле notes.md памятку о выращивании яблонь"],
   ["file","Напиши файл memo.md о том, как выбирать книги"],

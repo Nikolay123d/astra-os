@@ -40,14 +40,25 @@ const AstraVoice=(()=>{
   }
   function plain121(input) {
     // Keep readable captions, never the URL, table separators or code fences.
-    return String(input||"")
-      .replace(/^\s*(?:\x60{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^\s*(?:\x60{3,}|~{3,})[^\n]*|$(?![\s\S]))/gmu," ")
-      .replace(/^[ \t]*(?:\|[^\n]*|[^\n|]{1,250}\|[^\n|]*\|[^\n]*|:?-{3,}:?\s*\|[^\n]*)$/gmu," ")
+    let fence="";
+    return String(input||"").split(/\r\n?|\n/u).filter(line=>{
+        const s=line.trim();
+        if(fence){
+          if(s.startsWith(fence)&&!s.split(fence[0]).join(""))fence="";
+          return false;
+        }
+        fence=s.match(/^(?:\x60{3,}|~{3,})/u)?.[0]||"";
+        return !fence&&!s.includes("|");
+      }).join("\n")
       .replace(/^[ \t]*\[[^\]\n]+\]:[ \t]*\S+.*$/gmu," ")
       .replace(/!?\[([^\]\n]*)\]\((?:[^()\n]|\([^()\n]*\))*\)/gu,"$1")
-      .replace(/<?(?:https?:\/\/|www\.|mailto:|file:\/\/)\S+/giu," ")
+      .replace(/!?\[([^\]\n]+)\]\[[^\]\n]*\]/gu,"$1")
+      .replace(/\[(?:s?\d+(?:\s*[,–-]\s*s?\d+)*|\^[^\]]+)\]|<\/?[a-z][^>\n]*>/giu," ")
+      .replace(/(?:[a-z][a-z0-9+.-]{1,20}:\/\/|www\.|mailto:|data:|[\p{L}\d._+-]{1,128}@)\S+/giu," ")
+      .replace(/(?<![\p{L}\d_.-])(?:[\p{L}\d_-]{1,63}\.)+(?:com|org|net|io|dev|gov|edu|info|ai|ru|рф|ua|uk|cz|de|eu|me|app|test|example|[a-z]{2,20}(?=[/?#]))(?![\p{L}\d_-])(?:[/?#:%]\S*)?/giu,
+        s=>s.toLowerCase()==="chess.com"?"Чес точка ком":" ")
       .replace(/^[ \t]*(?:#{1,6}\s*|[-+*>]\s+|[-=_]{3,}\s*$)/gmu," ")
-      .replace(/[\x60*_#|~<>]+/gu," ").replace(/[ \t]+/gu," ")
+      .replace(/[\x60*_#|~<>\[\]]+/gu," ").replace(/[ \t]+/gu," ")
       .replace(/[ \t]+([.,!?])/gu,"$1").trim();
   }
   function speechParts(input,brief=false) {
@@ -67,6 +78,7 @@ const AstraVoice=(()=>{
     let segment = "";
     for (const sentence of sentences) {
       for (const part of sentence.match(/.{1,156}(?=\s|$)|\S{1,156}/gu) || []) {
+        if(!part.trim())continue;
         if (segment && (segment.length >= 20 || segment.length + part.length + 1 > 170 ||
             (!result.length && segment.length>=6 && (part.length>30 || /[!?]$/u.test(segment))))) {
           result.push(segment);
@@ -159,7 +171,7 @@ const AstraVoice=(()=>{
  function live119(manual=false){
    const voice=config.speech;
    if(!voice||(!manual&&(!$("voice").checked||window.AstraTour?.active)))return null;
-   let source="",cursor=0,finished=false,aborted=false,busy=false,started=false;
+   let source="",cursor=0,finished=false,aborted=false,busy=false,started=false,fence122="";
    let retry=false,heard="",generation=0,playing=false,pending=0;
    const queue=[];
    function release(){
@@ -269,15 +281,25 @@ const AstraVoice=(()=>{
        const rest=source.slice(cursor);
        // Streaming deltas may split a URL, link caption, fenced block or row.
        // Never pronounce a prefix of one before the complete unit arrives.
-       const fence=rest.match(/^\s*(\x60{3,}|~{3,})/u);
-       if(fence){
-         const end=rest.indexOf("\n"+fence[1],fence[0].length);
-         if(end<0){if(finished)cursor=source.length;break}
-         cursor+=end+1+fence[1].length;continue;
+       const firstLine=rest.indexOf("\n");
+       const row=rest.slice(0,firstLine<0?undefined:firstLine);
+       if(fence122||/^\s*(?:\x60{3,}|~{3,})/u.test(row)){
+         if(firstLine<0&&!finished)break;
+         const s=row.trim();
+         if(!fence122)fence122=s.match(/^(?:\x60{3,}|~{3,})/u)[0];
+         else if(s.startsWith(fence122)&&!s.split(fence122[0]).join(""))fence122="";
+         cursor+=firstLine<0?rest.length:firstLine+1;
+         continue;
        }
        let n=boundary119(rest);
-       const firstLine=rest.indexOf("\n");
-       if(/[|\[]|https?:\/\/|www\./iu.test(rest.slice(0,firstLine<0?undefined:firstLine))){
+       // A URL later in the same delta must not delay an already complete
+       // first sentence. A whole table row must always be discarded.
+       const marker=row.search(/[\[<@]|[a-z][a-z0-9+.-]{1,20}:\/\/|www\.|mailto:|data:|[\p{L}\d-]{1,63}\.[a-z]{2,20}\//iu);
+       // boundary119 can also return a length-based cut at a space, e.g.
+       // just before a long incomplete Markdown link. Only release a real
+       // sentence there, never an orphaned lead-in such as "Смотрите".
+       const complete=marker>=0&&n>0&&n<=marker&&/[.!?…]["»”)]?$/u.test(row.slice(0,n).trimEnd());
+       if(row.includes("|")||marker>=0&&!complete){
          if(firstLine<0&&!finished)break;
          n=firstLine<0?rest.length:firstLine+1;
        }
@@ -300,7 +322,7 @@ const AstraVoice=(()=>{
    function feed(delta,restart){
      if(aborted||finished)return;
      if(restart){
-       reset();source="";cursor=0;retry=started;
+       reset();source="";cursor=0;fence122="";retry=started;
      }
      source+=delta;
      if(!retry)drain();
@@ -309,7 +331,7 @@ const AstraVoice=(()=>{
      if(aborted){if(!working&&!talking)work(false);return true}
      if(!started)return false;
      if(source.trim()!==answer.trim()){
-       reset();retry=true;cursor=0;source=answer;
+       reset();retry=true;cursor=0;fence122="";source=answer;
      }
      finished=true;
      drain();

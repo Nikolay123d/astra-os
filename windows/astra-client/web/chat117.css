@@ -24,7 +24,11 @@
 #heading119{flex:1;min-width:0;position:relative;isolation:isolate;padding-inline:11px}
 #heading119::before{content:"";position:absolute;inset:-5px 0;z-index:-1;background:linear-gradient(110deg,#081c37da,#0b1438cf);border:1px solid #78ffeA42;border-radius:12px;pointer-events:none}
 #chat #aiInfo119{color:#d8e6f4}
-#chat #startup119{bottom:clamp(124px,17vh,164px)}
+#chat #conversation112 :is(#startup119,#job122):not([hidden]){display:flex;align-items:center;gap:8px;align-self:stretch;flex:none;margin:0 4px;box-sizing:border-box;min-width:0;max-width:100%;overflow-wrap:anywhere;white-space:normal;line-height:1.35;font-size:13px;border-radius:9px;padding:4px 10px;color:#c6e8fa;background:#0a1e38ed}
+#chat #job122[hidden]{display:none}
+#chat #conversation112 #job122:not([hidden]){color:#a7fcee;border-left:2px solid #50e8da}
+#chat #topic119 #latency.running122{display:inline-block;flex:none;font-variant-numeric:tabular-nums;color:#abfff0}
+#chat #messages .streaming{white-space:pre-wrap;overflow-wrap:anywhere}
 #topic119{display:flex;align-items:center;gap:8px;min-width:0}
 #topic119:has(#title112:empty):has(#latency:empty){display:none}
 #topic119 #title112{line-height:1.12;font-size:clamp(18px,1.66vw,23px)}
@@ -56,8 +60,13 @@
 #chat #messages .tools113 button.source120:is(:hover,:focus-visible){border-color:#68f2e6;background:#0b3652}
 @media(max-height:650px){#chat #conversation112{gap:5px;padding-bottom:3px}#chat #head112{min-height:48px;padding-block:2px}#check119{margin-top:-3px}}
 .research121 {display:grid;grid-template-columns:minmax(0,1fr);flex:1 0 100%;width:100%;gap:7px;overflow-wrap:anywhere;padding-block:9px}
-.research121 .source120 {white-space:normal;height:auto;width:100%;display:flex;flex-flow:row wrap;gap:6px;align-items:center;text-align:left;overflow-wrap:anywhere}
-.research121 .source120 small {flex-basis:100%}
+#chat #messages .tools113 .research121 button.source120 {white-space:normal;height:auto;width:100%;display:grid;grid-template-columns:minmax(0,1fr);gap:5px;text-align:left;overflow-wrap:anywhere;line-height:1.45}
+#chat #messages .tools113 .source120 :is(strong,small,span){display:block;max-width:100%;min-width:0;white-space:pre-line;overflow-wrap:anywhere;line-height:1.45;margin:0}
+#chat #messages .tools113 .source120 strong{font-weight:600;color:#f1fbff}
+#chat #messages .tools113 .source120 small{font-size:.91em;color:#bed3eb}
+#chat #messages .file117{max-width:100%;white-space:normal;overflow-wrap:anywhere;height:auto}
+#chat #messages .docWarning122{display:block;color:#cedff0;margin-block:10px;font-size:.88em;line-height:1.45;overflow-wrap:anywhere}
+#chat #messages .source120 .unofficial122{color:#ffdaa4}
 .research121 details,.document121 {max-width:100%;min-width:0;overflow-wrap:anywhere;padding:6px 0}
 .research121 details {font-size:.87em;color:var(--secondary,#c6deef)}
 .research121 summary,.document121 summary {cursor:pointer;color:#79f4e3}

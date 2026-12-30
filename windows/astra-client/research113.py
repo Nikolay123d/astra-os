@@ -8,7 +8,7 @@ import threading
 import time
 from html.parser import HTMLParser
 from concurrent.futures import FIRST_COMPLETED,ThreadPoolExecutor,wait
-from urllib.parse import quote,unquote,urlencode,urlsplit
+from urllib.parse import quote,unquote,urlencode,urlsplit,parse_qsl
 import research
 import knowledge as web
 
@@ -68,6 +68,14 @@ NO_PLACE.update(k for pair in WEEKDAYS for k in pair.split('|'))
 
 def _public(q):
     if not isinstance(q,str) or len(q)>450 or PRIVATE.search(q) or UNSAFE.search(q) or web.INJECTION.search(q):return ''
+    # A caller may pass a document request instead of a short subject. Refuse
+    # possible identifiers, file paths and embedded transport instructions
+    # before stripping any part of it or using a public service.
+    if (re.search(r"[\u200b-\u200f\u202a-\u202e\u2066-\u2069]|%[a-f0-9]{2}|[?&][^\s]*=|"
+            r"\b\S+\.(?:docx?|md|txt|pdf|xlsx?|csv|png|jpe?g|zip|log|env|exe)\b|"
+            r"(?:^|\s)/(?:users|home|var|etc|mnt|tmp)/|\b(?:пароль|токен|сесія|куки|cookie|oauth|auth|api[-_ ]?key|"
+            r"моя|мою|мой|меня|мої|свій|профіль|сотрудник|рахунок|адреса|адресу|адресою)\b",q,re.I)
+            or privacy_rule(q)):return ''
     return web.public_topic(q)
 
 def _weather_intent(q):
@@ -255,6 +263,11 @@ def _nominative(s):
 
 def _subject(q):
     s=web.topic(q)
+    s=re.sub(r"^(?:напиши|подготовь|підготуй|склади|составь|покажи|создай|створи)\s+(?:мне |мені )?"
+             r"(?:обзор|огляд|реферат|отч[её]т|статью|статтю|исследование|дослідження|документ|материалы|матеріали)\s+"
+             r"(?:о|об|про|щодо|на тему|по теме|за темою)\s+", "",s,flags=re.I)
+    s=re.split(r"(?:[.?!;,]\s*|\s+)(?:и |та |і )?(?:сохрани|сохранить|збережи|надай файл|создай файл|запиши в|"
+               r"в формате|у форматі|сделай для скачивания|сделай таблицу)\b",s,maxsplit=1,flags=re.I)[0].strip()
     s=re.sub(r"^(?:(?:информацию|інформацію|сведения|источники|джерела|материалы|данные)(?:\s+по теме)?\s+)?(?:о|об|про|по|щодо)\s+","",s,flags=re.I)
     s=re.split(r"\s+(?:с|со|з|із)\s+(?:подробными |детальними )?(?:выводами|таблиц(?:ей|ами)|иллюстрациями|оглавлением|висновками|таблиц(?:ею|ями))\b",s,flags=re.I,maxsplit=1)[0].strip(" ,")
     # Strip writing instructions after checking the entire original phrase
@@ -358,7 +371,14 @@ _PAGES={
     "www.nasa.gov":r"/(?:general|science|missions|solar-system|technology|earth)/",
     "oceanservice.noaa.gov":r"/(?:facts|education)/",
     "www.britannica.com":r"/(?:science|topic|technology|biography|place|event|animal|art)/",
-    "www.energy.gov":r"/(?:articles|eere|science|energysaver)/",
+    "www.energy.gov":r"/(?:articles|eere|science|energysaver|cmei/systems)/",
+    "www.w3.org":r"/TR/[a-z][a-z0-9-]+/?$",
+    "www.rfc-editor.org":r"/rfc/rfc[1-9]\d{0,4}\.txt$",
+    "www.iea.org":r"/energy-system/(?:renewables|electricity|transport)/",
+    "www.esa.int":r"/(?:Science_Exploration|Applications|Enabling_Support)/",
+    "www.nist.gov":r"/(?:news-events|programs-projects|publications|topics)/",
+    "www.nature.com":r"/articles/[a-zA-Z0-9-]+$",
+    "www.khanacademy.org":r"/(?:science|math|humanities|computing)/",
     "www.usgs.gov":r"/(?:faqs|special-topics|centers|programs|news)/",
 }
 
@@ -372,10 +392,29 @@ def _article(url):
     return "https://"+p.hostname+p.path
 
 _WIKI_HOSTS={"ru.wikipedia.org","uk.wikipedia.org","en.wikipedia.org"}
+_SECONDARY={"www.britannica.com","www.khanacademy.org","www.nature.com","developer.mozilla.org"}
 _FIXED_DOCS={
     "https://raw.githubusercontent.com/ggml-org/llama.cpp/master/README.md",
     "https://openrouter.ai/docs/guides/overview/auth/byok",
 }
+
+def _official_query(p):
+    # Never label arbitrary query parameters on a service host as received
+    # weather or currency evidence. Accept only URLs these clients construct.
+    if p.hostname=="bank.gov.ua" and p.path=="/NBU_Exchange/exchange_site":
+        return bool(re.fullmatch(r"start=(\d{8})&end=\1(?:&valcode=[a-z]{3})?&sort=exchangedate&order=desc&json",p.query))
+    if p.hostname!="api.open-meteo.com" or p.path!="/v1/forecast":return False
+    try:
+        params=parse_qsl(p.query,keep_blank_values=True,strict_parsing=True,max_num_fields=7)
+        query=dict(params)
+        if len(params)!=len(query) or urlencode(params)!=p.query:return False
+        lat,lon=(float(query.pop(k)) for k in ("latitude","longitude"))
+        if not -90<=lat<=90 or not -180<=lon<=180:return False
+        if query.pop("hourly","temperature_2m,precipitation_probability")!="temperature_2m,precipitation_probability":return False
+        if query.pop("current","temperature_2m")!="temperature_2m":return False
+        return query==dict(daily="temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+                           timezone="auto",forecast_days="8")
+    except (ValueError,KeyError):return False
 
 def _tier(url,kind,title):
     """Classify a successful read only on its exact public origin and route."""
@@ -388,13 +427,22 @@ def _tier(url,kind,title):
     if kind=="page":
         if url in _FIXED_DOCS:return "tier_1_official"
         if _article(url)==url:
-            return "tier_2_web" if p.hostname=="www.britannica.com" else "tier_1_official"
+            return "tier_2_web" if p.hostname in _SECONDARY else "tier_1_official"
     if kind=="api":
         if url=="https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml":return "tier_1_official"
-        if p.hostname=="bank.gov.ua" and p.path=="/NBU_Exchange/exchange_site" and p.query:return "tier_1_official"
-        if p.hostname=="api.open-meteo.com" and p.path=="/v1/forecast" and p.query:return "tier_1_official"
+        if _official_query(p):return "tier_1_official"
         if re.fullmatch(r"https://api\.openalex\.org/works/W\d{1,14}",url):return "tier_2_web"
     return ""
+
+class _CurrentRead(dict):
+    """Keep local provenance across normalization, never in serialized input."""
+    __slots__=("read_at","receipt")
+    def __init__(self,row,at):
+        super().__init__(row)
+        self.read_at=at
+        self.receipt=self._fields()
+    def _fields(self):
+        return tuple(self.get(k) for k in ("url","title","excerpt","verified","source_kind","status","fetched_at"))
 
 def source_records(rows,*,verified_only=True,limit=6):
     """Normalize this request's retrieval results, not model text or cached citations.
@@ -404,9 +452,19 @@ def source_records(rows,*,verified_only=True,limit=6):
     """
     records=[]
     seen=set()
+    if limit<=0:return []
     now=dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00","Z")
+    clock=time.monotonic()
     for row in rows:
         if not isinstance(row,dict):continue
+        if isinstance(row,_CurrentRead):
+            if row.receipt!=row._fields() or not 0<=clock-row.read_at<=300:continue
+            stamp,at=row["fetched_at"],row.read_at
+        elif "fetched_at" in row:
+            # A transcribed, persisted or pre-dated receipt is not a new read.
+            continue
+        else:
+            stamp,at=now,clock
         url,title,excerpt=(row.get(k) for k in ("url","title","excerpt"))
         if not _url(url) or not _safe_content(title) or not _safe_content(excerpt):continue
         title=title.strip()
@@ -425,9 +483,9 @@ def source_records(rows,*,verified_only=True,limit=6):
         seen.add(key)
         item=dict(id="S"+str(len(records)+1),url=url,title=title,excerpt=excerpt,
                   tier=tier or "tier_2_web",verified=bool(tier),source_kind=kind,
-                  status="verified" if tier else "unverified",fetched_at=now)
+                  status="verified" if tier else "unverified",fetched_at=stamp)
         if _safe_content(row.get("section")):item["section"]=row["section"]
-        records.append(item)
+        records.append(_CurrentRead(item,at))
         if len(records)>=max(1,min(12,int(limit))):break
     return records
 
@@ -443,6 +501,11 @@ class _Paragraphs(HTMLParser):
         self.in_title=False
 
     def handle_starttag(self,tag,attrs):
+        # HTML permits </head> to be omitted. Keep ignoring scripts, forms,
+        # templates and nested hidden content even on a malformed page.
+        if tag=="body" and self.skip==["head"]:
+            self.skip.clear()
+            self.in_title=False
         if not self.skip or self.skip==["head"]:
             attr=dict(attrs)
             if tag=="title":self.in_title=True
@@ -482,6 +545,92 @@ def _read_article(q,row):
     candidates=[s for s in doc.body if _terms(s)&keys]
     excerpt=_excerpt(" ".join(candidates[:45]),keys)
     if len(_terms(excerpt)&keys)<min(2,len(keys)):return []
+    return [(title,url,excerpt)]
+
+# Publisher hints are static routes, never text or citations. Successful pages
+# must independently pass transport, canonical URL, content and topic checks.
+_SOLAR=re.compile(r"\b(?:solar (?:power|energy|photovoltaic\w*)|(?:сонячн|солнечн)\w+ (?:енерг|энерг|батар|панел)\w*)",re.I)
+_MCP=re.compile(r"\b(?:mcp|model context protocol)\b",re.I)
+_CATALOG="https://modelcontextprotocol.io/llms.txt"
+_MCP_ROOT="https://modelcontextprotocol.io/specification/"
+_MCP_ROUTES={
+    "index.md":("Model Context Protocol","Введение"),
+    "server/tools.md":("tools","Вызов инструментов"),
+    "architecture/index.md":("architecture clients servers","Архитектура"),
+    "basic/authorization/index.md":("authorization","Безопасность"),
+    "server/resources.md":("resources","Ресурсы"),
+    "basic/transports/index.md":("transports","Транспорт"),
+}
+_PYTHON=frozenset("json asyncio pathlib csv sqlite3 logging unittest hashlib typing argparse datetime subprocess threading collections itertools math dataclasses functools secrets zoneinfo pickle socket decimal email base64".split())
+_CSS={"grid":"css-grid-2","flexbox":"css-flexbox-1","selectors":"selectors-4",
+      "cascade":"css-cascade-5","animations":"css-animations-1","transforms":"css-transforms-1"}
+_JSON_RFC="https://www.rfc-editor.org/rfc/rfc8259.txt"
+
+def _mcp_routes(subject):
+    """Read the current release list. Reconstruct only known dated spec URLs."""
+    catalog=web.fetch(_CATALOG)
+    if not catalog:return []
+    seen={}
+    for day,leaf in re.findall(r"(?m)^- \[[^\]\r\n]{1,120}\]\(https://modelcontextprotocol\.io/specification/(\d{4}-\d\d-\d\d)/([a-z/-]+\.md)\)\s*$",catalog):
+        if leaf not in _MCP_ROUTES:continue
+        try:when=dt.date.fromisoformat(day)
+        except ValueError:continue
+        if when<=dt.datetime.now(dt.timezone.utc).date():seen.setdefault(day,set()).add(leaf)
+    versions=[day for day,leaves in seen.items() if "index.md" in leaves]
+    if not versions:return []
+    requested=re.search(r"\b\d{4}-\d\d-\d\d\b",subject)
+    date=requested[0] if requested else max(versions)
+    if date not in versions:return []
+    wanted=["index.md","server/tools.md","architecture/index.md"]
+    for pattern,leaf in ((r"защит|захист|безпек|безопас|риск|ризик|авторизац|security|authorization","basic/authorization/index.md"),
+                         (r"ресурс|resource","server/resources.md"),(r"транспорт|transport|stdio|http","basic/transports/index.md")):
+        if re.search(pattern,subject,re.I):wanted.insert(1,leaf)
+    return [(_MCP_ROOT+date+"/"+leaf,*_MCP_ROUTES[leaf]) for leaf in wanted if leaf in seen[date]]
+
+def _routes(subject):
+    words=set(re.findall(r"[a-z0-9]+",subject.casefold()))
+    items=[]
+    if "python" in words or re.search(r"\b(?:пайтон|питон|пітон)\w*",subject,re.I):
+        for module in sorted(words&_PYTHON):
+            items.append(("https://docs.python.org/3/library/"+module+".html",module,""))
+    if "json" in words or re.search(r"\brfc\s*8259\b",subject,re.I):
+        items.append((_JSON_RFC,"JSON",""))
+    if "css" in words:
+        for module,path in _CSS.items():
+            if module in words:items.append(("https://www.w3.org/TR/"+path+"/","CSS "+module,""))
+    if _SOLAR.search(subject):
+        items.append(("https://www.energy.gov/cmei/systems/how-does-solar-energy-work","solar energy",""))
+    return items[:4]
+
+def _read_standard(url,hint):
+    if _article(url)!=url or _tier(url,"page","")!="tier_1_official":return []
+    if url.startswith(_MCP_ROOT):
+        page=web.fetch(url).replace("\r\n","\n")
+        # Ignore front matter, navigation, links and executable examples.
+        heading=re.search(r"(?m)^# ([^#\n]{2,100})$",page)
+        if not heading:return []
+        title=heading[1].strip()+" · Model Context Protocol"
+        body=re.sub(r"(?ms)^ *(?:\x60\x60\x60|~~~).*?^ *(?:\x60\x60\x60|~~~)[^\n]*","",page[heading.end():])
+        parts=[]
+        for paragraph in re.split(r"\n\s*\n",body):
+            line=paragraph.strip()
+            if not line or line.startswith((">","#","!","<","|","-","*","{","[!")):continue
+            line=" ".join(re.sub(r"\[([^]\n]+)\]\([^)]+\)",r"\1",line).replace("\x60","").split())
+            if 40<=len(line)<=1300 and _safe_content(line) and not privacy_rule(line):parts.append(line)
+        excerpt=_excerpt(" ".join(parts[:16]),_terms(hint),640)
+    elif url==_JSON_RFC:
+        page=web.fetch(url).replace("\r\n","\n")
+        m=re.search(r"\n\s*([^\n]*\bJSON\b[^\n]*)\n\s*Abstract\s*\n(.*?)(?:\n\s*Status of This Memo|\f)",page,re.S)
+        if not m or not re.search(r"Request for Comments:\s+8259\b",page[:350]):return []
+        title="RFC 8259 · "+m[1].strip()
+        excerpt=_excerpt(m[2],{"json"})
+    else:
+        # A generated route has no title fallback. Require the publisher's title.
+        rows=_read_article(hint,{"url":url,"title":""})
+        if not rows:return []
+        title,_,excerpt=rows[0]
+    if not title or not _safe_content(title) or not _safe_content(excerpt) or privacy_rule(title+" "+excerpt):return []
+    if not _terms(hint)&_terms(excerpt):return []
     return [(title,url,excerpt)]
 
 def _article_detail(q,item,doc):
@@ -598,8 +747,9 @@ def _sources(q,cancel,timeout,limit,verified_only=False):
     budget=max(.01,min(12,float(timeout)))
     deadline=time.monotonic()+budget
     subject=_subject(q)
-    if not subject:return []
-    lang="uk" if re.search("[іїє]",q,re.I) else "en" if not re.search("[а-яё]",q,re.I) else "ru"
+    if not subject or not _public(subject) or not _terms(subject):return []
+    if re.search(r"\b(?:сохрани|збережи|отправь|відправ|опубликуй|скачай|надішли|прикрепи|submit|upload)\b",subject,re.I):return []
+    lang="uk" if re.search("[іїєґ]|сонячн|енергетик",q,re.I) else "en" if not re.search("[а-яё]",q,re.I) else "ru"
     jobs=[]
     discovery=[(web.duck,(subject,)),(web.bing,(subject,))]
     if re.search(r"windows|виндовс|microsoft|excel|word|azure|powershell|onedrive|віндовс",q,re.I):
@@ -623,6 +773,25 @@ def _sources(q,cancel,timeout,limit,verified_only=False):
         discovery.append((_papers,(subject,)))
     ranked=[]
     direct=set()
+    routes=_routes(subject)
+    other_publishers=bool(routes)
+    mcp=bool(_MCP.search(subject))
+    if mcp:
+        for _,docs in _bounded([(_mcp_routes,(subject,))],cancel,min(2,budget*.21)):
+            routes=docs+routes
+    reads=[(_read_standard,(url,hint)) for url,hint,_ in routes[:min(limit,5)]]
+    if reads and not cancel.is_set():
+        # Don't send a supplied question to a publisher. Route locally and
+        # request only public documents. Rank on their actual text.
+        for i,rows in _bounded(reads,cancel,max(.01,deadline-time.monotonic()-budget*.46)):
+            _,hint,section=routes[i]
+            for rank,row in _ranked(hint,rows,"page"):
+                if section:row["section"]=section
+                ranked.append((100-i,row))
+    if cancel.is_set():return []
+    primary_reads=sorted(ranked,key=lambda pair:-pair[0])
+    if len(primary_reads)>=limit or (mcp and len(primary_reads)>=2 and not other_publishers):
+        return source_records([row for _,row in primary_reads],verified_only=verified_only,limit=min(limit,6))
     def collect(batch,seconds):
         if not batch or seconds<=0 or cancel.is_set():return
         for i,rows in _bounded(batch,cancel,seconds):
@@ -632,19 +801,29 @@ def _sources(q,cancel,timeout,limit,verified_only=False):
             elif function is _papers:provider="abstract"
             else:provider="search"
             matches=_ranked(subject,rows,provider)
+            if mcp:
+                # MCP alone is ambiguous. Exclude unrelated acronyms,
+                # biological abbreviations and other uses of the same letters.
+                matches=[pair for pair in matches if re.search(
+                    r"model context protocol|протокол\w* (?:контекст\w* модел\w*|модельн\w* контекст\w*)",
+                    pair[1]["title"]+" "+pair[1]["excerpt"],re.I)]
             if provider=="specific" and (compare or len(pieces)>1):direct.update(row['url'] for _,row in matches)
             ranked.extend(matches)
-    # Resolve exact titles and the encyclopaedia catalogue first. Do not send
-    # the topic to search engines if those reads already cover the question.
-    collect(jobs,budget*.42)
-    primary=[row for _,row in ranked if row["source_kind"]=="api" and
-             _tier(row["url"],"api",row["title"])=="tier_1_wiki"]
+            if provider=="specific" and matches and primary_reads and len(pieces)==1:
+                # We already have a primary text and its exact article. Do
+                # not hold the answer for a slow broad search.
+                break
+    # Wikipedia comes next. Keep enough time for a targeted fallback.
+    remaining=max(0,deadline-time.monotonic())
+    collect(jobs,remaining*.44)
+    primary=[row for _,row in ranked if row["source_kind"] in ("api","page") and
+             _tier(row["url"],row["source_kind"],row["title"]) in ("tier_1_wiki","tier_1_official")]
     enough=(len({row["url"] for row in primary})>=min(2,limit) and
             len({row["excerpt"][:105] for row in primary})>=min(2,limit))
     if len(pieces)>1:
         enough=enough and all(any(_terms(part)&_terms(r["title"]) for r in primary) for part in pieces[-2:])
-    if not enough or re.search(r"\b(?:официальн\w*|офіційн\w*|official)\b",q,re.I):
-        collect(discovery,deadline-time.monotonic()-budget*.32)
+    if not enough or (not primary_reads and re.search(r"\b(?:официальн\w*|офіційн\w*|official)\b",q,re.I)):
+        collect(discovery,(deadline-time.monotonic())*.52)
     if cancel.is_set():return []
     seen,urls,domains,selected,extra=set(),set(),set(),[],[]
     secondary=[]
@@ -658,7 +837,7 @@ def _sources(q,cancel,timeout,limit,verified_only=False):
         url=row["url"]
         if url in lookup:continue
         lookup.add(url)
-        if row["source_kind"]=="api":
+        if row["source_kind"] in ("api","page"):
             candidates.append((rank,row))
             continue
         if row["verified"]:job=(_read_record,(row,))
@@ -670,7 +849,7 @@ def _sources(q,cancel,timeout,limit,verified_only=False):
             continue
         if len(secondary)<4 and sum(x[0][0] is job[0] for x in secondary)<2:
             secondary.append((job,rank,row))
-    if pieces:
+    if pieces and not mcp and not enough and (not primary_reads or lang!="en" and not re.search(r"[a-z]{3}",subject,re.I)):
         # A failed catalogue query needn't imply the article is missing.
         # Try canonical public pages, using the same transport and backoff.
         known={row["title"].casefold() for _,row in candidates if row["verified"]}
@@ -710,8 +889,8 @@ def _sources(q,cancel,timeout,limit,verified_only=False):
         (extra if host in domains and row['url'] not in direct else selected).append(row)
         domains.add(host)
     def order(row):
-        if not row["verified"]:return 2
-        return 0 if _tier(row["url"],row["source_kind"],row["title"]) in ("tier_1_wiki","tier_1_official") else 1
+        if not row["verified"]:return 3
+        return {"tier_1_official":0,"tier_1_wiki":1,"tier_2_web":2}.get(_tier(row["url"],row["source_kind"],row["title"]),3)
     return source_records(sorted(selected+extra,key=order),verified_only=verified_only,limit=min(limit,6))
 
 def materials(topic,cancel,*,online=False,timeout=9.0,limit=5,verified_only=False):
@@ -719,8 +898,9 @@ def materials(topic,cancel,*,online=False,timeout=9.0,limit=5,verified_only=Fals
     if online is not True or cancel.is_set() or timeout<=0 or limit<=0 or not isinstance(topic,str) or no_search(topic):return []
     q=_public(topic)
     if not q:return []
-    if _weather_intent(q):
-        for _,(answer,refs) in _bounded([(weather,(q,))],cancel,timeout):
+    service=_service(q)
+    if service:
+        for _,(answer,refs) in _bounded([(service,(q,))],cancel,timeout):
             return source_records([dict(r,verified=True,source_kind="api") for r in refs],limit=limit)
         return []
     return _sources(q,cancel,timeout,limit,verified_only)
@@ -730,6 +910,12 @@ def _exchange(q):
     if kind=='exchange' or kind=='fx_ask_CZK' or re.fullmatch(r'курс (?:чешской )?кроны',q,re.I):return web.rate()
     if re.fullmatch(r'fx_[A-Z]{3}_[A-Z]{3}',kind or ''):return research.quote(kind)
     return 'Уточни пару валют, например евро и чешская крона.',[]
+
+def _service(q):
+    if _weather_intent(q):return weather
+    if re.search(r'\bкурс\w*\b',q,re.I) and re.search("крон|CZK|евро|грив|доллар|EUR|USD|UAH",q,re.I):
+        return _exchange
+    return None
 
 _NEGATIVE_SEARCH=re.compile(
     r"\b(?:не (?:надо |нужно |треба |нужно мне )?(?:ищи|шука[йти]+|гугли|поищи|искать|проверяй|перевіряй|пошукай|собирай источники|подбирай источники|"
@@ -791,8 +977,7 @@ def check(text,turns,cancel,started=None,*,model=False):
         return 'Сформулируй публичный вопрос без личных данных.',[],None
     if started:started()
     try:
-        service=weather if _weather_intent(q) else _exchange if (
-            re.search(r'\bкурс\w*\b',q,re.I) and re.search("крон|CZK|евро|доллар|грив",q,re.I)) else None
+        service=_service(q)
         if service:
             for _,(answer,refs) in _bounded([(service,(q,))],cancel,9):
                 return answer,source_records([dict(r,verified=True,source_kind="api") for r in refs]),None

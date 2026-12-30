@@ -10,7 +10,7 @@ RULES=("Работай как редактор. Сохрани тему, жан�
        "Указывай [номер] у конкретного тезиса, не добавляй собственную библиографию, статусы проверки, ссылки или статусы экспорта. "
        "Никогда не сообщай о действиях программы от своего имени. Степень достоверности определяется материалами. "
        "Не утверждай, что протокол навязывает действия клиенту при каждом запросе. Числа и измерения только из материалов. "
-       "Остальное обозначай [нет данных]. Проверки и сохранение выполняет приложение.")
+       "Ограничения опиши словами в отдельном абзаце. Не вставляй заглушки, служебные фразы или непроверенные числовые оценки. Проверки и сохранение выполняет приложение.")
 MCP_RULE=("В этом задании MCP означает только Model Context Protocol. Не путай его с другими аббревиатурами. "
           "Разделяй протокол обнаружения и вызова инструментов и одиночный вызов функции. "
           "Сервер публикует инструменты, клиент запрашивает их список (tools/list) и вызывает выбранный инструмент (tools/call). "
@@ -49,19 +49,26 @@ class Manifest:
         self.checked=None
         self.records=[]
         self.links=[]
+        self.hit_keys=set()
+        self.language="ru"
+        self.progress=None
 
     def record(self,rows,*,fresh=True):
         keys=[]
         for r in rows:
             key=urldefrag(r["url"])[0]
-            current=dict(r)
-            verified=fresh and r.get("verified") is True and r.get("source_kind")!="snippet" and r.get("status")!="unverified"
+            import research113
+            current=r if fresh and isinstance(r,getattr(research113,"_CurrentRead",())) else dict(r)
+            verified=fresh and r.get("verified") is True and r.get("source_kind")!="snippet" and r.get("status") not in {"unverified","unavailable"}
             current.update(verified=verified,status="verified" if verified else "unverified")
+            if not fresh or key in self.rows:
+                self.hit_keys.add(key)
             if key in self.rows:
                 self.hits+=1
                 if verified and not self.rows[key]["verified"]:self.rows[key]=current
             else:
-                self.misses+=1
+                if fresh:self.misses+=1
+                else:self.hits+=1
                 self.rows[key]=current
             if key not in keys:keys.append(key)
         if keys:
@@ -78,7 +85,7 @@ class Manifest:
                      ("id","url","title","tier","fetched_at","excerpt","status","verified","source_kind","section")}
                      for row in rows if urldefrag(row["url"])[0] in allowed]
         for i,row in enumerate(self.records,1):
-            row.update(id="S"+str(i),excerpt=row["excerpt"][:600],cache_hit=False)
+            row.update(id="S"+str(i),excerpt=row["excerpt"][:600],cache_hit=urldefrag(row["url"])[0] in self.hit_keys)
         if self.search=="verified" and self.rows and not self.records:
             self.checked=None
             self.search="unverified"
@@ -88,17 +95,34 @@ class Manifest:
         return {"search":self.search,"export":self.export}
 
     def finish(self,meta):
-        audit(self.client,event="source_manifest",manifest=self.id,version=2,cache_hit=self.hits,
+        # This is the boundary between internal lookup flags and the versioned UI receipt.
+        by_url={urldefrag(r["url"])[0]:dict(r,status="fetched") for r in self.records}
+        for ref in meta.get("sources",()):
+            key=urldefrag(ref["url"])[0]
+            if key not in by_url:
+                # A previous response may be re-exported, never labelled as a fresh read.
+                import research113
+                old=self.rows.get(key,{})
+                by_url[key]=dict(id="S"+str(len(by_url)+1),url=ref["url"],title=ref["title"],
+                    tier=old.get("tier") or research113._tier(ref["url"],"page",ref["title"]) or "tier_2_web",
+                    status="unverified",verified=False,fetched_at=None,cache_hit=key in self.hit_keys)
+            row=by_url[key]
+            ref.update({k:row[k] for k in ("id","tier","status","verified","cache_hit","fetched_at")})
+            ref["sections"]=[x["section"] for x in self.links if x["source"]==row["id"]]
+        entries=list(by_url.values())
+        if self.progress:meta["document"]=self.progress
+        meta["documentLanguage"]=self.language
+        audit(self.client,event="source_manifest",manifest=self.id,version=3,cache_hit=self.hits,
               cache_miss=self.misses,search=self.search,export=self.export)
-        meta.update(toolStatus=self.tools(),sourceManifest=dict(version=2,id=self.id,checkedAt=self.checked,
-                   cache_hit=self.hits,cache_miss=self.misses,count=len(self.rows),no_sources=not self.records,
-                   entries=self.records,sections=self.links))
+        meta.update(toolStatus=self.tools(),sourceManifest=dict(version=3,id=self.id,checkedAt=self.checked,
+                   cache_hit=self.hits,cache_miss=self.misses,count=len(entries),no_sources=not self.records,
+                   entries=entries,sections=self.links))
 
 def clean_body(text):
     # All bibliography labels and status markers come from the tool layer.
-    text=re.split(r"(?im)^[ \t]*(?:#{1,6}\s*|\*\*)?(?:\d+[.)]\s*)?(?:источники|джерела|ссылки|sources|references)"
+    text=re.sub(r"(?im)^[ \t]*(?:#{1,6}[ \t]*|\*\*)?(?:\d+[.)]\s*)?(?:источники|джерела|ссылки|sources|references)"
                   r"(?:\s+(?:и|та|&|and)\s+(?:проверка|верификация|статус|проверки|перевірка|verification|ссылки))?"
-                  r"\s*(?:\([^\n)]{1,55}\))?[:* \t]*$",text)[0].strip()
+                  r"[ \t]*(?:\([^\n)]{1,55}\))?[:* \t]*$(?s:.*?)(?=^#{1,6}[ \t]+|\Z)","",text).strip()
     text=re.sub(r"(?i)\bстатeless\b","stateless",text)
     text=re.sub(r"(?i)\\?\[S?(\d{1,4})\\?\]",r"[\1]",text)
     text=re.sub(r"\[(\d+(?:\s*,\s*\d+)+)\]",lambda m:"".join("["+n.strip()+"]" for n in m[1].split(",")),text)
@@ -135,7 +159,19 @@ def missing(text,plan):
         if re.search(r"(?i)источник|джерела|sources",title):continue
         terms=[w[:5] for w in re.findall(r"\w{4,}",title.lower())]
         if terms and not any(w in text.lower() for w in terms):return "пропущен раздел «"+title+"»"
-    return ""
+    if is_mcp(task) and re.search(r"(?i)BYOK",task):
+        if re.search(r"(?i)\bBYOK\b[^\n.]{0,40}\b(?:на собственном сервере пользователя|данные никогда не покидают|всегда локальн)",text):
+            return "не определяй место обработки по владению ключом"
+
+        for row in text.splitlines():
+            if not row.strip().startswith("|"):continue
+            if re.search(r"(?i)\b(?:наиболее стабильн|минимальн\w* задерж|всегда дешевл|гарантированн\w* стабиль|самая быстрая|надійніш\w* за всі|most stable|always faster)",row):
+                return "таблица ранжирует варианты без замеров. Укажи только факторы, влияющие на результат"
+            if re.search(r"(?i)^\|\s*\**(?:Локальн|Облак|Гибрид|Хмар|Місцев|Гібрид|Local|Cloud|Hybrid)[^|]*\|\s*\**(?:высокая|низкая|средняя|висока|низька|середня|low|medium|high)\b",row):
+                return "без замеров не задавай абсолютный уровень задержки. Назови влияющие факторы в каждой строке"
+        if re.search(r"(?i)\bMCP\s+(?:поддерживает|обеспечивает|предоставляет|требует|реализует)\s+(?:режим\s+)?BYOK\b",text):
+            return "не приписывай MCP управление облачными ключами"
+    return coverage(text,plan)
 
 def criteria(text):
     checks=[]
@@ -153,7 +189,7 @@ def bindings(text,records,lang="ru"):
     """Map only explicit inline references. No assignments by keyword or position."""
     seen=set()
     result=[]
-    heading="Основний текст" if lang=="uk" else "Основной текст"
+    heading="Main text" if lang=="en" else "Основний текст" if lang=="uk" else "Основной текст"
     for line in text.splitlines():
         m=re.match(r"^\s*#{1,6}\s+(.+)$",line)
         if m:heading=re.sub(r"\[\d+\]","",m[1]).strip("* ")[:100]
@@ -178,6 +214,16 @@ def integrity(body,refs,language,plan=None):
         return "предложение на другом языке"
     other=r"\b(?:это|которые|для этого|что|использовать|является|позволяет|возможность)\b" if language=="uk" else r"\b(?:для цього|використовувати|цієї|що|дозволяє|можливість|який|перевірка)\b"
     if len(re.findall(other,prose.lower()))>=2:return "смешаны языки"
+    if language=="en" and re.search(r"(?i)\b[а-яіїєґ]{2,}\s+[а-яіїєґ]{2,}\s+[а-яіїєґ]{2,}",prose):
+        return "предложение на другом языке"
+    if re.search(r"(?i)\[(?:нет данн\w*|немає даних|no data|unverified|требует проверки)\]",body):
+        return "замени заглушки подтверждаемыми качественными описаниями без выдуманных чисел"
+    if refs:
+        import works117
+        for line in body.splitlines():
+            ids=re.findall(r"\[(\d{1,4})\]",line)
+            if ids and not works117.measures(line)<=works117.measures(" ".join(refs[int(k)-1]["excerpt"] for k in ids)):
+                return "замер не подтверждается именно указанным источником"
     table=[]
     for line in [*body.splitlines(),""]:
         if line.strip().startswith("|") and line.count("|")>=2:
@@ -189,9 +235,13 @@ def integrity(body,refs,language,plan=None):
                 not all(re.fullmatch(r"\s*:?-{3,}:?\s*",c) for c in table[1])):
                 return "нарушена структура таблицы"
             table=[]
+    if conflict:=contradictions(body):return conflict
     if body.count(chr(96)*3)%2 or re.search(r"(?i)(?:[,;:—–]|\s(?:что|когда|или|и|для|потому|щоб|та|який))\s*$",body):
         return "обрыв текста"
     if plan:
+        stripped=reader_body(body).rstrip("*_ )”»")
+        if stripped and not stripped.endswith((".","?","!","…","|",chr(96))) and len(stripped.splitlines()[-1].split())>7:
+            return "не закончено последнее предложение"
         task=plan.get("task","").lower()
         for ask,need,label in [
                 (r"резюме|кратк\w+ итог",r"резюме|коротко|введени|вступ|главное|итог","резюме"),
@@ -204,3 +254,58 @@ def reader_body(text):
     """Source IDs live with the chat's source map, not in an orphaned file."""
     text=re.sub(r"[^\S\r\n]*(?:\[\d{1,4}\])+(?=\s|[.,!?;:|)]|$)","",text)
     return re.sub(r"[ \t\u00a0\u202f]+(?=[.,!?;:](?:\s|$))","",text).strip()
+
+
+def sections(body):
+    """Count only headed blocks containing actual prose, a list or table."""
+    blocks=re.split(r"(?m)^[ \t]*#{1,2}[ \t]+([^\n]+)(?:\n|$)",body)
+    return [(blocks[i].strip("* "),blocks[i+1].strip()) for i in range(1,len(blocks),2)]
+
+def coverage(body,plan):
+    task=plan.get("task","")
+    blocks=sections(body)
+    labels=[name for name,part in blocks if part]
+    if len(labels)!=len(blocks):return "пустой раздел"
+    if len(set(name.casefold() for name in labels))!=len(labels):return "повтор заголовка раздела"
+    n=plan.get("sections",0)
+    if n and len(labels)!=n:return f"нужно ровно {n} непустых разделов с заголовками ##, получено {len(labels)}"
+    for m in re.finditer(r'(?i)\b(?:разделы?|глав[аы]|розділ[иі]?|sections?)\s*[:—-]?\s*((?:[«“"][^»”"\n]{1,60}[»”"][, \t]*)+)',task):
+        for name in re.findall(r'[«“"]([^»”"\n]+)[»”"]',m[1]):
+            if re.search(r"(?i)источник|джерел|sources",name):continue
+            if not any(name.casefold() in label.casefold() for label in labels):return "отсутствует заголовок «"+name+"»"
+    if plan.get("tasks") and len(labels)<len(plan["tasks"]):return "выдели каждое задание в отдельный раздел ##"
+    if plan.get("table"):
+        for row in body.splitlines():
+            if row.strip().startswith("|") and not row.rstrip().endswith("|"):return "оборвана строка таблицы"
+        if re.search(r"(?i)\bBYOK\b",task) and re.search(r"(?i)локал|gguf|local",task) and re.search(r"(?i)облак|облач|хмар|cloud",task):
+            table="\n".join(l for l in body.splitlines() if l.strip().startswith("|"))
+            if not all(re.search(s,table,re.I) for s in ("локал|gguf|local|на ПК","byok","облак|облач|хмар|cloud")):
+                return "сравни локальный режим, BYOK и облако в одной таблице"
+    for match in re.finditer(r"(?i)\b(\d{1,2})\s+(?:(?:главн|основн|ключов|основны|main)\w*\s+)?(риска?\w*|ризик\w*|отличи\w*|відмінност\w*|идей|ідей|risks|differences|ideas)\b",task):
+        count=int(match[1])
+        if count<=1:continue
+        numbered=re.findall(r"(?m)^\s*(?:\*{0,2})(\d{1,2})[.)]\s*",body)
+        sets=re.split(r"(?m)^(?=\s*(?:#{1,4}\s+|\*{0,2}1[.)]\s))",body)
+        if all(str(i) in numbered for i in range(1,count+1)) and any(
+                len(re.findall(r"(?m)^\s*\*{0,2}\d{1,2}[.)]\s*",group))==count for group in sets):continue
+        if any(len(re.findall(r"(?m)^[ \t]*[-*•]\s+",group))==count for group in sets):continue
+        return f"пункт «{match[0]}» требует отдельного списка из {count} пунктов"
+    return ""
+
+def contradictions(body):
+    # Compare like-for-like row/column claims. Do not equate unrelated measures
+    # or infer guarantees from the presence of a working URL.
+    clean=re.sub(r"\[\d+\]|\*","",body).lower()
+    prose="\n".join(l for l in clean.splitlines() if "|" not in l)
+    for block in re.findall(r"(?m)(?:^[ \t]*\|[^\n]+\|[ \t]*(?:\n|$)){3,}",clean):
+        rows=[[v.strip() for v in x.strip().strip("|").split("|")] for x in block.splitlines()]
+        cells={}
+        for row in rows[2:]:
+            label=row[0]
+            if label in cells and cells[label]!=row[1:]:return "различные значения в строках с одинаковым названием"
+            cells[label]=row[1:]
+            for key,val in zip(rows[0][1:],row[1:]):
+                if not label or not key or val not in {"да","нет","ні","так","yes","no","низкая","высокая","низька","висока","low","high"}:continue
+                pat=r"(?<!\w)"+re.escape(label)+r"\s*[,.:—–-]?\s+"+re.escape(key)+r"\s*[:—–-]?\s*(да|нет|ні|так|yes|no|низкая|высокая|низька|висока|low|high)\b"
+                if any(m[1]!=val for m in re.finditer(pat,prose)):return "текст противоречит таблице"
+    return ""

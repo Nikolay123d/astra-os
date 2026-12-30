@@ -152,80 +152,130 @@ window.Aurora113=(()=>{
    lines.splice(start,stop-start);
    return lines.join("\n").trimEnd();
  }
+ function language122(lang){
+   const i=lang==="uk"?1:lang==="en"?2:0;
+   return (ru,uk,en)=>[ru,uk,en][i];
+ }
+ function stage122(lang,step){
+   const t=language122(lang);
+   const labels={
+     preparing:t("Готовлю ответ…","Готую відповідь…","Preparing an answer…"),
+     compress:t("Разбираю задание","Розбираю завдання","Reviewing the request"),
+     sources:t("Проверяю источники…","Перевіряю джерела…","Checking sources…"),
+     outline:t("Составляю план…","Складаю план…","Preparing an outline…"),
+     model:t("Пишу документ…","Пишу документ…","Writing the document…"),
+     review:t("Сверяю текст с материалами…","Звіряю текст із матеріалами…","Reviewing the draft against the sources…"),
+     save:t("Проверяю файл…","Перевіряю файл…","Checking the file…"),
+     stream:t("Пишу ответ…","Пишу відповідь…","Writing the reply…"),
+     retry:t("Пробую другой вариант…","Пробую інший варіант…","Trying another option…"),
+     stop:t("Останавливаю…","Зупиняю…","Stopping…")
+   };
+   return Object.hasOwn(labels,step)?labels[step]:labels.preparing;
+ }
+ function sourceState122(r){
+   if(["fetched","unverified","unavailable","verified"].includes(r?.status))return r.status;
+   return r?.verified===true?"verified":"unverified";
+ }
  function sourceStatus120(r){
-   return r.status==="verified"||(!r.status&&r.verified===true);
+   return ["verified","fetched"].includes(sourceState122(r));
  }
  function sourceRows120(rows){
    const distinct=new Map();
    for(const r of Array.isArray(rows)?rows:[]){
     if(typeof r?.url!=="string"||!r.url)continue;
     const known=distinct.get(r.url);
-    if(!known)distinct.set(r.url,{...r,status:sourceStatus120(r)?"verified":"unverified",notes:new Set(r.note?[r.note]:[])});
+    if(!known)distinct.set(r.url,{...r,status:sourceState122(r),notes:new Set(r.note?[r.note]:[])});
     else{
-     if(!sourceStatus120(r))known.status="unverified";
+     const states=["verified","fetched","unverified","unavailable"];
+     if(states.indexOf(sourceState122(r))>states.indexOf(known.status))known.status=sourceState122(r);
      if(r.note)known.notes.add(r.note);
     }
    }
    return [...distinct.values()];
  }
- function verification120(r){
-   const ok=sourceStatus120(r),mark=node("span",ok?"Проверено":"Не проверено");
+ function verification120(r,t=language122("ru")){
+   const labels={verified:t("Проверено","Перевірено","Verified"),fetched:t("Страница получена","Сторінку отримано","Page fetched"),
+     unverified:t("Не проверено","Не перевірено","Unverified"),unavailable:t("Недоступно","Недоступно","Unavailable")};
+   const ok=sourceStatus120(r),mark=node("span",labels[sourceState122(r)]);
    mark.className=ok?"verified120":"uncertain120";return mark;
  }
- function toolInfo120(el,m){
+ function toolInfo120(el,m,t){
    const status=m.toolStatus||{},record=m.sourceManifest;
    const panel=node("div","");panel.className="toolInfo120";let count=0;
    const add=(line,style)=>{const entry=node("span",line);entry.className=style;panel.append(entry);count++};
-   const search={verified:"Поиск · проверено",disabled:"Поиск отключён",unavailable:"Поиск недоступен",unverified:"Поиск · без подтверждения",unused:"Поиск не использовался"};
-   const output={saved:"Файл сохранён",unavailable:"Экспорт недоступен",partial:"Частичный экспорт",unused:"Экспорт не запрашивался"};
-   if(Object.hasOwn(search,status.search))add(search[status.search],status.search==="verified"?"verified120":status.search==="unused"?"idle120":"uncertain120");
+   const search={
+    verified:record?.version>=3?t("Поиск выполнен","Пошук виконано","Search completed"):t("Поиск · проверено","Пошук · перевірено","Search · verified"),
+    fetched:t("Поиск · страницы получены","Пошук · сторінки отримано","Search · pages fetched"),
+    disabled:t("Поиск отключён","Пошук вимкнено","Search disabled"),
+    unavailable:t("Поиск недоступен","Пошук недоступний","Search unavailable"),
+    unverified:t("Поиск · без подтверждения","Пошук · без підтвердження","Search · unverified"),
+    unused:t("Поиск не использовался","Пошук не використовувався","Search not used")};
+   const output={saved:t("Файл сохранён","Файл збережено","File saved"),unavailable:t("Экспорт недоступен","Експорт недоступний","Export unavailable"),
+    partial:t("Частичный экспорт","Частковий експорт","Partial export"),unused:t("Экспорт не запрашивался","Експорт не запитувався","Export not requested")};
+   const {done,planned}=m.document||m;
+   if(Number.isSafeInteger(done)&&Number.isSafeInteger(planned)&&planned>0&&done>=0&&done<=planned)
+     add(t("Выполнено","Виконано","Completed")+" · "+done+"/"+planned,done===planned?"verified120":"uncertain120");
+   if(Object.hasOwn(search,status.search))add(search[status.search],["verified","fetched"].includes(status.search)?"verified120":status.search==="unused"?"idle120":"uncertain120");
    const state=status.export==="saved"&&!m.file?"unavailable":status.export;
    if(Object.hasOwn(output,state))add(output[state],state==="saved"?"verified120":state==="unused"?"idle120":"uncertain120");
    if(record?.id!=null){
      const id=String(record.id),version=record.version==null?"":" · v"+String(record.version).replace(/^v/i,"");
-     add("Манифест источников · "+id+version,"manifest120");
+     add(t("Манифест источников","Маніфест джерел","Source manifest")+" · "+id+version,"manifest120");
    }
    if(count)el.append(panel);
  }
  function format(el,m){
   if(m.role!=="assistant"){el.textContent=m.text;return}
-  const refs=sourceRows120(m.sources);
-  const visible=visibleAnswer120(m.text,Array.isArray(m.sources)?m.sources.filter(r=>r?.url):[]);
-  const receipt=m.sourceManifest,modern=receipt?.version===2&&Array.isArray(receipt.entries);
-  const file=modern&&m.file&&["saved","partial"].includes(m.toolStatus?.export);
+  const lang=m.documentLanguage||m.language||"ru",t=language122(lang);
+  const receipt=m.sourceManifest,modern=Array.isArray(receipt?.entries);
+  const entries=modern?receipt.entries.filter(e=>e&&typeof e.url==="string"&&/^https?:\/\//i.test(e.url)):[];
+  const raw=Array.isArray(m.sources)?m.sources.filter(r=>r?.url):[];
+  // v3 keeps one receipt per page. Keep exact links (including the section
+  // hash) from the answer, not another duplicate link to the page root.
+  const sameEntry=(e,r)=>e.url===r.url||(receipt.version>=3&&e.id&&e.id===r.id&&e.url.split("#")[0]===r.url.split("#")[0]);
+  const combined=raw.map(r=>{
+    const row=entries.find(e=>sameEntry(e,r));
+    if(!row?.status)return r;
+    return {...r,status:r.status==="unavailable"||r.status==="unverified"?r.status:row.status};
+  });
+  const refs=sourceRows120([...combined,...entries.filter(e=>!raw.some(r=>sameEntry(e,r)))]);
+  const visible=visibleAnswer120(m.text,raw.length?raw:refs);
+  const file=(modern||m.documentLanguage)&&m.file&&["saved","partial"].includes(m.toolStatus?.export);
   const view=file?node("details",""):el;
+  let copy=visible,warning="";
   if(file){
-    view.className="document121";view.append(node("summary","Прочитать текст в чате"));
-    const line=visible.split("\n").find(t=>/^(?:Файл готов|Сохранён неполный черновик|Файл готовий|Збережено неповну чернетку) · /.test(t));
-    if(line)el.append(node("strong",line));
+    view.className="document121";view.append(node("summary",t("Прочитать текст в чате","Прочитати текст у чаті","Read in chat")));
+    const tail=copy.trimEnd().split(/\r?\n/);
+    if(/^(?:ИИ может ошибаться|ШІ може помилятися|AI (?:can|may) make mistakes)/iu.test(tail.at(-1)))warning=tail.pop();
+    while(!tail.at(-1)?.trim()&&tail.length)tail.pop();
+    if(/^(?:Файл готов|Сохранён неполный черновик|Файл готовий|Збережено неповну чернетку|File (?:is )?ready|Partial draft saved|Incomplete draft saved) · /iu.test(tail.at(-1)))el.append(node("strong",tail.pop()));
+    copy=tail.join("\n").trimEnd();
+    if(!warning)warning=t("ИИ может ошибаться. Проверьте документ и источники.","ШІ може помилятися. Перевірте документ і джерела.","AI can make mistakes. Check the document and its sources.");
   }
-  const copy=file?visible.replace(/\n\n(?:Файл готов|Сохранён неполный черновик|Файл готовий|Збережено неповну чернетку) · [^\n]+\n\n[^\n]+$/u,""):visible;
   copy.split("\x60\x60\x60").forEach((part,i)=>{if(i%2)view.append(node("pre",part));else markdown(view,part)});
-  if(file)el.append(view);
-  toolInfo120(el,m);
+  if(file&&copy.trim())el.append(view);
+  toolInfo120(el,m,t);
   const tools=node("div","");tools.className="tools113";
   const user=$("messages").lastElementChild?.textContent||"";
   if(m.file&&(!modern||file)){
-    const f=m.file,b=node("button","Сохранить "+f.format.toUpperCase()+" · "+Math.ceil(f.size/1024)+" КБ",e=>{
+    const f=m.file,b=node("button",t("Сохранить","Зберегти","Save")+" "+(f.suggested||f.format?.toUpperCase()||f.name)+" · "+Math.ceil(f.size/1024)+t(" КБ"," КБ"," KB"),e=>{
       if(e.isTrusted)post("save117 "+f.sha256+" "+f.name);
     });
     b.className="file117";b.title=f.suggested||f.name;
-    if(f.suggested)b.textContent="Сохранить "+f.suggested+" · "+Math.ceil(f.size/1024)+" КБ";
     tools.append(b);
   }
   const latest=()=>sessions.find(s=>s.id===sid)?.messages.at(-1);
   function submitDocument(e,phrase){
     if(!e.isTrusted||working)return;
-    if(latest()!==m)return notice("Открой последний ответ этого чата.");
+    if(latest()!==m)return notice(t("Открой последний ответ этого чата.","Відкрий останню відповідь цього чату.","Open the last reply in this chat."));
     const field=$("draft"),before=field.value;
     try{field.value=phrase;$("send").requestSubmit()}finally{field.value=before}
   }
   if(m.draftOffer===true&&latest()===m){
-    tools.append(node("button","Сделать черновик без источников",e=>submitDocument(e,"Да, сделай черновик без источников")));
+    tools.append(node("button",t("Сделать черновик без источников","Створити чернетку без джерел","Draft without sources"),e=>submitDocument(e,t("Да, сделай черновик без источников","Так, створи чернетку без джерел","Yes, draft without sources"))));
   }else if(m.draft&&m.remaining>0){
-    const uk=m.language==="uk";
-    tools.append(node("button",uk?"Наступний розділ":"Следующая глава",e=>
-      submitDocument(e,uk?"Напиши наступний розділ":"Продолжи следующую главу")));
+    tools.append(node("button",t("Следующая глава","Наступний розділ","Next chapter"),e=>
+      submitDocument(e,t("Продолжи следующую главу","Напиши наступний розділ","Write the next chapter"))));
   }
   if(m.pictures?.length){
     const row=node("div","");row.className="images117";
@@ -253,7 +303,7 @@ window.Aurora113=(()=>{
       label.append(node("small",[video.source,video.year,video.duration].filter(Boolean).join(" · ")));
       card.append(icon,label);
       const source=refs.find(r=>r.url===video.url);
-      if(source)label.append(verification120(source));
+      if(source)label.append(verification120(source,t));
       if(video.rating)card.append(node("b",[video.ratingSource,video.rating].filter(Boolean).join(" ")));
       if(video.description)card.append(node("small",video.description));
       cards.append(card);
@@ -261,42 +311,58 @@ window.Aurora113=(()=>{
     el.append(cards);
   }
   const cards=refs.filter(r=>!m.videos?.some(v=>v.title&&v.url===r.url));
-  const tier={tier_1_official:"Официальный источник",tier_1_wiki:"Википедия",tier_2_web:"Неофициальный источник"};
-  const research=modern&&(cards.length||m.toolStatus?.search==="unavailable"||file);
+  const tier={tier_1_official:t("Официальный источник","Офіційне джерело","Official source"),
+    tier_1_wiki:t("Википедия · неофициальный источник","Вікіпедія · неофіційне джерело","Wikipedia · unofficial source"),
+    tier_2_web:t("Неофициальный источник","Неофіційне джерело","Unofficial source")};
   let list=tools;
-  if(research){
+  if(modern&&(cards.length||m.toolStatus?.search==="unavailable"||file)){
     list=node("div","");list.className="research121";tools.append(list);
-    list.append(node("strong","Как исследовала и откуда взяла"));
-    const entries=receipt.entries;
-    const used=new Set((receipt.sections||[]).map(r=>r.source));
-    const info=entries.length
-      ? "До ответа прочитано материалов — "+entries.length+". "+(used.size?"В тексте есть отсылки к "+used.size+" из них.":"Прямых отсылок к материалам в тексте нет.")
-      : m.toolStatus?.search==="unverified"?"Ссылки из прошлого ответа повторно не открывались.":m.toolStatus?.search==="unavailable"?"Проверенных материалов получить не удалось.":"Внешние источники не использовались.";
+    list.append(node("strong",t("Как исследовала и откуда взяла","Як досліджувала і звідки взяла","Research and sources")));
+    const fetched=refs.filter(sourceStatus120).length;
+    const info=refs.length?t("Получено страниц","Отримано сторінок","Pages fetched")+" · "+fetched+"/"+refs.length
+      : m.toolStatus?.search==="unverified"?t("Ссылки повторно не открывались.","Посилання повторно не відкривалися.","Links were not reopened."):
+        m.toolStatus?.search==="unavailable"?t("Материалы получить не удалось.","Не вдалося отримати матеріали.","Could not retrieve sources."):
+        t("Нет ссылок для показа.","Немає посилань для показу.","No links to display.");
     list.append(node("small",info));
-  }else if(cards.length)tools.append(node("strong","Источники"));
+  }else if(cards.length)tools.append(node("strong",t("Источники","Джерела","Sources")));
   for(const r of cards){
-    const entry=modern&&receipt.entries.find(e=>e.url===r.url),id=entry?.id?.slice(1);
-    const b=node("button",entry?"["+id+"] "+(r.title||r.url).replace(/^\d+\.\s*/u,""):"↗ "+(r.title||r.url),e=>go(r.url,e));
+    const entry=entries.find(e=>sameEntry(e,r)),id=String(entry?.id??"").replace(/^S(?=\d)/i,"");
+    const b=node("button","",e=>go(r.url,e));
     b.className="source120";b.type="button";
-    if(entry){
-      const sections=(receipt.sections||[]).filter(s=>s.source===entry.id).map(s=>s.section);
-      b.append(node("small",tier[entry.tier]||"Тип не определён"));
-      b.append(node("small",sections.length?sections.join(" · ")+" → ["+id+"]":"Без прямой ссылки в тексте"));
-      if(entry.fetched_at)b.append(node("small","Получено "+new Date(entry.fetched_at).toLocaleString()));
-    }else for(const note of r.notes)b.append(node("small"," · "+note));
-    b.append(verification120(r));
+    const clean=value=>String(value||"").replace(/\s+/gu," ").trim();
+    const title=clean(r.title||entry?.title||r.url).replace(/^\d+\.\s*/u,"");
+    b.append(node("strong",(id?"["+id+"] ":"↗ ")+title));
+    const detail=child=>b.append(document.createTextNode("\n"),child);
+    const kind=entry?.tier||r.tier;
+    if(entry||kind){
+      const sourceKind=node("small",Object.hasOwn(tier,kind)?tier[kind]:t("Тип не определён","Тип не визначено","Unknown source type"));
+      if(["tier_1_wiki","tier_2_web"].includes(kind))sourceKind.className="unofficial122";
+      detail(sourceKind);
+    }
+    if(entry&&id){
+      const sections=new Set((Array.isArray(receipt.sections)?receipt.sections:[]).filter(s=>s?.source===entry.id&&s.section).map(s=>clean(s.section)));
+      detail(node("small",sections.size?[...sections].join(" · ")+" → ["+id+"]":t("Без прямой ссылки в тексте","Без прямого посилання в тексті","Not cited in the text")));
+    }
+    if(sourceStatus120(r)&&entry?.fetched_at){
+      const at=new Date(entry.fetched_at);
+      if(Number.isFinite(at.getTime()))detail(node("small",t("Получено","Отримано","Fetched")+" · "+at.toLocaleString(t("ru","uk","en"))));
+    }
+    for(const note of r.notes)if(clean(note)&&clean(note)!==title)detail(node("small",clean(note)));
+    detail(verification120(r,t));
     b.title=r.url;list.append(b);
-    if(entry?.excerpt){const fragment=node("details","");fragment.append(node("summary","Прочитанный фрагмент"),node("p",entry.excerpt));list.append(fragment)}
+    if(entry?.excerpt&&sourceStatus120(r)){
+      const fragment=node("details","");fragment.append(node("summary",t("Прочитанный фрагмент","Прочитаний фрагмент","Retrieved excerpt")),node("p",entry.excerpt));list.append(fragment)
+    }
   }
   if(/\bPrague\b|праг[аеуи]/i.test(user)&&/маршрут|мост|парк|площад|посетить|турист|прогул/i.test(m.text)){
    tools.append(node("button","Открыть карту",e=>go("https://www.openstreetmap.org/search?query="+encodeURIComponent("Praha "+(m.text.match(/Карлов мост/i)?.[0]||"")),e)),
      node("button","В план",()=>{Shell112.open("planner");AstraPlanner.compose(m.text.slice(0,150))}));
   }
-  tools.append(node("button","Копировать",async()=>{try{await navigator.clipboard.writeText(m.text);notice("Скопировала ответ.")}catch{notice("Разреши копирование или выдели текст.")}}),
-    node("button","Озвучить",()=>talking?silent():say(visible,true)));
-  if(user)tools.append(node("button","Повторить",()=>{if(!working){$("draft").value=user;$("send").requestSubmit()}}));
+  tools.append(node("button",t("Копировать","Скопіювати","Copy"),async()=>{try{await navigator.clipboard.writeText(m.text);notice(t("Скопировала ответ.","Скопіювала відповідь.","Reply copied."))}catch{notice(t("Разреши копирование или выдели текст.","Дозволь копіювання або виділи текст.","Allow copying or select the text."))}}),
+    node("button",t("Озвучить","Озвучити","Read aloud"),()=>talking?silent():say(visible,true)));
+  if(user)tools.append(node("button",t("Повторить","Повторити","Retry"),()=>{if(!working){$("draft").value=user;$("send").requestSubmit()}}));
   el.append(tools);
-  if(file)el.append(node("small",visible.trim().split("\n").at(-1)));
+  if(file){const disclosure=node("small",warning);disclosure.className="docWarning122";el.append(disclosure)}
  }
  function level(audio,wav){
   // Sample the PCM at the actual audio playhead, including pauses and rate changes.
@@ -327,7 +393,7 @@ window.Aurora113=(()=>{
    }
    return false;
  }
- return {format,go,level,scene,route,requiresSources:t=>/погод|курс (чешск|крон|евро|доллар)|в интернете|исследуй|источник|новост|актуальн|что нового|сравни /i.test(t)};
+ return {format,stage122,go,level,scene,route,requiresSources:t=>/погод|курс (чешск|крон|евро|доллар)|в интернете|исследуй|источник|новост|актуальн|что нового|сравни /i.test(t)};
 })();
 
 // Recognition uses the existing microphone. Opening this panel never starts capture.
