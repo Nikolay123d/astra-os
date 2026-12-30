@@ -4,18 +4,18 @@ Astra OS is experimental. Use a test profile and keep a backup. Obtain packages 
 
 ## Ubuntu 24.04 amd64
 
-1. Download the RC19 .deb and its SHA-256 file from the [release](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc19).
+1. Download the RC20 .deb and its SHA-256 file from the [release](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc20).
 2. In your downloads folder, verify the package. The GitHub filename is sanitized to include dots; the website filename contains a tilde. Both have this SHA-256:
 
 ```bash
-sha256sum 'astra-os_1.1.0.rc19_amd64.deb'
-# expected: d8a4207768b41b4d0130fa36efe4d8882af150d61352e459757d3e5c4d5cc44b
-sudo apt install './astra-os_1.1.0.rc19_amd64.deb'
+sha256sum 'astra-os_1.1.0.rc20_amd64.deb'
+# expected: f0e65846512ab70cb577b56cd13472ce4a60e8a004374ec1ea0498712cfbab09
+sudo apt install './astra-os_1.1.0.rc20_amd64.deb'
 ```
 
-If you downloaded from the website instead, substitute `astra-os_1.1.0~rc19_amd64.deb` in both commands. Ubuntu Universe and a functioning system keyring may be needed. The test target was Ubuntu 24.04 amd64. Other distributions are not certified.
+If you downloaded from the website instead, substitute `astra-os_1.1.0~rc20_amd64.deb` in both commands. Ubuntu Universe and a functioning system keyring may be needed. The test target was Ubuntu 24.04 amd64. Other distributions are not certified.
 
-The installed RC19 package also allows a session-only command mode without a model or API key. Open Astra OS from the applications menu. Choose the local model download (Qwen3 1.7B Q8, about 1.83 GB), select an existing compatible GGUF model, or explicitly select an optional API provider. Local inference needs no cloud key. Internet access is needed for downloads, websites and cloud services.
+The installed RC20 package also allows a session-only command mode without a model or API key. Open Astra OS from the applications menu. Choose the local model download (Qwen3 1.7B Q8, about 1.83 GB), select an existing compatible GGUF model, or explicitly select an optional API provider. Local inference needs no cloud key. Internet access is needed for downloads, websites and cloud services. Vosk is default; optional GigaAM v3 int8 (260,582,083 bytes) requires explicit download consent; the test was synthetic, not a physical microphone. The package is unsigned; SHA-256 verifies integrity, not publisher signature. Actual APT update/rollback on a user PC is not verified.
 
 ## Windows x64
 
@@ -51,4 +51,4 @@ Only run a matching file from the official source. Review installer prompts and 
 
 ## Source and reproducibility
 
-The public Linux RC19 source archive (82,365,771 bytes) and exact Debian package (65,304,336 bytes) are in the release assets; the checksums correspond to the accepted build and official mirror. Source SHA-256: `3c48b2251f31bff73a91b3604e01f0fe0d368015088695db17fecc9eb3745ed1`. Keep [RC18](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc18) available for rollback. Keep this exact archive, package and their sidecars for a reproducibility check. The prior [RC4 release](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc4) included a source archive from which a prior package rebuild matched the published RC4 package hash exactly; that fact is not itself proof of RC19 reproducibility.
+The public Linux RC20 source archive (82,414,657 bytes) and exact Debian package (65,325,036 bytes) are in the release assets; the checksums correspond to the accepted build and official mirror. Source SHA-256: `ac7a08a9f4faf274fc993e180f139065215ae7d82650a4e810b21744c2863e7c`. Keep [RC19](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc19) and [RC18](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc18) available for rollback. Keep this exact archive, package and their sidecars for a reproducibility check. The prior [RC4 release](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc4) included a source archive from which a prior package rebuild matched the published RC4 package hash exactly; that fact is not itself proof of RC20 reproducibility.
