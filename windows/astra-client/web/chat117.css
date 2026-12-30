@@ -67,6 +67,8 @@
 #chat #messages .file117{max-width:100%;white-space:normal;overflow-wrap:anywhere;height:auto}
 #chat #messages .docWarning122{display:block;color:#cedff0;margin-block:10px;font-size:.88em;line-height:1.45;overflow-wrap:anywhere}
 #chat #messages .source120 .unofficial122{color:#ffdaa4}
+#chat #messages .explain1221{margin:.5em 0;line-height:1.55;white-space:normal;overflow-wrap:anywhere;color:#ddf4fe}
+#chat #messages .explain1221>div+div{margin-top:.22em}
 .research121 details,.document121 {max-width:100%;min-width:0;overflow-wrap:anywhere;padding:6px 0}
 .research121 details {font-size:.87em;color:var(--secondary,#c6deef)}
 .research121 summary,.document121 summary {cursor:pointer;color:#79f4e3}

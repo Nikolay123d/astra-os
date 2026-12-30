@@ -88,7 +88,7 @@ window.Aurora113=(()=>{
    if(s)cells.push(s.trim());
    return cells.length>1?cells:null;
  }
- function markdown(el,str){
+ function markdown(el,str,lang){
    const lines=str.split(/\r?\n/);
    let list=null;
    for(let i=0;i<lines.length;i++){
@@ -96,7 +96,7 @@ window.Aurora113=(()=>{
     if(divider&&divider.length===head.length&&divider.every(c=>/^:?-{2,}:?$/.test(c))){
      const scroll=node("div",""),table=node("table",""),thead=node("thead",""),tbody=node("tbody","");
      scroll.className="scrollTable120";scroll.tabIndex=0;
-     scroll.setAttribute("role","region");scroll.setAttribute("aria-label","Таблица ответа");
+     scroll.setAttribute("role","region");scroll.setAttribute("aria-label",language122(lang)("Таблица ответа","Таблиця відповіді","Response table"));
      table.append(thead,tbody);scroll.append(table);el.append(scroll);
      function drawRow(container,cells,tag){
       const tr=node("tr","");container.append(tr);
@@ -156,6 +156,22 @@ window.Aurora113=(()=>{
    const i=lang==="uk"?1:lang==="en"?2:0;
    return (ru,uk,en)=>[ru,uk,en][i];
  }
+ // Only the trusted, synchronous requestSubmit below can supply identifiers.
+ // Neither field can leak into a later typed command, including after failure.
+ const recovery1221=new WeakMap();
+ function takeRecovery1221(form,text){
+   const entry=recovery1221.get(form);
+   recovery1221.delete(form);
+   return entry?.phrase===text&&entry.sid===sid?entry.ids:null;
+ }
+ function language1221(text){
+   if(/англійською|английском|\bin english\b|\blanguage\s*[:=]\s*english\b/iu.test(text))return "en";
+   if(/українською|украинском|\bin ukrainian\b/iu.test(text))return "uk";
+   if(/російською|русском|\bin russian\b/iu.test(text))return "ru";
+   if(/[іїґє]|(?:^|\s)(?:створи|зроби|збережи|джерел|знайди)(?!\p{L})/iu.test(text))return "uk";
+   if(/^Повторити експорт$/iu.test(text))return "uk";
+   return /\b(?:write|create|prepare|compose|draft|generate|save|report|document|retry export)\b/iu.test(text)?"en":"ru";
+ }
  function stage122(lang,step){
    const t=language122(lang);
    const labels={
@@ -167,6 +183,11 @@ window.Aurora113=(()=>{
      review:t("Сверяю текст с материалами…","Звіряю текст із матеріалами…","Reviewing the draft against the sources…"),
      save:t("Проверяю файл…","Перевіряю файл…","Checking the file…"),
      stream:t("Пишу ответ…","Пишу відповідь…","Writing the reply…"),
+     chapter:t("Пишу раздел…","Пишу розділ…","Writing a section…"),
+     section:t("Пишу раздел…","Пишу розділ…","Writing a section…"),
+     timeout:t("Истекло время ожидания.","Час очікування минув.","The request timed out."),
+     error:t("Не получила ответ. Попробуй ещё раз.","Не отримала відповіді. Спробуй ще раз.","No response. Please try again."),
+     stopped:t("Остановила ответ.","Зупинила відповідь.","Reply stopped."),
      retry:t("Пробую другой вариант…","Пробую інший варіант…","Trying another option…"),
      stop:t("Останавливаю…","Зупиняю…","Stopping…")
    };
@@ -241,6 +262,7 @@ window.Aurora113=(()=>{
   const refs=sourceRows120([...combined,...entries.filter(e=>!raw.some(r=>sameEntry(e,r)))]);
   const visible=visibleAnswer120(m.text,raw.length?raw:refs);
   const file=(modern||m.documentLanguage)&&m.file&&["saved","partial"].includes(m.toolStatus?.export);
+  const explanation=typeof m.explanation==="string"?m.explanation.trim():"";
   const view=file?node("details",""):el;
   let copy=visible,warning="";
   if(file){
@@ -250,14 +272,19 @@ window.Aurora113=(()=>{
     while(!tail.at(-1)?.trim()&&tail.length)tail.pop();
     if(/^(?:Файл готов|Сохранён неполный черновик|Файл готовий|Збережено неповну чернетку|File (?:is )?ready|Partial draft saved|Incomplete draft saved) · /iu.test(tail.at(-1)))el.append(node("strong",tail.pop()));
     copy=tail.join("\n").trimEnd();
-    if(!warning)warning=t("ИИ может ошибаться. Проверьте документ и источники.","ШІ може помилятися. Перевірте документ і джерела.","AI can make mistakes. Check the document and its sources.");
+    if(!warning||!warning.startsWith(t("ИИ","ШІ","AI")))warning=t("ИИ может ошибаться. Проверьте документ и источники.","ШІ може помилятися. Перевірте документ і джерела.","AI can make mistakes. Check the document and its sources.");
   }
-  copy.split("\x60\x60\x60").forEach((part,i)=>{if(i%2)view.append(node("pre",part));else markdown(view,part)});
+  if(explanation&&(file||!copy.includes(explanation))){
+    const explain=node("div","");explain.className="explain1221";
+    markdown(explain,explanation,lang);el.append(explain);
+    if(file&&copy.startsWith(explanation))copy=copy.slice(explanation.length).trimStart();
+  }
+  copy.split("\x60\x60\x60").forEach((part,i)=>{if(i%2)view.append(node("pre",part));else markdown(view,part,lang)});
   if(file&&copy.trim())el.append(view);
   toolInfo120(el,m,t);
   const tools=node("div","");tools.className="tools113";
   const user=$("messages").lastElementChild?.textContent||"";
-  if(m.file&&(!modern||file)){
+  if(m.file&&(file||(!modern&&!m.toolStatus?.export))){
     const f=m.file,b=node("button",t("Сохранить","Зберегти","Save")+" "+(f.suggested||f.format?.toUpperCase()||f.name)+" · "+Math.ceil(f.size/1024)+t(" КБ"," КБ"," KB"),e=>{
       if(e.isTrusted)post("save117 "+f.sha256+" "+f.name);
     });
@@ -265,17 +292,31 @@ window.Aurora113=(()=>{
     tools.append(b);
   }
   const latest=()=>sessions.find(s=>s.id===sid)?.messages.at(-1);
+  const current=!!m.documentLanguage,manifest=receipt?.id;
+  const bound=typeof manifest==="string"&&/^[a-f0-9]{16}$/i.test(manifest);
+  const draftId=typeof m.draft==="string"&&/^[a-f0-9]{32}$/i.test(m.draft);
   function submitDocument(e,phrase){
     if(!e.isTrusted||working)return;
     if(latest()!==m)return notice(t("Открой последний ответ этого чата.","Відкрий останню відповідь цього чату.","Open the last reply in this chat."));
-    const field=$("draft"),before=field.value;
-    try{field.value=phrase;$("send").requestSubmit()}finally{field.value=before}
+    const field=$("draft"),before=field.value,form=$("send");
+    if(current){
+      if(!bound||(!m.draftOffer&&!draftId))return;
+      const ids={manifest_id:manifest};
+      if(draftId)ids.doc_id=m.draft;
+      recovery1221.set(form,{sid,phrase,ids});
+    }
+    try{field.value=phrase;form.requestSubmit()}finally{recovery1221.delete(form);field.value=before}
   }
-  if(m.draftOffer===true&&latest()===m){
-    tools.append(node("button",t("Сделать черновик без источников","Створити чернетку без джерел","Draft without sources"),e=>submitDocument(e,t("Да, сделай черновик без источников","Так, створи чернетку без джерел","Yes, draft without sources"))));
-  }else if(m.draft&&m.remaining>0){
-    tools.append(node("button",t("Следующая глава","Наступний розділ","Next chapter"),e=>
-      submitDocument(e,t("Продолжи следующую главу","Напиши наступний розділ","Write the next chapter"))));
+  const complete=m.document?.planned>0&&m.document?.done===m.document.planned;
+  if(m.draftOffer===true&&!file&&!complete&&(!current||bound)&&latest()===m){
+    const label=t(current?"Создать черновик без источников":"Сделать черновик без источников","Створити чернетку без джерел","Draft without sources");
+    tools.append(node("button",label,e=>submitDocument(e,current?label:t("Да, сделай черновик без источников","Так, створи чернетку без джерел","Yes, draft without sources"))));
+  }else if(current&&complete&&m.toolStatus?.export==="unavailable"&&!m.file&&m.resumable===true&&draftId&&bound&&latest()===m){
+    const label=t("Повторить экспорт","Повторити експорт","Retry export");
+    tools.append(node("button",label,e=>submitDocument(e,label)));
+  }else if(m.draft&&!complete&&(current?m.resumable===true&&bound&&draftId:m.remaining>0)&&latest()===m){
+    const label=t("Следующая глава","Наступний розділ",current?"Write the next chapter":"Next chapter");
+    tools.append(node("button",label,e=>submitDocument(e,current?label:t("Продолжи следующую главу","Напиши наступний розділ","Write the next chapter"))));
   }
   if(m.pictures?.length){
     const row=node("div","");row.className="images117";
@@ -330,27 +371,29 @@ window.Aurora113=(()=>{
     const b=node("button","",e=>go(r.url,e));
     b.className="source120";b.type="button";
     const clean=value=>String(value||"").replace(/\s+/gu," ").trim();
-    const title=clean(r.title||entry?.title||r.url).replace(/^\d+\.\s*/u,"");
+    const missing=value=>/^(?:\[\s*)?(?:нет данных|немає даних|дані відсутні|no data|n\/a|без прям(?:ой ссылки в тексте|ого посилання в тексті)|not cited in the text)(?:\s*\])?\.?$/iu.test(clean(value));
+    const title=clean([r.title,entry?.title,r.url].find(x=>clean(x)&&!missing(x))).replace(/^\d+\.\s*/u,"");
     b.append(node("strong",(id?"["+id+"] ":"↗ ")+title));
     const detail=child=>b.append(document.createTextNode("\n"),child);
     const kind=entry?.tier||r.tier;
-    if(entry||kind){
-      const sourceKind=node("small",Object.hasOwn(tier,kind)?tier[kind]:t("Тип не определён","Тип не визначено","Unknown source type"));
+    if(Object.hasOwn(tier,kind)){
+      const sourceKind=node("small",tier[kind]);
       if(["tier_1_wiki","tier_2_web"].includes(kind))sourceKind.className="unofficial122";
       detail(sourceKind);
     }
     if(entry&&id){
-      const sections=new Set((Array.isArray(receipt.sections)?receipt.sections:[]).filter(s=>s?.source===entry.id&&s.section).map(s=>clean(s.section)));
-      detail(node("small",sections.size?[...sections].join(" · ")+" → ["+id+"]":t("Без прямой ссылки в тексте","Без прямого посилання в тексті","Not cited in the text")));
+      const sections=new Set((Array.isArray(receipt.sections)?receipt.sections:[]).filter(s=>s?.source===entry.id&&s.section&&!missing(s.section)).map(s=>clean(s.section)));
+      if(sections.size)detail(node("small",[...sections].join(" · ")+" → ["+id+"]"));
     }
+    if((entry||current)&&title!==r.url)detail(node("small",r.url));
     if(sourceStatus120(r)&&entry?.fetched_at){
       const at=new Date(entry.fetched_at);
       if(Number.isFinite(at.getTime()))detail(node("small",t("Получено","Отримано","Fetched")+" · "+at.toLocaleString(t("ru","uk","en"))));
     }
-    for(const note of r.notes)if(clean(note)&&clean(note)!==title)detail(node("small",clean(note)));
+    for(const note of r.notes)if(clean(note)&&!missing(note)&&clean(note)!==title)detail(node("small",clean(note)));
     detail(verification120(r,t));
     b.title=r.url;list.append(b);
-    if(entry?.excerpt&&sourceStatus120(r)){
+    if(entry?.excerpt&&!missing(entry.excerpt)&&sourceStatus120(r)){
       const fragment=node("details","");fragment.append(node("summary",t("Прочитанный фрагмент","Прочитаний фрагмент","Retrieved excerpt")),node("p",entry.excerpt));list.append(fragment)
     }
   }
@@ -393,7 +436,7 @@ window.Aurora113=(()=>{
    }
    return false;
  }
- return {format,stage122,go,level,scene,route,requiresSources:t=>/погод|курс (чешск|крон|евро|доллар)|в интернете|исследуй|источник|новост|актуальн|что нового|сравни /i.test(t)};
+ return {format,stage122,go,level,scene,route,language1221,takeRecovery1221,requiresSources:t=>/погод|курс (чешск|крон|евро|доллар)|в интернете|исследуй|источник|новост|актуальн|что нового|сравни /i.test(t)};
 })();
 
 // Recognition uses the existing microphone. Opening this panel never starts capture.

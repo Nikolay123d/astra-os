@@ -181,7 +181,15 @@ def folder(home):
 
 def _query(host,**p):
     data=json.loads(fetch(host,'/w/api.php?'+urlencode(dict(action="query",format="json",**p)),1200000))
-    return list(data.get("query",{}).get("pages",{}).values())
+    result=data.get("query",{})
+    rows=list(result.get("pages",{}).values())
+    if p.get("lllang") and result.get("redirects"):
+        # Keep the query forms that led to each real article. The database
+        # returns pages in arbitrary order, not by proximity to the request.
+        redirects={v["from"].casefold():v["to"].casefold() for v in result["redirects"]}
+        for row in rows:
+            row["_aliases"]=[a for a,target in redirects.items() if target==row["title"].casefold()]
+    return rows
 
 def _forms(q):
     """Inflections are title *candidates*. Only actual article IDs can resolve them."""
@@ -220,7 +228,9 @@ def _english(q):
     # Exact title and inflected forms. Ask Wikipedia for the interlanguage
     # identifier instead of sending conversation history to a translator.
     if not re.search("[а-яёіїєґ]",q,re.I):return q
-    titles="|".join(_forms(q))
+    variants=_forms(q)
+    order={name.casefold():i for i,name in reversed(list(enumerate(variants)))}
+    titles="|".join(variants)
     for host in (("uk.wikipedia.org",) if re.search("[іїєґ]",q,re.I) else ("ru.wikipedia.org","uk.wikipedia.org")):
         try:
             rows=_query(host,titles=titles,redirects=1,prop="langlinks|pageprops",lllang="en",lllimit=50)
@@ -230,12 +240,39 @@ def _english(q):
                 for link in r.get("langlinks",[]):
                     title=link.get("*","")
                     if link.get("lang")=="en" and _public(title):
-                        if r["title"].casefold()==q.casefold():return title
-                        matches.append(title)
-            if len(set(matches))==1:return matches[0]
-            if matches:break
+                        rank=min((order.get(s.casefold(),999) for s in [r["title"],*r.get("_aliases",[])]),default=999)
+                        matches.append((rank,title))
+            if matches:
+                best=min(rank for rank,_ in matches)
+                preferred={name for rank,name in matches if rank==best}
+                if len(preferred)==1:return preferred.pop()
+                break
         except (OSError,ValueError,TypeError,KeyError,http.client.HTTPException):pass
     return q
+
+def _commons_subject(topic):
+    """Resolve the Commons collection linked by an article, never an arbitrary URL."""
+    try:
+        rows=_query("en.wikipedia.org",titles=topic,redirects=1,prop="pageprops|iwlinks",iwprefix="commons",iwlimit=12)
+        if len(rows)!=1 or "missing" in rows[0] or "disambiguation" in rows[0].get("pageprops",{}):return
+        links=rows[0].get("iwlinks",[])
+        categories=set()
+        pages=set()
+        for link in links:
+            if link.get("prefix")!="commons":continue
+            label=link.get("*","").replace("_"," ").strip()
+            category=label.startswith("Category:")
+            value=label.removeprefix("Category:")
+            if _public(value) and ":" not in value:
+                (categories if category else pages).add(value)
+        # Multiple unrelated collections often occur together. Avoid guessing.
+        common=categories & pages
+        candidates=common if len(common)==1 else categories or pages
+        if len(candidates)==1:
+            name=next(iter(candidates))
+            if name.casefold()!=topic.casefold():return name
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,http.client.HTTPException):
+        return
 
 def _fold(s):
     return " ".join(re.findall(r"[^\W_]+",''.join(c for c in unicodedata.normalize("NFKD",s.casefold()) if not unicodedata.combining(c))))
@@ -243,7 +280,7 @@ def _fold(s):
 def _candidates(source,q,size):
     # A gallery and a category do not depend on the full-text search service.
     # No links or external source hosts are taken from the text of a page.
-    p=dict(prop='imageinfo',iiprop='url|extmetadata',iiextmetadatafilter='Artist|LicenseShortName',iiurlwidth=500)
+    p=dict(prop='imageinfo',iiprop='url|extmetadata',iiextmetadatafilter='Artist|LicenseShortName|Categories',iiurlwidth=500)
     if source=="category":
         rows=_query(_API[0],generator='categorymembers',gcmtitle='Category:'+q[:1].upper()+q[1:],gcmtype='file',gcmlimit=size,**p)
     elif source in ("gallery","article"):
@@ -263,6 +300,11 @@ def _candidates(source,q,size):
         if not title or web.INJECTION.search(title):continue
         if "id" not in r:
             if not r.get("imageinfo") or not title.casefold().endswith((".jpg",".jpeg")):continue
+            # A JPEG can also be a reproduction, chart or map. Only use
+            # categories for filtering. Never interpret them as commands.
+            categories=r["imageinfo"][0].get("extmetadata",{}).get("Categories",{}).get("value","")
+            if not isinstance(categories,str):continue
+            if re.search(r"\b(?:paintings?|drawings?|engravings?|illustrations?|diagrams?|maps?|posters?|artworks? digital representation of 2d work|herbarium sheets)\b",categories,re.I) and not re.search(r"\b(?:artworks?|art|paintings?|museums?|drawings?|illustrations?|posters?|galleries|gallery|maps?|diagrams?)\b",key):continue
         elif r.get('category') not in ('photograph',None):continue
         folded=_fold(title)
         if re.search(r"\b(?:logo|flag|map|coat of arms|chart|drawing|locator|painting|stamp|scan|plaque|diagram|cladogram\w*|dendrogram\w*|phylogen\w*|illustration|schema\w*|sketch|herbarium|схем\w*|диаграм\w*|діаграм\w*|engraving|карта|герб|эмблема|чертеж|портрет|рисунок)\b",folded):continue
@@ -281,9 +323,22 @@ def _candidates(source,q,size):
         if "imageinfo" in r:
             info=r["imageinfo"][0]
             if info.get("thumbwidth",0)>info.get("thumbheight",0):score+=.4
+        # Give descriptive filenames precedence over a catalog number.
+        if re.search(r"\d{7,}",title) and not re.search(r"\d{7,}",key):
+            score-=.75
         r["_photo_score"]=score
         selected.append((-score,r.get("index",99),r))
-    return [r for _,_,r in sorted(selected,key=lambda x:x[:2])]
+    # Keep a burst of consecutive shots from displacing other viewpoints.
+    # Retain them as a last resort if there are no other distinct photos.
+    series=set()
+    ordered=[]
+    for _,_,r in sorted(selected,key=lambda x:x[:2]):
+        stem=re.sub(r"(?:\s+\d+)+$","",_fold(r["title"].rsplit(".",1)[0]))
+        if len(stem)>9:
+            if stem in series:r["_photo_score"]-=3
+            series.add(stem)
+        ordered.append(r)
+    return sorted(ordered,key=lambda r:-r["_photo_score"])
 
 def _fingerprint(body):
     from PIL import Image
@@ -315,8 +370,8 @@ def search(home,q,cancel,count=3,*,exclude=()):
         except (ValueError,OSError):pass
     pool=ThreadPoolExecutor(3)
     jobs={};pending=[]
-    def collect(sources):
-        requests={pool.submit(_candidates,name,topic,size):name for name in sources}
+    def collect(sources,query=topic):
+        requests={pool.submit(_candidates,name,query,size):name for name in sources}
         # Let fast catalogs contribute before picking the top item. Network
         # completion order should not turn a low-ranked detail into result #1.
         settle=None
@@ -357,6 +412,10 @@ def search(home,q,cancel,count=3,*,exclude=()):
                 except Exception:continue
     try:
         collect(("category","gallery"))
+        if len(results)<count and time.monotonic()<deadline and not cancel.is_set():
+            alias=_commons_subject(topic)
+            if alias and not cancel.is_set() and time.monotonic()<deadline:
+                collect(("category","gallery"),alias)
         if len(results)<count and time.monotonic()<deadline and not cancel.is_set():collect(("article","search","openverse"))
     finally:pool.shutdown(wait=False,cancel_futures=True)
     return [] if cancel.is_set() else [m for _,m in sorted(results,key=lambda pair:pair[0])]

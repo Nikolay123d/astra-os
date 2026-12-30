@@ -108,7 +108,9 @@ class Manifest:
                     status="unverified",verified=False,fetched_at=None,cache_hit=key in self.hit_keys)
             row=by_url[key]
             ref.update({k:row[k] for k in ("id","tier","status","verified","cache_hit","fetched_at")})
-            ref["sections"]=[x["section"] for x in self.links if x["source"]==row["id"]]
+            linked=[x["section"] for x in self.links if x["source"]==row["id"]]
+            ref["sections"]=linked or [{"ru":"В карте источников","uk":"У мапі джерел","en":"In the source map"}[self.language]]
+            ref["cited"]=bool(linked)
         entries=list(by_url.values())
         if self.progress:meta["document"]=self.progress
         meta["documentLanguage"]=self.language
@@ -126,6 +128,13 @@ def clean_body(text):
     text=re.sub(r"(?i)\bстатeless\b","stateless",text)
     text=re.sub(r"(?i)\\?\[S?(\d{1,4})\\?\]",r"[\1]",text)
     text=re.sub(r"\[(\d+(?:\s*,\s*\d+)+)\]",lambda m:"".join("["+n.strip()+"]" for n in m[1].split(",")),text)
+    # Remove model-generated lists of evidence IDs before computing bindings.
+    # Otherwise "Sources: [1], [2]" assigns every source to the last section
+    # and turns into an orphaned comma when producing a clean file.
+    text=re.sub(r"(?im)(?:^|(?<=[.!?]))[ \t]*(?:#{1,6}[ \t]*|\*\*)?(?:использованные материалы|"
+                r"использованные источники|источники|використані матеріали|використані джерела|джерела|"
+                r"sources(?: used)?|references|materials used)[* \t]*:[* \t]*(?:\[\d{1,4}\][ \t,;]*)+[.* \t]*$","",text)
+    text=re.sub(r"(?<=\])(?:[ \t]*[,;][ \t]*)(?=\[\d{1,4}\])","",text)
     return re.sub(r"(?i)\[(?:unverified|verified|требует проверки|не проверено|проверено)\]", "",text).strip()
 
 def invalid(text,topic):
@@ -200,9 +209,48 @@ def bindings(text,records,lang="ru"):
             result.append(dict(section=heading,source=records[number-1]["id"],tier=records[number-1]["tier"]))
     return result[:80]
 
+def _leak(body,refs):
+    """Keep provenance, copied passages and source metadata out of the reader view."""
+    if re.search(r'(?im)^\s*(?:[-*#>]+\s*)?(?:\[?S\d+\]?\s*[:·-]\s*)?["\x27]?(?:source_kind|fetched_at|cache_hit|excerpt|source_id|заголовок источника|витяг із джерела)["\x27]?\s*[:=]|\btier_[12]_(?:wiki|official|web)\b',body):
+        return "в текст попали служебные поля источника"
+    if not refs:return ""
+    def words(s):
+        return re.findall(r"\w+",re.sub(r"\[\d+\]","",s.casefold()))
+    tokens=words(body)
+    lines={" ".join(words(x)) for x in body.splitlines() if x.strip()}
+    normalized=" "+" ".join(tokens)+" "
+    windows=set()
+    for ref in refs:
+        title=ref.get("title","")
+        key=" ".join(words(title))
+        # A topic or a protocol name is often also a legitimate term in the body.
+        if key and (len(key.split())>=5 or re.search(r"·|\s[|–—-]\s|Wikipedia|Википеди|Вікіпеді",title,re.I)):
+            if key in lines or (" "+key+" " in normalized and ("·" in title or len(key.split())>=8)):
+                return "сырой заголовок источника в тексте"
+        excerpt=words(ref.get("excerpt",""))
+        if 6<=len(excerpt)<12 and " "+" ".join(excerpt)+" " in normalized:
+            return "дословная выдержка вместо пересказа"
+        windows.update(tuple(excerpt[i:i+12]) for i in range(len(excerpt)-11))
+    if windows and any(tuple(tokens[i:i+12]) in windows for i in range(len(tokens)-11)):
+        return "дословная выдержка вместо пересказа"
+    return ""
+
+
+def _language_issue(prose,language):
+    words=re.findall(r"[^\W\d_]+",prose.casefold())
+    latin=sum(bool(re.fullmatch("[a-z]{2,}",w)) for w in words)
+    cyr=sum(bool(re.fullmatch("[а-яёіїєґ]{2,}",w)) for w in words)
+    if (language=="en" and cyr>=5 and cyr>latin) or (language in ("ru","uk") and latin>=8 and latin>3*cyr):
+        return "язык текста не соответствует заданию"
+    if language=="ru" and sum(bool(re.search("[іїєґ]",w)) for w in words)>=3:return "текст на украинском вместо русского"
+    if language=="uk" and sum(bool(re.search("[ёыэъ]",w)) for w in words)>=3:return "текст на русском вместо украинского"
+    return ""
+
+
 def integrity(body,refs,language,plan=None):
     """Detect broken tables, truncated prose, foreign sentences and ungrounded references."""
     if not body:return "пустой текст"
+    if issue:=_leak(body,refs):return issue
     cites=re.findall(r"\[(\d{1,4})\]",body)
     if any(not 1<=int(n)<=len(refs) for n in cites):return "ссылка на отсутствующую выдержку"
     if refs and not cites:return "нет привязки тезисов к выдержкам"
@@ -210,6 +258,7 @@ def integrity(body,refs,language,plan=None):
     if re.search(r"[а-яіїєґ]{3,}[a-z]{3,}|[a-z]{3,}[а-яіїєґ]{3,}",body,re.I):return "смешаны алфавиты в слове"
     # Allow proper nouns, code, terms and quoted publication titles.
     prose=re.sub(r"(?s)\x60{3}.*?\x60{3}|\x60[^\x60\n]+\x60|«[^»]+»","",body)
+    if issue:=_language_issue(prose,language):return issue
     if language in ("ru","uk") and re.search(r"(?i)(?:^|[.!?]\s+|\n)(?:the|we|you|this|these|it|in|an|they|there)\s+(?:[a-z,-]+\s+){4}[a-z]+",prose):
         return "предложение на другом языке"
     other=r"\b(?:это|которые|для этого|что|использовать|является|позволяет|возможность)\b" if language=="uk" else r"\b(?:для цього|використовувати|цієї|що|дозволяє|можливість|який|перевірка)\b"
@@ -225,10 +274,15 @@ def integrity(body,refs,language,plan=None):
             if ids and not works117.measures(line)<=works117.measures(" ".join(refs[int(k)-1]["excerpt"] for k in ids)):
                 return "замер не подтверждается именно указанным источником"
     table=[]
+    code=False
     for line in [*body.splitlines(),""]:
+        if line.lstrip().startswith(chr(96)*3):code=not code
+        if code:continue
+        if line.strip().startswith("|") and (line.count("|")<3 or not line.rstrip().endswith("|")):
+            return "оборвана строка таблицы"
         if line.strip().startswith("|") and line.count("|")>=2:
-            row=re.split(r"(?<!\\)\|",line.strip().strip("|"))
-            if any(not x.strip() for x in row) or len(row)<2:return "пустая ячейка"
+            row=re.split(r"(?<!\\)\|",line.strip()[1:-1])
+            if any(not reader_body(x).strip(" *_") for x in row) or len(row)<2:return "пустая ячейка"
             table.append(row)
         elif table:
             if (len(table)<3 or len(set(map(len,table)))!=1 or
@@ -236,7 +290,7 @@ def integrity(body,refs,language,plan=None):
                 return "нарушена структура таблицы"
             table=[]
     if conflict:=contradictions(body):return conflict
-    if body.count(chr(96)*3)%2 or re.search(r"(?i)(?:[,;:—–]|\s(?:что|когда|или|и|для|потому|щоб|та|який))\s*$",body):
+    if body.count(chr(96)*3)%2 or re.search(r"(?i)(?:[,;:—–]|\s(?:что|когда|или|и|для|потому|щоб|та|який|тому що|который|которые|которое|але|які|and|which|because|with|or|the))\s*$",reader_body(body)):
         return "обрыв текста"
     if plan:
         stripped=reader_body(body).rstrip("*_ )”»")
@@ -253,7 +307,9 @@ def integrity(body,refs,language,plan=None):
 def reader_body(text):
     """Source IDs live with the chat's source map, not in an orphaned file."""
     text=re.sub(r"[^\S\r\n]*(?:\[\d{1,4}\])+(?=\s|[.,!?;:|)]|$)","",text)
-    return re.sub(r"[ \t\u00a0\u202f]+(?=[.,!?;:](?:\s|$))","",text).strip()
+    text=re.sub(r"[ \t\u00a0\u202f]+(?=[.,!?;:](?:\s|$))","",text)
+    # A full stop on each side of a removed reference is one stop. Preserve ellipses.
+    return re.sub(r"(?<!\.)\.\.(?=\s|$)",".",text).strip()
 
 
 def sections(body):
@@ -269,10 +325,13 @@ def coverage(body,plan):
     if len(set(name.casefold() for name in labels))!=len(labels):return "повтор заголовка раздела"
     n=plan.get("sections",0)
     if n and len(labels)!=n:return f"нужно ровно {n} непустых разделов с заголовками ##, получено {len(labels)}"
-    for m in re.finditer(r'(?i)\b(?:разделы?|глав[аы]|розділ[иі]?|sections?)\s*[:—-]?\s*((?:[«“"][^»”"\n]{1,60}[»”"][, \t]*)+)',task):
+    for m in re.finditer(r'(?i)\b(?:разделы?|глав[аы]|розділ[иі]?|sections?|chapters?)\s*[:—-]?\s*((?:[«“"][^»”"\n]{1,60}[»”"][, \t]*(?:(?:и|та|і|and)\s+)?)+)',task):
+        cursor=0
         for name in re.findall(r'[«“"]([^»”"\n]+)[»”"]',m[1]):
             if re.search(r"(?i)источник|джерел|sources",name):continue
-            if not any(name.casefold() in label.casefold() for label in labels):return "отсутствует заголовок «"+name+"»"
+            found=next((i for i in range(cursor,len(labels)) if name.casefold() in labels[i].casefold()),None)
+            if found is None:return "проверь наличие и порядок заголовка «"+name+"»"
+            cursor=found+1
     if plan.get("tasks") and len(labels)<len(plan["tasks"]):return "выдели каждое задание в отдельный раздел ##"
     if plan.get("table"):
         for row in body.splitlines():
@@ -297,6 +356,14 @@ def contradictions(body):
     # or infer guarantees from the presence of a working URL.
     clean=re.sub(r"\[\d+\]|\*","",body).lower()
     prose="\n".join(l for l in clean.splitlines() if "|" not in l)
+    # Only compare the same named subject, predicate and object.
+    seen={}
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+",prose):
+        claim=re.fullmatch(r"([\w -]{2,60}?)\s+(не |does not |do not )?(требует|поддерживает|нуждается в|вимагає|потребує|підтримує|requires?|supports?) ([\w -]{2,72})[.!]?",sentence.strip())
+        if not claim:continue
+        key=claim[1],claim[3].rstrip("s"),claim[4]
+        if key in seen and seen[key]!=bool(claim[2]):return "противоположные утверждения об одном условии"
+        seen[key]=bool(claim[2])
     for block in re.findall(r"(?m)(?:^[ \t]*\|[^\n]+\|[ \t]*(?:\n|$)){3,}",clean):
         rows=[[v.strip() for v in x.strip().strip("|").split("|")] for x in block.splitlines()]
         cells={}
@@ -308,4 +375,41 @@ def contradictions(body):
                 if not label or not key or val not in {"да","нет","ні","так","yes","no","низкая","высокая","низька","висока","low","high"}:continue
                 pat=r"(?<!\w)"+re.escape(label)+r"\s*[,.:—–-]?\s+"+re.escape(key)+r"\s*[:—–-]?\s*(да|нет|ні|так|yes|no|низкая|высокая|низька|висока|low|high)\b"
                 if any(m[1]!=val for m in re.finditer(pat,prose)):return "текст противоречит таблице"
+    return ""
+
+
+def final_issue(body,refs,language,plan,*,cited=True):
+    """Validate the assembled text only. cited=False requires per-part citation checks first."""
+    import documents117 as docs
+    if not body.strip():return "пустой текст"
+    task=plan.get("task","")
+    if issue:=invalid(body,task):return issue
+    if not cited:
+        if issue:=_leak(body,refs):return issue
+    if issue:=integrity(body,refs if cited else [],language,plan):return issue
+    clean=reader_body(body)
+    count=docs._words(clean)
+    low,high=plan.get("low",0),plan.get("high",0)
+    if count<low:return f"текст короче задания ({count} слов, минимум {low})"
+    if high and count>high:return f"текст длиннее задания ({count} слов, максимум {high})"
+    tables=re.findall(r"(?m)(?:^[ \t]*\|[^\n]+\|[ \t]*(?:\n|$)){3,}",re.sub(r"(?s)\x60{3}.*?\x60{3}","",clean))
+    if plan.get("table") and not tables:
+        return "не хватает запрошенной таблицы"
+    if plan.get("comparison"):
+        axes=("локал|gguf|local","byok","облак|облач|хмар|cloud","задерж|затр[иа]м|латент|скорост|latency",
+              "приват|конфиден|конфіден|данн|privacy","стоим|цін|цена|затрат|вартіст|расход|cost","стабил|стабіл|над[её]ж|надійн|устойчив|stability")
+        if not any(all(re.search(axis,t,re.I) for axis in axes) for t in tables):
+            return "не все режимы и параметры сравниваются в одной таблице"
+    if issue:=missing(clean,plan):return issue
+    if re.search(r"(?im)^\s*#{1,6}\s+(?:источники|джерела|sources|references)\s*:?\s*$",clean):
+        return "список источников должен оставаться в карте источников"
+    if re.search(r"(?i)\b(?:TODO|TBD|FIXME|продолжение следует|продовження буде|to be continued|вставить текст|дописать позже)\b|\[\s*\.{3}\s*\]",clean):
+        return "незаполненная часть документа"
+    for _,part in sections(clean) or [("",clean)]:
+        last=next((x.strip() for x in reversed(part.splitlines()) if x.strip() and not re.fullmatch(r"[-*_]{3,}",x.strip())),"")
+        if not last or last.startswith("#"):return "раздел заканчивается пустым заголовком"
+        if last.startswith("|") or last==chr(96)*3:continue
+        if re.search(r"[,;:—–(]$|\[[^\]\n]*$|\([^)\n]*$",last):return "обрыв в конце раздела"
+        if not re.match(r"^(?:[-*•]|\d+[.)])\s",last) and not last.rstrip("*_ )”»").endswith((".","!","?","…")):
+            return "не закончено последнее предложение раздела"
     return ""

@@ -72,7 +72,7 @@ def setup():
     home = root / "Profile"
     if (app != root / "App" or Path(sys.executable).absolute() != app / "runtime/python.exe"
             or app.resolve() != app or home.resolve() != home or not sys.flags.isolated
-            or (app / "installed.version").read_text("utf8").strip() != "1.1.1-rc12"):
+            or (app / "installed.version").read_text("utf8").strip() != "1.1.1-rc12.1"):
         return "error"
     settings = home / "Speech114" / "recognizer.json"
     if settings.resolve() != settings:

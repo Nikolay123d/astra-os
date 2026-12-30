@@ -442,25 +442,30 @@ class _CurrentRead(dict):
         self.read_at=at
         self.receipt=self._fields()
     def _fields(self):
-        return tuple(self.get(k) for k in ("url","title","excerpt","verified","source_kind","status","fetched_at"))
+        return (self.read_at,*(self.get(k) for k in ("url","title","excerpt","verified","source_kind","tier","status","fetched_at")))
 
-def source_records(rows,*,verified_only=True,limit=6):
+def source_records(rows,*,verified_only=True,limit=6,not_before=None):
     """Normalize this request's retrieval results, not model text or cached citations.
 
     The producer must supply a successful read and its excerpt. A hostname,
     a search listing or a generated link alone cannot establish verification.
+    At a request boundary pass its monotonic start. Only intact receipts
+    issued after that point can be used, even inside the normal 5-minute TTL.
     """
     records=[]
     seen=set()
     if limit<=0:return []
     now=dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00","Z")
     clock=time.monotonic()
+    if not_before is not None and (type(not_before) not in (int,float) or
+            not math.isfinite(not_before) or not 0<=not_before<=clock):return []
     for row in rows:
         if not isinstance(row,dict):continue
         if isinstance(row,_CurrentRead):
             if row.receipt!=row._fields() or not 0<=clock-row.read_at<=300:continue
+            if not_before is not None and row.read_at<not_before:continue
             stamp,at=row["fetched_at"],row.read_at
-        elif "fetched_at" in row:
+        elif not_before is not None or "fetched_at" in row:
             # A transcribed, persisted or pre-dated receipt is not a new read.
             continue
         else:
@@ -539,8 +544,10 @@ def _read_article(q,row):
     doc=_Paragraphs()
     doc.feed(raw)
     if any(link.rstrip("/")!=url.rstrip("/") for link in doc.canonical):return []
-    title=" ".join("".join(doc.title).split()) or row["title"]
-    if not _safe_content(title) or re.search(r"\b(?:not found|captcha|access denied|страниц[аы] не найден)\b",title,re.I):return []
+    # A search result is a discovery hint, not publisher evidence. Neither
+    # a search engine's title nor snippet can fill a missing article title.
+    title=" ".join("".join(doc.title).split()) or ("" if row.get("source_kind")=="snippet" else row.get("title",""))
+    if not title or not _safe_content(title) or re.search(r"\b(?:not found|captcha|access denied|страниц[аы] не найден)\b",title,re.I):return []
     keys=_terms(q)
     candidates=[s for s in doc.body if _terms(s)&keys]
     excerpt=_excerpt(" ".join(candidates[:45]),keys)

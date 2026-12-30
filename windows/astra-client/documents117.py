@@ -112,9 +112,9 @@ def single_request(text):
 
 def language(text):
     # Explicit output language overrides the language of the instructions.
-    for pattern,code in [(r"англійською|английском|in English|language\s*[:=]\s*English","en"),
-                         (r"українською|украинском|in Ukrainian","uk"),
-                         (r"російською|русском|in Russian","ru")]:
+    for pattern,code in [(r"англійською|английском|по-английски|in English|language\s*[:=]\s*English","en"),
+                         (r"українською|украинском|по-украински|in Ukrainian|language\s*[:=]\s*Ukrainian","uk"),
+                         (r"російською|русском|по-русски|in Russian|language\s*[:=]\s*Russian","ru")]:
         if re.search(r"\b(?:"+pattern+r")\b",text,re.I):return code
     if re.search(r"(?i)\b(?:створи|підготуй|зроби|збережи|джерел\w*|звіт\w*|слів|розділ\w*|надішли|знайди)\b|[іїґє]",text):return "uk"
     if re.search(r"(?i)\b(?:write|create|prepare|compose|yes, draft)\b",text):return "en"
@@ -178,12 +178,13 @@ def parse_request(text):
         kind=filename.rsplit(".",1)[1]
         counts["filename"]=filename
         phrase=re.sub(re.escape(filename)," ",phrase,count=1,flags=re.I)
-    bounds=re.search(r"(?i)\b(?:от\s+|від\s+)?(\d{1,5})\s*(?:[-–—]|до)\s*(\d{1,5})\s+(?:слов\w*|слів|words?)\b",phrase)
+    bounds=re.search(r"(?i)\b(?:(?:от|від|from|between)\s+)?(\d{1,5}(?: \d{3})?)\s*(?:[-–—‑]|до|to|and)\s*(\d{1,5}(?: \d{3})?)\s+(?:слов\w*|слів|words?)\b",phrase)
     ceiling=None
     if bounds:
-        counts.update(word_min=int(bounds[1]),word_max=int(bounds[2]))
-    elif ceiling:=re.search(r"(?i)\b(?:up to|at most|до|максимум|не более|не більше|не длиннее)\s+(\d{1,5})\s+(?:слов\w*|слів|words?)\b",phrase):
-        counts.update(word_min=0,word_max=int(ceiling[1]))
+        counts.update(word_min=int(bounds[1].replace(" ","")),word_max=int(bounds[2].replace(" ","")))
+    elif ceiling:=re.search(r"(?i)\b(up to|at most|до|максимум|не более|не більше|не длиннее|не більш ніж|ровно|рівно|exactly|строго|точно)\s+(\d{1,5}(?: \d{3})?)\s+(?:слов\w*|слів|words?)\b",phrase):
+        size_limit=int(ceiling[2].replace(" ",""))
+        counts.update(word_min=size_limit if ceiling[1].lower() in {"ровно","рівно","exactly","строго","точно"} else 0,word_max=size_limit)
     def size(match):
         raw=match["count"].lower()
         n=int(raw.replace(" ","")) if raw[0].isdecimal() else sum(_NUM[k] for k in raw.split())
@@ -262,10 +263,10 @@ def annotate_sources(sources,language="ru",chapter=0):
     _require(language in _TXT and type(chapter) is int and 0<=chapter<=200)
     refs=_citations(sources)
     for ref in refs:
-        note=ref.get("note") or ("Підготовка тексту" if language=="uk" else "Подготовка текста")
+        note=ref.get("note") or {"ru":"Подготовка текста","uk":"Підготовка тексту","en":"Text preparation"}[language]
         # A source used in more than one chapter has a separate use in each.
         if chapter:
-            note=re.sub(r"(?i)^(?:глава|розділ) \d+ · ","",note)
+            note=re.sub(r"(?i)^(?:глава|розділ|chapter) \d+ · ","",note)
             note=f"{_TXT[language][1]} {chapter} · {note}"
         ref["note"]=note[:200].rstrip()
     return refs
@@ -413,7 +414,7 @@ def _lines(title,parts,language,planned):
     for i,part in enumerate(parts,1):
         if part["title"]:
             name=part["title"]
-            if not re.match(r"(?i)^(?:глава|розділ|раздел)\s+\d+",name):
+            if not re.match(r"(?i)^(?:глава|розділ|раздел|chapter)\s+\d+",name):
                 name=f"{chapter} {i}. {name}"
             yield "Heading1",name,None,i>1
         code=False
@@ -445,7 +446,7 @@ def _lines(title,parts,language,planned):
         yield "Heading2",sources,None,False
         for url,(label,notes,checked) in bibliography.items():
             yield "Link",label+"  ·  "+url,url,False
-            status=("Перевірено" if checked else "Не перевірено") if language=="uk" else ("Проверено" if checked else "Не проверено")
+            status={"ru":("Проверено","Не проверено"),"uk":("Перевірено","Не перевірено"),"en":("Verified","Unverified")}[language][not checked]
             yield "Note",status+" · "+" / ".join(notes),None,False
 
 

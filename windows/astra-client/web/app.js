@@ -9,12 +9,12 @@ function node(type,text,action){
 function rpc(op,data={},onDelta){
  const i=++number;
  return new Promise(res=>{
-  const progress=op==="chat"?turn122():null;
+  const progress=op==="chat"?turn122(data.text):null;
   const timeout=op==="browser111"?38000:op==="test"?22000:op==="reminders-due"?10000:op==="chat"?600000:125000;
   let alarm;
   const renew=()=>{
    clearTimeout(alarm);
-   alarm=setTimeout(()=>{pending.delete(i);progress?.end();if(op==="chat")rpc("stop");res({error:"Истекло время ожидания."});},timeout);
+   alarm=setTimeout(()=>{pending.delete(i);progress?.end();if(op==="chat")rpc("stop");res({error:progress?.label("timeout")||"Истекло время ожидания."});},timeout);
   };
   renew();
   pending.set(i,{finish:r=>{clearTimeout(alarm);progress?.end();res(r)},onDelta,renew,progress});
@@ -23,10 +23,10 @@ function rpc(op,data={},onDelta){
 }
 // The header belongs to the current request until its final RPC or timeout.
 // Count total time from dispatch, including retries, never the previous turn.
-function turn122(){
+function turn122(text=""){
  const clock=$("latency"),status=$("job122"),start=performance.now();
- let lang="ru",step="preparing",done="",ended=false;
- const label=()=>window.Aurora113?.stage122?.(lang,step)||"Готовлю ответ…";
+ let lang=window.Aurora113?.language1221?.(text)||"ru",step="preparing",done="",ended=false;
+ const label=(key=step)=>window.Aurora113?.stage122?.(lang,key)||(key==="timeout"?"Истекло время ожидания.":"Готовлю ответ…");
  function tick(){
   if(ended)return;
   const sec=Math.max(0,Math.floor((performance.now()-start)/1000));
@@ -52,7 +52,7 @@ function turn122(){
  clock.classList.add("running122");
  status.hidden=false;tick();
  const token=setInterval(tick,500);
- return {update,end(){
+ return {update,label,end(){
    if(ended)return;
    ended=true;clearInterval(token);status.hidden=true;status.textContent="";
    clock.classList.remove("running122");clock.textContent=clock.title="";
@@ -363,7 +363,7 @@ function render(){
 function message(m){
  const el=node("section","");el.className=m.role;
  const latestDraft118=sessions.find(r=>r.id===sid)?.messages?.at(-1);
- window.Aurora113.format(el,m.draft && (latestDraft118!==m || !m.file || m.failedDocument) ? {...m,remaining:0}:m);
+ window.Aurora113.format(el,m.draft&&!m.documentLanguage&&(latestDraft118!==m||!m.file||m.failedDocument)?{...m,remaining:0}:m);
  if(m.model)window.Shell112?.illustrate(el,m);
  if(m.model){
    const label=m.model+(Number.isFinite(m.ms)&&m.ms>=0?" · "+(m.ms/1000).toFixed(2)+(m.documentLanguage==="en"?" s":" с"):"");
@@ -683,12 +683,14 @@ $("stop").onclick=()=>{if(browserBusy111){routeBrowser111("Стоп");if(!workin
 $("draft").onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();$("send").requestSubmit()}};
 $("send").onsubmit=async e=>{
  e.preventDefault();let text=$("draft").value.trim();if(!text||!active||!$("gate").hidden||$("profileDialog").open)return;
+ const recovery=window.Aurora113?.takeRecovery1221?.($("send"),text);
+ const language=window.Aurora113?.language1221?.(text)||"ru";
  if(text.length>32000&&Array.from(text).length>32000){notice("Раздели запрос на части до 32 000 символов. Текст сохранён в поле ввода.");return}
- if(globalThis.AstraTour?.handle(text)){$("draft").value="";return}
- if(!working&&!connecting&&!browserBusy111)text=Clarify117.resolve(text);
+ if(!recovery&&globalThis.AstraTour?.handle(text)){$("draft").value="";return}
+ if(!recovery&&!working&&!connecting&&!browserBusy111)text=Clarify117.resolve(text);
  if(!text){$("draft").value="";return}
- if(window.AstraNative?.closeRoute?.(text)){$("draft").value="";return}
- const information=Clarify117.info(text);
+ if(!recovery&&window.AstraNative?.closeRoute?.(text)){$("draft").value="";return}
+ const information=!!recovery||Clarify117.info(text);
  if(!information&&(window.Aurora113?.route(text)||window.AstraNative?.route(text)||routeBrowser111(text))){$("draft").value="";return}
  if(working||connecting||$("modelDialog").open)return;
  if(startupJobs119.has("model")&&config.mode==="commands"){
@@ -701,7 +703,7 @@ $("send").onsubmit=async e=>{
  const area=$("messages");
  const live=AstraVoice.live119?.();
  let partial=null;
- const r=await rpc("chat",{text,sid,online:window.astraInternetAllowed?.()===true},(delta,restart)=>{
+ const r=await rpc("chat",{text,sid,online:window.astraInternetAllowed?.()===true,...recovery},(delta,restart)=>{
    if(stopping)return;
    if(restart){partial?.remove();partial=null}
    if(!delta){if(restart)live?.feed("",true);return}
@@ -717,9 +719,9 @@ $("send").onsubmit=async e=>{
  partial?.remove();
  if(stopping||r.skill||r.error||!r.session?.messages?.length)live?.abort();
  working=false;$("submit").hidden=false;$("stop").hidden=true;$("active").disabled=config.mode==="local";
- if(stopping){work(false);notice("Остановила ответ.");if(!$("draft").value)$("draft").value=text;render();return}
+ if(stopping){work(false);notice(window.Aurora113?.stage122?.(language,"stopped")||"Остановила ответ.");if(!recovery&&!$("draft").value)$("draft").value=text;render();return}
  if(r.skill&&!r.error){work(false);runSkill(r.skill);return}
- if(r.error||!r.session?.messages?.length){work(false);react("surprised");notice(r.error||"Не получила ответ. Попробуй ещё раз.");if(!$("draft").value)$("draft").value=text;render();return}
+ if(r.error||!r.session?.messages?.length){work(false);react("surprised");notice(r.error||window.Aurora113?.stage122?.(language,"error")||"Не получила ответ. Попробуй ещё раз.");if(!recovery&&!$("draft").value)$("draft").value=text;render();return}
  sid=r.session.id;sessions=[r.session,...sessions.filter(s=>s.id!==sid)];render();notice("");
  deferredMood=["playful","surprised","happy"].includes(r.emotion)?r.emotion:/шутк|анекдот|рассмеши|joke/i.test(text)?"playful":"happy";
  const reply=r.session.messages.at(-1);

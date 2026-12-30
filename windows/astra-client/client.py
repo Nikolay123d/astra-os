@@ -292,7 +292,7 @@ class Client:
         t=time.monotonic()
         try:
             docspec=works117.docs.parse_request(text)
-            article=bool(docspec or works117.ed.is_mcp(text) and re.search(
+            article=bool(docspec or works117._NEXT.fullmatch(text) or works117._DRAFT.fullmatch(text) or works117.ed.is_mcp(text) and re.search(
                 r"(?i)что такое|объясни|чем отличается|поясни|ответь",text))
             with self.lock:
                 if article:
@@ -315,7 +315,7 @@ class Client:
                 try:
                     work=(None if article else self.media119(a,mode)) or works117.produce(self,dict(a,routeChat120=True),turns,mode)
                 except (ValueError,OSError,KeyError,TypeError):
-                    return dict(error="Не удалось проверить материалы или записать файл. Проверь тему и место на диске.")
+                    return dict(error=works117._phrase(works117.docs.language(text),"Не удалось проверить материалы или записать файл. Проверь тему и место на диске.","Не вдалося перевірити матеріали або записати файл. Перевір тему та вільне місце.","Could not verify the materials or write the file. Check the topic and free space."))
                 if self.cancel.is_set():return dict(error="Остановлено")
                 if work:
                     content,extra=work
