@@ -2,7 +2,7 @@
 // RC12.2. Run the chat RPC, WebView event handler, Aurora cards and speech
 // queue together. Native audio, reply transport, timers and DOM are isolated.
 const fs=require("node:fs"),vm=require("node:vm"),path=require("node:path"),assert=require("node:assert/strict");
-const stage=process.argv.includes("--stage"),root=path.join(__dirname,stage?"out/win1222/release/web":"web");
+const stage=process.argv.includes("--stage"),root=path.join(__dirname,stage?"out/win1223/release/web":"web");
 const read=name=>fs.readFileSync(path.join(root,name+".js"),"utf8"),app=read("app");
 const slice=(s,start,end)=>{const a=s.indexOf(start),b=s.indexOf(end,a);assert(a>=0&&b>a);return s.slice(a,b)};
 const node=(tag,text,click)=>({children:[],text:text||"",textContent:"",hidden:true,checked:true,append(...xs){this.children.push(...xs)},remove(){},setAttribute(){},tag,click,classList:{add(){},remove(){}}});

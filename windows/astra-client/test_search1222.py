@@ -3,7 +3,7 @@ from pathlib import Path
 import hashlib,json,sys,tempfile,threading,time
 from unittest.mock import patch
 root=Path(__file__).resolve().parent
-base=root/"out/win1222/release" if "--stage" in sys.argv else root
+base=root/"out/win1223/release" if "--stage" in sys.argv else root
 sys.path[:0]=[str(base),str(base/"shared")]
 import research113 as r
 assert Path(r.__file__).resolve().parent==base

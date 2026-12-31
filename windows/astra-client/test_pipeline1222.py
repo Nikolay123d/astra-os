@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parent
 STAGE="--stage" in sys.argv
-BASE=ROOT/"out/win1222/release" if STAGE else ROOT
+BASE=ROOT/"out/win1223/release" if STAGE else ROOT
 sys.path[:0]=[str(BASE),str(ROOT/"shared")]
 import client
 import documents117 as docs

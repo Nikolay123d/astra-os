@@ -130,6 +130,7 @@ function loading119(task,label){
  if(label)startupJobs119.set(task,label);else startupJobs119.delete(task);
  startup119.textContent=Array.from(startupJobs119.values()).join("  ·  ");
  startup119.hidden=!startupJobs119.size;
+ window.Shell112?.syncModels?.();
 }
 let warmed118=-Infinity,warming121=false;
 function warmVoice118(startup=false){
@@ -249,8 +250,10 @@ function paint(){
 async function test(n){
  if(testing.has(n))return;
  const value=values[n]||{};testing.add(n);paint();
- const result=await rpc("test",{provider:n,...value});
- testing.delete(n);
+ let result;
+ try{result=await rpc("test",{provider:n,...value})}
+ catch{result={error:"Не удалось проверить ключ."}}
+ finally{testing.delete(n)}
  if(result.error){config.states[n]=result.error}else{
   config.states[n]=result.status;
   config.entered=result.entered;
@@ -275,7 +278,7 @@ function updateActive116(){
  const localOnly=config.mode==="local"||config.mode==="commands";
  $("active").replaceChildren(...(localOnly?[]:order.filter(n=>config.states[n]==="OK").map(n=>new Option(config.providers[n][0],n))));
  if(!$("active").length)$("active").add(new Option(config.mode==="commands"?"Команды":config.localName||"Локальная модель",""));
- $("active").disabled=localOnly;
+ $("active").disabled=working||connecting||localOnly;
  $("active").title=localOnly?"Для смены модели открой «Модели ИИ»":"Основной облачный провайдер";
  $("active").setAttribute("aria-label",$("active").title);
  txt("status",modeText());
@@ -307,6 +310,7 @@ function modeText(){
 }
 let enterHybrid=false;
 async function enter(){
+ if(working||connecting||testing.size)return;
  keep();
  const toTest=order.filter(n=>values[n]?.key);
  if(toTest.length){await Promise.all(toTest.map(test));if(toTest.some(n=>config.states[n]!=="OK"))return txt("count","Сбой проверки. Исправь или очисти неподходящий ключ.")}
@@ -327,7 +331,7 @@ async function enter(){
 }
 $("enter").onclick=enter;
 $("active").onchange=async e=>{
- if(config.mode==="local")return;
+ if(working||connecting||["commands","local"].includes(config.mode))return;
  const n=e.target.value;enterHybrid=config.mode==="hybrid";
  order=[n,...order.filter(p=>p!==n)];await enter();
 };
@@ -701,6 +705,7 @@ $("send").onsubmit=async e=>{
  $("draft").value="";notice("");if(!information&&local(text))return;
  working=true;stopping=false;deferredMood="";silent();work(true);
  $("submit").hidden=true;$("stop").hidden=false;$("active").disabled=true;
+ window.Shell112?.syncModels?.();
  $("empty")?.remove();message({role:"user",text});
  const area=$("messages");
  let live=null,partial=null;
@@ -723,7 +728,9 @@ $("send").onsubmit=async e=>{
  });
  partial?.remove();
  if(stopping||r.skill||r.error||!r.session?.messages?.length)live?.abort();
- working=false;$("submit").hidden=false;$("stop").hidden=true;$("active").disabled=config.mode==="local";
+ working=false;$("submit").hidden=false;$("stop").hidden=true;
+ $("active").disabled=connecting||["local","commands"].includes(config.mode);
+ window.Shell112?.syncModels?.();
  if(stopping){work(false);notice(window.Aurora113?.stage122?.(language,"stopped")||"Остановила ответ.");if(!recovery&&!$("draft").value)$("draft").value=text;render();return}
  if(r.skill&&!r.error){work(false);runSkill(r.skill);return}
  if(r.error||!r.session?.messages?.length){work(false);react("surprised");notice(r.error||window.Aurora113?.stage122?.(language,"error")||"Не получила ответ. Попробуй ещё раз.");if(!recovery&&!$("draft").value)$("draft").value=text;render();return}
@@ -997,7 +1004,10 @@ function modeView(){
 function busyModels(busy){
  connecting=busy;
  $("continueCommands").hidden=!busy;
- for(const id of ["startLocal","closeModels","refreshModels","pickFile","pickFolder","models","acceptHybrid","downloadLocal","chooseCloud","browseModels",...Object.values(modeButtons)])$(id).disabled=busy;
+ // Browsing the catalog is independent of changing the running backend.
+ for(const id of ["startLocal","closeModels","refreshModels","pickFile","pickFolder","acceptHybrid","downloadLocal","chooseCloud","browseModels",...Object.values(modeButtons)])$(id).disabled=busy;
+ $("active").disabled=working||busy||["local","commands"].includes(config.mode);
+ window.Shell112?.syncModels?.();
  for(const b of $("modelList").querySelectorAll("button"))b.disabled=busy||b.dataset.available!=="true";
  $("modelList").setAttribute("aria-busy",String(busy));
 }
@@ -1045,12 +1055,12 @@ async function refreshModels(){
  if(!list.children.length)list.append(node("p","Моделей пока нет. Укажи файл или папку, либо запусти локальный сервер."));
 }
 function showModels(scan=true){
- if(working||connecting||testing.size)return;
+ if(working||testing.size||startupJobs119.has("model"))return;
  consentView(false);
  modeView();transferView(progress);
  if(!$("modelDialog").open)$("modelDialog").showModal();
  $("modelDialog").scrollTop=0;
- if(scan)refreshModels();
+ if(scan&&!connecting)refreshModels();
 }
 function useProfile(r){
  config=r;order=r.order.slice();sessions=r.sessions||sessions;
@@ -1093,29 +1103,35 @@ async function resumeLocal119(hybrid){
 }
 async function startModel(id){
  if(startupJobs119.has("model"))return notice("Дождись запуска модели.");
- if(connecting||working)return;
+ if(connecting||working||testing.size)return;
  showModels(false);
  ++listVersion;
  busyModels(true);$("pauseLocal").disabled=false;
- transferView({state:id===undefined?"checking":"starting"});
- let r=await rpc(id===undefined?"download":"connect-model",id===undefined?{}:{id});
- for(;;){
-  if(r.error){transferView({...progress,state:"error",message:r.error});break}
-  transferView(r.progress);
-  if(progress.state==="ready"&&r.entered&&r.sessions){
-   localReady=true;busyModels(false);useProfile(r);return;
+ let ready;
+ try{
+  transferView({state:id===undefined?"checking":"starting"});
+  let r=await rpc(id===undefined?"download":"connect-model",id===undefined?{}:{id}),unconfirmed=0;
+  for(;;){
+   if(r.error){transferView({...progress,state:"error",message:r.error});break}
+   transferView(r.progress);
+   if(progress.state==="ready"&&r.entered&&r.sessions){
+    localReady=true;ready=r;break;
+   }
+   if(progress.state==="ready"&&++unconfirmed>4)throw Error();
+   if(!["ready","checking","starting","downloading"].includes(progress.state))break;
+   await new Promise(resolve=>setTimeout(resolve,progress.state==="ready"?150:540));
+   r=await rpc("local-status");
   }
-  if(!["ready","checking","starting","downloading"].includes(progress.state))break;
-  await new Promise(resolve=>setTimeout(resolve,progress.state==="ready"?150:540));
-  r=await rpc("local-status");
- }
- busyModels(false);$("startLocal").hidden=false;
+ }catch{transferView({state:"error",message:"Не удалось подтвердить подключение. Повтори попытку."})}
+ finally{busyModels(false);$("startLocal").hidden=false}
+ if(ready){useProfile(ready);return}
+ if(progress.state==="error"&&!$("modelDialog").open)notice($("modelStatus").textContent);
  if(progress.state==="paused")txt("downloadLocalLabel","Продолжить загрузку");
  if(!$("modelList").children.length)refreshModels();
 }
 async function changeMode(mode){
  if(startupJobs119.has("model"))return notice("Дождись запуска модели.");
- if(connecting||working)return;
+ if(connecting||working||testing.size)return;
  if(mode==="local"&&!localReady){
   if(config.savedModel)return startModel("saved");
   txt("modelStatus","Выбери модель ниже или скачай Qwen3.");return;
@@ -1125,8 +1141,10 @@ async function changeMode(mode){
  }
  if(mode!=="local"&&(pendingKeys.size||!order.some(p=>config.states[p]==="OK")))return showKeys(mode==="hybrid");
  busyModels(true);
- const r=await rpc("mode",{mode});
- busyModels(false);
+ let r;
+ try{r=await rpc("mode",{mode})}
+ catch{r={error:"Не удалось подтвердить смену режима. Повтори попытку."}}
+ finally{busyModels(false)}
  if(r.error){if($("modelDialog").open)txt("modelStatus",r.error);else notice(r.error);return}
  useProfile(r);
 }
@@ -1193,18 +1211,23 @@ $("acceptHybrid").onclick=()=>{consentView(false);changeMode("hybrid")};
    await commandsOnly();
    const initial=config;
    loading119("model","Проверка облачной модели");
-   try{await Promise.all(saved.map(test))}finally{loading119("model")}
-   if(config!==initial||config.mode!=="commands"||!$("gate").hidden||$("modelDialog").open||connecting||pendingKeys.size)return;
-   if(saved.some(n=>config.states[n]==="OK")){
-    if(working)return notice("Облако готово. Переключиться можно в разделе «Модели».");
-    const restored=await rpc("enter",{order});
-    if(restored.error)return notice(restored.error);
-    if(config===initial){
-     config=restored;updateActive116();
-     $("active").hidden=false;$("modelChoice112").hidden=true;
-     if(!browserBusy111&&!working)notice("")
-    }
-   }else notice("Облако недоступно. Команды работают. Модель можно выбрать в разделе «Модели».");
+   try{
+    await Promise.all(saved.map(test));
+    // A user viewing a modal or an in-flight turn is temporary. Don't drop
+    // the successful probe, commit a pending key or overwrite a new profile.
+    while(config===initial&&config.mode==="commands"&&!pendingKeys.size&&
+      (working||!$("gate").hidden||$("modelDialog").open||connecting||testing.size))
+     await new Promise(resolve=>setTimeout(resolve,240));
+    if(config!==initial||config.mode!=="commands"||pendingKeys.size)return;
+    if(saved.some(n=>config.states[n]==="OK")){
+     const restored=await rpc("enter",{order});
+     if(restored.error)return notice(restored.error);
+     if(config===initial){
+      config=restored;updateActive116();
+      $("active").hidden=false;$("modelChoice112").hidden=true;
+     }
+    }else notice("Облако недоступно. Команды работают. Модель можно выбрать в разделе «Модели».");
+   }finally{loading119("model")}
   }
  }
  if(!active)await commandsOnly();

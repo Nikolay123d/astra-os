@@ -5,7 +5,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent
 if "--stage" in sys.argv:
-    directory=ROOT/"out/win1222/release"
+    directory=ROOT/"out/win1223/release"
     sys.path.insert(0,str(directory))
 else:
     directory=ROOT

@@ -172,8 +172,22 @@ window.Shell112=(()=>{
   row.className="machine112"+(selected?" selected112":"");info.append(node("strong",name),node("small",description));row.title=name;
   row.append(cube,info,node("button",label,fn));list.append(row);
  }
+ const modelState=node("small","");
+ modelState.id="modelState1223";modelState.setAttribute("role","status");
+ $("modelsView").querySelector(".tabs112").after(modelState);
+ function syncModels(){
+  const warm=startupJobs119.has("model");
+  modelState.textContent=working?"Сменить модель можно после ответа или остановки.":connecting?"Идёт подключение модели.":warm?startupJobs119.get("model")+"…":"";
+  modelState.hidden=!modelState.textContent;
+  for(const button of $("machines112").querySelectorAll("button"))button.disabled=working||connecting||warm;
+  for(const id of ["gguf112","findModels112","hybrid112"])$(id).disabled=working||connecting||warm;
+  $("connect112").disabled=working||connecting;
+  $("advanced112").disabled=working||warm;
+  $("advanced112").lastChild.textContent=connecting?"Показать ход подключения":"Локальный чат работает без интернета.";
+ }
  async function machines(cloud){
   const seq=++scan;
+  syncModels();
   choose(["onPC112","inCloud112"],cloud?"inCloud112":"onPC112");
   $("chooseLocal112").hidden=cloud;$("providers112").hidden=!cloud;
   if(cloud){
@@ -187,6 +201,7 @@ window.Shell112=(()=>{
   const list=$("machines112");list.replaceChildren();
   const base=localReady&&/qwen3[-\s]*1[.,]7/i.test(config.localName);
   card(list,0,"Qwen3 1.7B",base?"Локально · GGUF":"Для повседневных задач · 1,83 ГБ",base?"✓ Активна":progress.state==="paused"?"Продолжить":"Скачать ↓",()=>base?showModels():startModel(),base);
+  syncModels();
   if(window.AstraTour?.active)return;
   const r=await rpc("models");if(seq!==scan)return;
   let i=1;
@@ -196,9 +211,10 @@ window.Shell112=(()=>{
    card(list,i++,m.name,[m.kind,m.size?bytes(m.size):"",m.status].filter(Boolean).join(" · "),current?"✓ Активна":m.compatible?"Выбрать":"Подробнее",()=>current||!m.compatible?showModels():startModel(m.id),current);
   }
   if(r.error)list.append(node("p",r.error));
+  syncModels();
  }
  $("onPC112").onclick=()=>machines(false);$("inCloud112").onclick=()=>machines(true);
- $("connect112").onclick=()=>$("keys").click();$("hybrid112").onclick=()=>{showModels(false);consentView(true)};
+ $("connect112").onclick=()=>$("keys").click();$("hybrid112").onclick=()=>{showModels(false);if($("modelDialog").open&&!connecting)consentView(true)};
  $("advanced112").onclick=$("findModels112").onclick=()=>showModels();
  $("gguf112").onclick=()=>{showModels(false);if($("modelDialog").open)$("pickFile").click()};
  function feedback(t){txt("feedback112",t||"")}
@@ -329,5 +345,5 @@ window.Shell112=(()=>{
  $("guide112").onclick=$("again112").onclick=()=>window.AstraTour.offer(true);
  $("notice").onclick=()=>{if(!full&&/доступ/i.test($("notice").textContent))access();else notice("")};
  new MutationObserver(()=>{clearTimeout(timer);if(!working&&$("notice").textContent)timer=setTimeout(()=>{if(!working)notice("")},7500)}).observe($("notice"),{childList:true});
- return {open,reveal,welcome,title,illustrate,access,get view(){return view}};
+ return {open,reveal,welcome,title,illustrate,access,syncModels,get view(){return view}};
 })();

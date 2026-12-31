@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parent
-OUT=ROOT/"out/win1222"
+OUT=ROOT/"out/win1223"
 SRC=OUT/"release" if "--stage" in sys.argv else ROOT
 sys.path[:0]=[str(SRC),str(ROOT/"shared"),str(OUT/"release"),str(ROOT.parent)]
 import works117 as w

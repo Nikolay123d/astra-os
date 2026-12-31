@@ -8,6 +8,7 @@ import preferences
 import skills_core as core
 import planner112
 import research113 as lookup
+import chatsearch1223
 import works117
 from memory_store import MemoryStore
 import datetime
@@ -328,11 +329,14 @@ class Client:
             mode=self.mode
         t=time.monotonic()
         try:
-            docspec=works117.docs.parse_request(text)
+            # A software brief can quote action requests, searches and exports.
+            # Treat those as plain input to the selected model after the privacy gate.
+            brief=works117.docs.implementation_brief(text)
+            docspec=None if brief else works117.docs.parse_request(text)
             article=bool(docspec or works117._NEXT.fullmatch(text) or works117._DRAFT.fullmatch(text) or works117.ed.is_mcp(text) and re.search(
                 r"(?i)что такое|объясни|чем отличается|поясни|ответь",text))
             with self.lock:
-                if article:
+                if article or brief:
                     recollection=step=None
                 elif planner112.is_command(text):
                     recollection=None
@@ -348,7 +352,7 @@ class Client:
             result=("memory",recollection) if recollection else ("core",step[1]) if step else None
             sources=[]
             extra={}
-            if not result:
+            if not result and not brief:
                 try:
                     work=(None if article else self.media119(a,mode)) or works117.produce(self,dict(a,routeChat120=True),turns,mode)
                 except (ValueError,OSError,KeyError,TypeError):
@@ -358,11 +362,15 @@ class Client:
                     content,extra=work
                     result=(extra.pop("_model","core"),content)
                     sources=extra.pop("sources",[])
-            if not result and a.get("online") is True:
+            route=None if result or brief or a.get("online") is not True else chatsearch1223.plan(text,turns)
+            if route:
                 attempts=[]
-                inquiry=lookup.check(text,turns,self.cancel,lambda:self.stream and self.stream(a["i"],dict(searching=True)),
-                                     model=mode!="commands",online=True,attempts=attempts,home=self.home)
+                inquiry=lookup.check(route.query,[],self.cancel,lambda:self.stream and self.stream(a["i"],dict(searching=True)),
+                                     model=mode!="commands",online=True,attempts=attempts,home=self.home,factual=True,
+                                     rephrase=(lambda q:works117._photo_terms(self,mode,q,research=True)) if
+                                        route.kind=="fact" and mode!="commands" else None)
                 if self.cancel.is_set():return dict(error="Остановлено")
+                if not inquiry:inquiry=("Не смогла получить проверенные данные.",[],None)
                 if inquiry:
                     summary,refs,evidence=inquiry
                     sources=lookup.citations(refs)
@@ -384,9 +392,12 @@ class Client:
                             try:
                                 for attempt in range(2):
                                     if self.cancel.is_set():break
-                                    if attempt:
-                                        prompt[0]["content"]+=" Перескажи двумя-тремя короткими предложениями только прямо написанное. Каждое предложение опирай на одну выдержку, используй её термины и отметь [N]."
-                                    cloud=self.s.answer(works117.chat_prompt(json.dumps(prompt,ensure_ascii=False),text,grounded=True),"client",lambda x:None,self.cancel.is_set,accept=lambda x:lookup.supported(x,evidence))
+                                    # Use a dedicated system instruction and send only public data.
+                                    # Do not wrap another chat transcript inside the user message.
+                                    payload=json.loads(prompt[1]["content"])
+                                    if isinstance(evidence,lookup._CachedEvidence):payload["cached"]=evidence.notice
+                                    if attempt:payload["retry"]="one sentence, cite exactly one source, retain its terminology"
+                                    cloud=self.s.answer(works117._GROUNDED+json.dumps(payload,ensure_ascii=False),"client",lambda x:None,self.cancel.is_set,accept=lambda x:lookup.supported(x,evidence))
                                     if cloud and lookup.supported(cloud[1],evidence):
                                         result=cloud
                                         break
@@ -396,16 +407,14 @@ class Client:
                     if manifest.search=="cached" and result[0]!="core":
                         result=result[0],evidence.notice+"\n\n"+result[1]
                     if not sources:
-                        # The generic cascade is the only branch emitting level 1/2.
-                        # In particular, never infer weather or exchange rates on failure.
-                        reply=(self._unverified1222(text,mode)
-                               if any(x.get("level") in (1,2) for x in attempts) else None)
+                        # Do not infer a live quote, weather or news from model memory.
+                        reply=self._unverified1222(route.query,mode) if route.kind=="fact" else None
                         if reply:
                             manifest.fallback()
                             result=reply[0],manifest.notice()+"\n\n"+reply[1]
-                        else:extra["noSpeech"]=True
+                        elif summary not in (lookup.ASK_CITY,lookup.ASK_MULTIPLE):extra["noSpeech"]=True
                     manifest.finish(extra)
-            if not result and lookup.wants_sources(text) and not lookup.no_search(text):
+            if not result and not brief and lookup.wants_sources(text) and not lookup.no_search(text):
                 manifest=works117.ed.Manifest(self)
                 manifest.search="unavailable" if a.get("online") is True else "disabled"
                 extra["noSpeech"]=True
@@ -415,7 +424,7 @@ class Client:
             if not result and mode=="commands":
                 return dict(error="Сейчас доступны локальные команды. Для беседы выбери модель в разделе «Модели ИИ».")
             if not result and mode in ("local","hybrid"):
-                if core.candidate(text):
+                if not brief and core.candidate(text):
                     plan=core.plan(self.local,text,self.cancel)
                     if self.cancel.is_set():return dict(error="Остановлено")
                     if plan:return dict(skill=plan)

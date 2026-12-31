@@ -5,7 +5,7 @@ import threading
 from types import SimpleNamespace
 from pathlib import Path
 if "--stage" in sys.argv:
-    sys.path.insert(0,str(Path(__file__).parent/"out/win1222/release"))
+    sys.path.insert(0,str(Path(__file__).parent/"out/win1223/release"))
 import review1222 as rev
 import editorial120 as ed
 

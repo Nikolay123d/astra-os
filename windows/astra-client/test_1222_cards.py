@@ -7,7 +7,7 @@ from playwright.sync_api import sync_playwright
 
 root = Path(__file__).resolve().parent
 stage = "--stage" in sys.argv
-web = (root / "out/win1222/release" if stage else root) / "web"
+web = (root / "out/win1223/release" if stage else root) / "web"
 def read(file):
     return (web/file).read_text("utf8")
 

@@ -435,7 +435,11 @@ window.Aurora113=(()=>{
     catch{notice(t("Разреши копирование или выдели текст.","Дозволь копіювання або виділи текст.","Allow copying or select the text."))}
   }));
   if(!m.noSpeech&&(!m.failedDocument||m.file)&&visible.trim())tools.append(node("button",t("Озвучить","Озвучити","Read aloud"),()=>talking?silent():say(visible,true)));
-  if(user)tools.append(node("button",t("Повторить","Повторити","Retry"),()=>{if(!working){$("draft").value=user;$("send").requestSubmit()}}));
+  if(user)tools.append(node("button",t("Повторить","Повторити","Retry"),()=>{
+   if(working||connecting)return;
+   const field=$("draft"),before=field.value;
+   try{field.value=user;$("send").requestSubmit()}finally{if(before)field.value=before}
+  }));
   el.append(tools);
   if(file){const disclosure=node("small",warning);disclosure.className="docWarning122";el.append(disclosure)}
  }

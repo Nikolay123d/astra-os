@@ -4,7 +4,7 @@ import tempfile,sys,unittest,hashlib,threading,json
 from unittest.mock import patch
 ROOT=Path(__file__).resolve().parent
 STAGE="--stage" in sys.argv
-BASE=ROOT/"out/win1222/release" if STAGE else ROOT
+BASE=ROOT/"out/win1223/release" if STAGE else ROOT
 sys.path[:0]=[str(BASE),str(ROOT/"shared")]
 import client,works117 as w,documents117 as d,editorial120 as ed
 assert all(Path(x.__file__).parent==BASE for x in (client,w,d,ed))

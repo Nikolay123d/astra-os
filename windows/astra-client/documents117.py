@@ -110,8 +110,27 @@ def single_request(text):
     return text
 
 
+_QUOTED_CONTROL=re.compile(
+    r'(?i)[«“"\x60]\s*(?:наступний розділ|следующая глава|next chapter|повторить экспорт|повторити експорт|retry export)\s*[»”"\x60]')
+
+
+def implementation_brief(text):
+    """Software changes can mention document prompts and example deliverables."""
+    header=" ".join(text[:512].casefold().split())
+    header=re.sub(r"^(?:(?:астра|astra|ну|пожалуйста|будь ласка|please)[,!: ]+)+","",header)
+    return bool(re.match(
+        r"(?:(?:доработай|доработать|исправь|поправь|измени|обнови|улучши|настрой|перепиши|реализуй|оптимизируй|"
+        r"доопрацюй|виправ|налаштуй|зміни|онови|реалізуй|покращ|fix|implement|update|improve|refactor)\s+"
+        r"|(?:сделай|зроби)\s+так[, ]+\s*(?:чтобы|щоб)\s+)"
+        r"(?:(?:в|у|the|our|наш\w*|эт\w*|цей|эту|нов\w*|весь|текущ\w*|поисков\w*|пошуков\w*|голосов\w*|"
+        r"программн\w*|програмн\w*|документн\w*|search)\s+){0,5}"
+        r"(?:пайплайн\w*|pipeline|контур\w*|модул\w*|механизм\w*|интерфейс\w*|інтерфейс\w*|парсер\w*|"
+        r"обработчик\w*|обробник\w*|маршрутизатор\w*|роутер\w*|клиент\w*|клієнт\w*|приложени\w*|застосун\w*|"
+        r"astra\s+os|астра\s+ос|код|логику|логіку|router|parser|module)\b",header))
+
+
 def language(text):
-    text=re.sub(r'(?i)[«“"\x60](?:наступний розділ|следующая глава|next chapter)[»”"\x60]',"",text)
+    text=_QUOTED_CONTROL.sub("",text)
     # Explicit output language overrides the language of the instructions.
     for pattern,code in [(r"англійською|английском|по-английски|in English|language\s*[:=]\s*English","en"),
                          (r"українською|украинском|по-украински|in Ukrainian|language\s*[:=]\s*Ukrainian","uk"),
@@ -131,42 +150,75 @@ def requested_name(text):
     return ""
 
 
+def _document_control(phrase):
+    """Only a standalone instruction can address a previous turn.
+
+    A chapter heading, a requested progress column or a delivery instruction
+    in a new brief must never select an old document.
+    """
+    command=re.sub(r"(?i)^(?:(?:астра|astra|пожалуйста|будь ласка|please)[,!: ]+){1,2}","",phrase)
+    command=re.sub(r"(?i)(?:,?\s+(?:пожалуйста|будь ласка|please))?[.!? ]*$","",command)
+    if not command or len(command)>200:return ""
+    def matches(pattern):
+        return bool(re.fullmatch(pattern,command,re.I))
+    draft=(r"(?:(?:этот|эту|текущую|текущий|предыдущий|последний|весь|всю|мой|цей|цю|поточну|всю|"
+           r"поточний|останній|увесь|the|this|my)\s+)?(?:черновик|чернетку|документ|работу|роботу|книгу|"
+           r"главу|раздел|розділ|draft|document|chapter)(?:\s+(?:целиком|повністю))?")
+    next_part=r"(?:(?:следующ(?:ую|ая)|новую) глав[уа]|следующий раздел|наступний розділ|(?:the )?next chapter)"
+    if matches(r"(?:(?:покажи|узнай|проверь|какой|який|перевір|show)\s+)?(?:статус|прогресс|прогрес|status|progress)"
+               r"\s+(?:(?:моего|этого|текущего|цього|мого|поточного|of the) )?"
+               r"(?:документа|черновика|чернетки|работы|роботи|книги|главы|раздела|розділу|написания документа|draft|document)"
+               r"|(?:какие|сколько|які|скільки) (?:глав[ыа]?|раздел(?:ы|ов)|розділ(?:и|ів))(?: уже| вже)?"
+               r" (?:готов[оыі]|написано|написаны|написані|осталось|залишилось|залишилося|є)"
+               r"|(?:сколько|скільки) (?:готово|написано|осталось|залишилося) (?:глав|разделов|розділів)"):
+        return "status"
+    if matches(r"(?:(?:напиши|продолжи|продолжай|добавь|додай|продовжити|продовжуй|продовж|write|add) )?"+next_part+
+               r"|(?:продолжи|продолжай|продовжуй|продовж|допиши|continue|resume) "+draft+
+               r"|(?:добавь|додай) (?:главу|раздел|розділ)"):
+        return "append"
+    previous=(r"(?:(?:последний|предыдущий|этот|твой|попередню|останню|цю|твою|the previous|the last|this) )?"
+              r"(?:ответ|відповідь|результат|answer|response)|это|це|"+draft)
+    destination=(r"(?:(?:в|у|как|як|as|to|into) )?(?:(?:один |отдельный |окремий |a )?(?:файл|документ|file)"
+                 r"(?: (?:в |у )?(?:формате |форматі )?(?:"+_FORMAT+r"))?|(?:формате |форматі )?(?:"+_FORMAT+r"))")
+    if matches(r"(?:"+_EXPORT+r"|save|export|оформи)(?: мне| мені)? (?:(?:"+previous+r")(?: "+destination+r")?|"+destination+r")"
+               r"|(?:"+_CREATE+r") (?:из (?:этого|предыдущего|последнего) ответа|(?:з|із) (?:цієї|попередньої) відповіді) "+destination+
+               r"|(?:"+_CREATE+r") "+destination+r" (?:из (?:этого|предыдущего|последнего) ответа|(?:з|із) (?:цієї|попередньої) відповіді)"):
+        return "export"
+    return ""
+
+
 def parse_request(text):
     """Return a structured intent or None. A missing size is 0, not an estimate."""
     if not isinstance(text,str) or not text.strip() or len(text)>32000:
         return None
-    if re.search(r"(?i)\b(?:do not|don.t|never)\s+(?:write|create|prepare|export)\b",text):return None
-    phrase=" ".join(single_request(text).replace("’","'").split())
+    if implementation_brief(text) or re.search(r"(?i)\b(?:do not|don.t|never)\s+(?:write|create|prepare|export)\b",text):return None
+    phrase=" ".join(_QUOTED_CONTROL.sub("",single_request(text)).replace("’","'").split())
     def has(pattern):
         return re.search(r"\b(?:"+pattern+r")\b",phrase,re.I)
-    if chat_only(phrase) or has(r"не\s+(?:"+_CREATE+"|"+_EXPORT+r"|продолжай|продовжуй|добавляй (?:главу|раздел))") or re.match(
-            r"(?i)^(?:астра[,! ]+)?(?:как|як|почему|чому|что такое|що таке|где|де)\s+",phrase):
+    control=_document_control(phrase)
+    if chat_only(phrase) or has(r"не\s+(?:"+_CREATE+"|"+_EXPORT+r"|продолжай|продовжуй|добавляй (?:главу|раздел))") or (not control and re.match(
+            r"(?i)^(?:астра[,! ]+)?(?:как|як|почему|чому|что такое|що таке|где|де)\s+",phrase)):
         return None
     fmt=has(_FORMAT)
     doc=has(_DOC) or (has(r"работу|роботу") and (has(r"тем[уе]|темою|по главам|за розділами") or _LENGTH.search(phrase)))
     exp=has(_EXPORT)
-    portion=has(_CHAPTER)
-    explicit_part=has(r"глав[ауыіе]?|раздел(?:ы|а|ов)?|розділ(?:и|у|ів)?|черновик\w*|чернет\w*|документ\w*|книг[ауи]|работу|роботу")
-    if portion and explicit_part and has(r"статус|прогресс|прогрес|готов[оыі]|написано|які розділи вже є|сколько глав осталось|скільки розділів залишилось") and not has(_CREATE):
-        action="status"
-    elif portion and explicit_part and has(r"продолжи|продолжай|продовжуй|продовж|допиши|добавь|додай|напиши следующ\w*|напиши наступн\w*") and not has(r"создай|сделай|подготовь|собери|створи|зроби|підготуй"):
-        action="append"
+    if control:
+        action=control
     elif (doc or fmt) and has(_CREATE) and exp and not has(r"(?:предыдущ\w*|последн\w*|этот|попередн\w*|цю) (?:ответ\w*|відповід\w*)|сохрани это|оформи это") and (
             re.search(r"(?i)(?:^|\s)1[.)]\s+.+?\s2[.)]\s",phrase)
             or has(r"напиши|придумай|объясни|сгенерируй|склади|підготуй|зроби|придумай")
             and has(r"на тему|по теме|про|о|об|о том|написать|задани\w*")):
         action="create"
-    elif (exp and (doc or fmt or has(r"ответ|відповідь|черновик|чернетку|результат"))) or (
-            (doc or fmt) and has(_CREATE) and has(r"из (?:этого|предыдущего|последнего) ответа|"
-                r"(?:последний|этот|предыдущий) ответ|(?:з|із) (?:цієї|попередньої) відповіді|цю відповідь|сохрани это|оформи это")):
-        action="export"
+    elif (doc or fmt) and exp and has(r"на тему|по теме|за темою|тема|про|о|об|about|topic"):
+        action="create"
     elif (fmt or doc) and (has(_CREATE) or re.match(r"(?i)^(?:реферат|отчёт|звіт|документ) (?:о |про |на тему )",phrase)):
         # A document as the subject of a question is not an output request.
         subject=r"(?!про\b|о\b|об\b|почему\b|як\b|как\b|что\b|що\b|зачем\b|поясн\w*|пример\w*|функци\w*|код\b|структур\w*)[\w-]+"
         deliverable=(r"document|report|essay|article|file|документ|файл|реферат|отч[её]т|звіт|доклад|доповідь|курсовую|курсову|дипломную|дипломну|"
                      r"(?:мини-|міні-)?(?:диссертацию|дисертацію)|исследование|дослідження|книгу|рукопись|рукопис|эссе|есе|статью|статтю|черновик|чернетку|работу|роботу")
+        headline=re.sub(r"(?i)\b(?:за один (?:проход|підхід|раз)|в один (?:проход|заход)|одним заходом|in one (?:pass|go))\s*(?:\([^()]{0,360}\))?"," ",phrase)
         if not re.search(r"(?i)\b(?:"+_CREATE+r")\b(?:[ \t,:-]+"+subject+r"){0,6}[ \t,:-]+(?:"+deliverable+r"|"+_FORMAT+r")\b|"
-                         r"^(?:реферат|отчёт|звіт|документ) (?:о |про |на тему )|\b(?:в|у) (?:один |єдиний )?(?:файл|документ|(?:формате |форматі )?(?:"+_FORMAT+r"))\b",phrase):
+                         r"^(?:реферат|отчёт|звіт|документ) (?:о |про |на тему )|\b(?:в|у) (?:один |єдиний )?(?:файл|документ|(?:формате |форматі )?(?:"+_FORMAT+r"))\b",headline):
             return None
         action="create"
     else:
@@ -227,10 +279,8 @@ def parse_request(text):
                      r"(?:не ищи|не добавляй|не шукай|не додавай) (?:ссылки|источники|джерела|посилання))\b"," ",topic)
         topic=" ".join(topic.split()).strip(" .,:;!?–—-")
     if not quote:
-        topic=re.split(r"(?i)[.;]\s+(?:[1-9][.)]|таблиц|включ|порівн|потріб|додай|раздел|розділ|structure|include)|\s+(?:на английском|англійською|in English|with sources)\b",topic)[0].strip(" .")
-    if action=="status" or (action=="append" and not quote and not re.search(r"(?i)\b(?:на тему|про|о|об)\b",phrase)) or (
-            action=="export" and has(r"ответ\w*|відповід\w*|этот|це|это|результат\w*")):
-        topic=""
+        topic=re.split(r"(?i)[.;]\s+(?:[1-9][.)]|таблиц|включ|порівн|потріб|додай|добавь|збережи|сохрани|раздел|розділ|structure|include|save\b)|\s+(?:на английском|англійською|in English|with sources)\b",topic)[0].strip(" .")
+    if control:topic=""
     if action=="create" and not quote:
         focus=re.search(r'(?i)\b(?:что такое|що таке|как работает|тема\s*:)\s*([^?!;:\n]{2,130}?)(?=\s+(?:и чем|та чим|[2-9][.)])|[.?!;:]|$)',phrase)
         if focus:topic=focus[1].strip(" «»")

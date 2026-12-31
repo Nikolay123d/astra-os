@@ -3,7 +3,7 @@ import hashlib, json, sys, tempfile, time, types, unittest, zipfile
 from pathlib import Path
 from unittest.mock import patch
 ROOT=Path(__file__).resolve().parent
-OUT=ROOT/"out/win1222"
+OUT=ROOT/"out/win1223"
 STAGED="--stage" in sys.argv
 LIVE="--live" in sys.argv
 SRC=OUT/"release" if STAGED else ROOT
