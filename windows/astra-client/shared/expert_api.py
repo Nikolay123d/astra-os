@@ -17,6 +17,52 @@ import state_map
 _transport=threading.local()
 from local_qwen import NoRedirect
 
+def _manager125(store):
+    """Keep the caller's turn across the bounded worker threads."""
+    if hasattr(_transport,"manager125"):return _transport.manager125
+    active=getattr(store,"resources125",None)
+    if active is not None:return active
+    try:from resources125 import current
+    except ImportError:return None
+    return current()
+
+def _http_reason125(exc):
+    """Discard error bodies at the boundary, retaining only an allowlisted category."""
+    if exc.code not in (400,403,429):return ""
+    try:
+        body=json.loads(exc.read(8192))
+        err=body.get("error",body) if isinstance(body,dict) else {}
+        if not isinstance(err,dict):return ""
+        fields=" ".join(str(err.get(k,"")) for k in ("code","type","status","message","details"))
+    except (OSError,ValueError,TypeError,AttributeError,HTTPException):
+        return ""
+    if re.search(r"\b(?:invalid[_ -](?:api[_ -])?key|api[_ -]key[_ -](?:is[_ -])?(?:invalid|expired|revoked)|unauthenticated)\b",fields,re.I):
+        return "invalid_key"
+    if re.search(r"insufficient[_ -](?:quota|credits|balance)|quota[_ -]exhausted|credits?[_ -](?:exhausted|depleted)|billing_hard_limit_reached|(?:requests|tokens)[_ -]?per[_ -]?day|\b(?:daily|monthly) (?:limit|quota)\b",fields,re.I):
+        return "quota_exhausted"
+    # A generic RESOURCE_EXHAUSTED (including per-minute limits) is not
+    # sufficient evidence to mark a daily allowance as spent.
+    return ""
+
+def _outcome125(stats,error):
+    code=stats.get("http")
+    if not code and (match:=re.match(r"HTTP (\d{3})\b",error or "")):code=int(match[1])
+    reason=stats.get("resource_reason")
+    if not reason:
+        reason={401:"invalid_key",402:"quota_exhausted",403:"disabled",404:"disabled",429:"rate_limited"}.get(code)
+    if not reason:
+        if not error:reason="ok"
+        elif "формат ключа" in error:reason="invalid_key"
+        elif "истекло" in error or "timeout" in error.lower():reason="timeout"
+        elif code==200 or "подходящего ответа" in error:reason="rejected"
+        else:reason="network"
+    reset=stats.get("retry-after")
+    if not reset and reason in ("rate_limited","quota_exhausted"):
+        reset=max((v for k,v in stats.items() if k.startswith("x-ratelimit-reset") and isinstance(v,(int,float))),default=0)
+    retry=max(1,int(reset)-int(time.time())) if reset and reset>time.time() else None
+    if reason=="rejected":code=0
+    return code or (200 if reason=="ok" else 0),reason,retry
+
 class ExpertHTTPS(HTTPSHandler):
     """Keep normal TLS checks and bound TCP attempts across dual-stack addresses."""
     def https_open(self,req):
@@ -26,11 +72,13 @@ class ExpertHTTPS(HTTPSHandler):
             return conn
         return self.do_open(connection,req)
 
-# No configurable destinations, redirects, provider-selected models or paid fallback.
+# Fixed destinations and model IDs. Account billing and trial eligibility
+# are controlled by each provider, not inferred from a successful probe.
 # Stagger only when a request hangs. Keep earlier requests eligible until
 # the shared deadline, without ever publishing more than one answer.
 TIMING={True:(2.0,6.0),False:(2.5,9.0)}  # simple -> (next launch, total)
-TIERS=("groq","gemini","nvidia","openrouter")
+TEXT_EXTRAS=("zai","cerebras","cohere")
+TIERS=("groq","gemini","nvidia","openrouter",*TEXT_EXTRAS)
 LIGHT="groq_light"
 FREE="openrouter_free"
 def credential(slot):
@@ -68,6 +116,9 @@ PROVIDERS={
     "nvidia":("Qwen 4 · NVIDIA","https://integrate.api.nvidia.com/v1/chat/completions","qwen/qwen4-35b-a3b","nvapi-"),
     "groq":("GPT-OSS 120B · Groq","https://api.groq.com/openai/v1/chat/completions","openai/gpt-oss-120b","gsk_"),
     "openrouter":("Gemma 4 31B · OpenRouter","https://openrouter.ai/api/v1/chat/completions","google/gemma-4-31b-it:free","sk-or-"),
+    "zai":("GLM-4.7-Flash · Z.AI","https://api.z.ai/api/paas/v4/chat/completions","glm-4.7-flash",""),
+    "cerebras":("GPT-OSS 120B · Cerebras","https://api.cerebras.ai/v1/chat/completions","gpt-oss-120b","csk-"),
+    "cohere":("Command A+ · Cohere","https://api.cohere.ai/compatibility/v1/chat/completions","command-a-plus-05-2026",""),
 }
 RULES=("Ты Астра. Ответ будут слушать. Используй только русский язык, кроме собственных имён. "
        "Дай вывод сразу, затем объясни простыми словами. Максимум три коротких предложения, до 55 слов. "
@@ -181,10 +232,26 @@ class Store:
         self.inflight=set()
 
     def available(self,name):
-        return not self.ledger.blocked(name) and self.until.get(name,0)<=time.monotonic() and name not in self.inflight
+        if self.ledger.blocked(name) or self.until.get(name,0)>time.monotonic() or name in self.inflight:return False
+        manager=_manager125(self)
+        return manager is None or manager.available("llm",name)
+
+    def verified125(self,provider,*,replaced=False):
+        """Only after explicit validation. Keep spend, daily caps and fresh probe data."""
+        with self.lock:
+            names=[n for n in (*TIERS,LIGHT,FREE) if credential(n)==provider]
+            reset=[]
+            for n in names:
+                row=self.ledger.rows.get(n,{})
+                if replaced:
+                    self.changes[n]=self.changes.get(n,0)+1
+                    self.health.pop(n,None)
+                    if row.get("denied") or row.get("until") or row.get("empty"):reset.append(n)
+                if replaced or not self.ledger.blocked(n):self.until.pop(n,None)
+            if reset:self.ledger.verified_replacement125(reset)
 
     def quotas(self):
-        names=("groq","nvidia",LIGHT,"openrouter",FREE)
+        names=("groq","nvidia",LIGHT,"openrouter",FREE,*TEXT_EXTRAS)
         labels={n:slot_label(n) for n in names}
         labels.update(vision="Qwen 3.8 27B · Groq · зрение",gemini="Gemini · отключено")
         try:settings=self.load()
@@ -214,7 +281,11 @@ class Store:
         finally:
             with self.lock:
                 self.inflight.discard(name)
-                if self.changes.get(name)==version:self.ledger.record(name,stats,error)
+                if self.changes.get(name)==version:
+                    if _manager125(self) is not None:
+                        _,reason,_=_outcome125(stats,error)
+                        stats["resource_reason"]=reason
+                    self.ledger.record(name,stats,error)
 
 
     def metric(self, **fields):
@@ -377,10 +448,13 @@ class Store:
                 if stopped.wait(10):return
         threading.Thread(target=tick,daemon=True).start()
 
-    def failed(self,name,err):
+    def failed(self,name,err,reason=None):
         with self.lock:
-            permanent=any(x in err for x in ("401","402","403","404"))
-            if name in ("groq",LIGHT) and any(x in err for x in ("401","402","403")):
+            permanent=reason in ("invalid_key","disabled") if reason else any(x in err for x in ("401","402","403","404"))
+            if reason=="invalid_key":
+                for slot in (*TIERS,LIGHT,FREE):
+                    if credential(slot)==credential(name):self.until[slot]=float("inf")
+            elif not reason and name in ("groq",LIGHT) and any(x in err for x in ("401","402","403")):
                 # Both models share one credential. Only rate limits are model-specific.
                 self.until["groq"]=self.until[LIGHT]=float("inf")
             if name in ("openrouter",FREE) and "401" in err:
@@ -428,7 +502,9 @@ class Store:
                 self.health.pop(slot,None)
             if key and not check:
                 self.health[name]={"state":"UNTESTED","checked":time.monotonic()}
-            if check and self.monitoring and name in PROVIDERS and key:self.schedule(name,key)
+            # Trial accounts already spend a request on the explicit key
+            # check. Do not spend a second credit on an automatic stream test.
+            if check and self.monitoring and name in PROVIDERS and name not in TEXT_EXTRAS and key:self.schedule(name,key)
     def action(self,args):
         name=args.get("provider","")
         action=args.get("action")
@@ -467,7 +543,8 @@ class Store:
             return {"error":"Подтверди, что используешь бесплатный доступ без оплаты."}
         key=str(args.get("key","")).strip() if action=="save" else self.load().get(name,"")
         if not valid(name,key):
-            return {"error":"Проверь ключ. Он должен начинаться с "+PROVIDERS[name][3]}
+            prefix=PROVIDERS[name][3]
+            return {"error":"Проверь формат ключа."+((" Он должен начинаться с "+prefix) if prefix else "")}
         same=self.load().get(name)==key
         if same and (not self.available(name) or name in self.checking):
             return {"error":"Проверка на паузе. Открой «Квоты» для подробностей."}
@@ -493,19 +570,20 @@ class Store:
             return {"error":err+" Настройки не изменены."}
         if same:
             with self.lock:self.until.pop(name,None)
-            if self.monitoring:self.schedule(name,key)
+            if self.monitoring and name not in TEXT_EXTRAS:self.schedule(name,key)
         return {"ok":True,"message":"Модель ответила. "+("Ключ сохранён." if action=="save" else "Подключение работает.")}
     def _request(self,name,key,line,timeout,results,cancel_stream=None):
+        stats={}
         def exchange():
-            _transport.stats={}
+            _transport.stats=stats
+            _transport.manager125=getattr(results,"manager125",None)
             try:
                 options={}
                 if cancel_stream:
                     options.update(on_delta=lambda s:results.put((name,s,None)),cancelled=cancel_stream)
                 return dict(pair=self.invoke(name,key,line,timeout=timeout,**options))
             finally:
-                stats=_transport.stats
-                del _transport.stats
+                del _transport.stats,_transport.manager125
                 if "x-ratelimit-remaining-requests" in stats:
                     self.metric(event="answer",provider=name,cache_hit=False,estimated_tokens_saved=0,**stats)
         try:
@@ -515,6 +593,8 @@ class Store:
             ans,err="","Не удалось получить ответ от сервиса."
         finally:
             with self.lock:self.busy.discard(name)
+        if getattr(results,"manager125",None) is not None:
+            results.outcomes125[name]=_outcome125(stats,err)
         results.put((name,ans,err))
 
     def code_light(self,args):
@@ -522,7 +602,7 @@ class Store:
         q=str(args.get("task","")).strip()
         if language not in ("Python","JavaScript","site") or not 3<=len(q)<=160 or knowledge.INJECTION.search(q):
             return {"error":"Опиши небольшую задачу в одной фразе."}
-        if re.search(r"nvapi-|gsk_|sk-or-|AIza|AQ\.|password|пароль|секрет|токен",q,re.I):
+        if re.search(r"nvapi-|gsk_|sk-or-|csk-|AIza|AQ\.|password|пароль|секрет|токен",q,re.I):
             return {"error":"Убери секреты из описания."}
         if re.search(r"аудит|репозитор|разверни|перепиши проект|архитектур|миграци[яию]|депло[йя]",q,re.I):
             return {"error":"Для этой задачи предложу Codex. Перенеси описание в черновик и проверь перед отправкой."}
@@ -665,11 +745,18 @@ class Store:
         delay,budget=((8,45) if long_document else (6,25)) if document else TIMING[simple]
         deadline=time.monotonic()+budget
         results=queue.Queue()
+        manager=results.manager125=_manager125(self)
+        results.outcomes125={}
+        def finish125(slot,error="",override=None):
+            if manager is None:return None
+            code,reason,retry=override or results.outcomes125.get(slot) or _outcome125({},error)
+            manager.record("llm",slot,code=code,reason=reason,retry_after=retry)
+            return reason
         pending={}
         remaining=self.order(simple)
         if kind=="client":
-            remaining=self.client_order()
-            for slot in remaining:settings[slot]=settings[credential(slot)]
+            remaining=list(self.client_order())
+            for slot in remaining:settings[slot]=settings.get(credential(slot))
         next_start=0
         attempted=False
         # Only ordinary client chat opts in. Documents, tools, grounding and
@@ -739,7 +826,7 @@ class Store:
                 next_start=0
                 continue
             if err:
-                self.failed(name,err)
+                self.failed(name,err,finish125(name,err))
                 if speaking==name:
                     on_delta(None)
                     speaking=None
@@ -749,6 +836,7 @@ class Store:
                 continue
             if transform:ans=transform(ans)
             if not ans or re.search(r"^я не (?:могу|умею)|^у меня нет доступа",ans.strip(),re.I) or (accept and not accept(ans)) or "NEED_SEARCH" in ans:
+                finish125(name,override=(0,"rejected",None))
                 if speaking==name:
                     on_delta(None)
                     speaking=None
@@ -758,6 +846,7 @@ class Store:
                 continue
             # A race that started before the first token must not interrupt
             # speech. Keep one valid alternate only until this turn completes.
+            finish125(name)
             if speaking and speaking!=name:
                 if not backup:backup=(name,ans)
                 continue
@@ -771,15 +860,25 @@ class Store:
         if speaking:on_delta(None)
         with self.lock:
             for name in pending:
-                if self.changes.get(name)==versions.get(name):self.until[name]=time.monotonic()+30
+                if self.changes.get(name)==versions.get(name) and time.monotonic()>=deadline:
+                    finish125(name,override=(0,"timeout",None))
+                    self.until[name]=time.monotonic()+30
             if backup and not cancelled() and self.changes.get(backup[0])==versions.get(backup[0]):return backup
         if attempted:progress("Готовлю ответ")
         return None
 
 def valid(name,key):
-    return isinstance(key,str) and key.startswith(PROVIDERS[name][3]) and bool(re.fullmatch(r"[a-zA-Z0-9_.=-]{18,500}",key))
+    if name not in PROVIDERS or not isinstance(key,str) or not re.fullmatch(r"[a-zA-Z0-9_.=-]{18,500}",key):
+        return False
+    # Opaque keys cannot reliably identify the service. Refuse recognizable
+    # foreign prefixes rather than probing the wrong provider with a secret.
+    if key.startswith(("tvly-","hf_","github_pat_","ghp_")):return False
+    for service,(_,_,_,prefix) in PROVIDERS.items():
+        if prefix and key.startswith(prefix):return name==service
+    if name in TEXT_EXTRAS and key.startswith(("AIza","AQ.","sk-","github_pat_","ghp_","hf_")):return False
+    return not PROVIDERS[name][3]
 
-_BLOCKED_REPLY=re.compile(r"<think|<script|nvapi-|gsk_|sk-or-|github_pat_|-----BEGIN [\w ]*PRIVATE KEY",re.I)
+_BLOCKED_REPLY=re.compile(r"<think|<script|nvapi-|gsk_|sk-or-|csk-|tvly-|hf_|github_pat_|-----BEGIN [\w ]*PRIVATE KEY",re.I)
 
 def _groq_chat(response,on_delta,cancelled):
     """Bound SSE bytes and accept only choice zero's public content, never reasoning."""
@@ -834,13 +933,17 @@ def call(name,key,question,probe=False,timeout=12,instruction=None,stats=None,on
     if light:model=LIGHT_MODEL
     if router:model="nvidia/nemotron-3.5-super-vl:free"
     if not valid(name,key):return "","Проверь формат ключа."
+    if key in question or re.search(r"\bcsk-[a-zA-Z0-9_-]{14,}",question):
+        return "","Убери ключ из запроса."
     stream=bool(name=="groq" and not probe and on_delta)
     body={"model":model,"messages":[{"role":"system","content":instruction or RULES},{"role":"user","content":question}],
           "max_tokens":240 if probe else min(6144,max(128,int(max_output_tokens or 1024))),"stream":stream,"temperature":0.2}
     if stats is not None:body["max_tokens"]=240 if probe else 96
     else:stats=getattr(_transport,"stats",None)
     if name=="nvidia":body["chat_template_kwargs"]={"enable_thinking":False}
-    if name=="groq":
+    if name=="zai":body["thinking"]={"type":"disabled"}
+    if name=="cohere":body["reasoning_effort"]="none"
+    if name in ("groq","cerebras"):
         body["reasoning_effort"]="low"
         body["max_completion_tokens"]=body.pop("max_tokens")
     if name=="openrouter":
@@ -861,17 +964,21 @@ def call(name,key,question,probe=False,timeout=12,instruction=None,stats=None,on
                 if isinstance(count,int):stats["prompt_tokens"]=count
         msg=result["choices"][0]["message"]
         answer=msg["content"].strip()
-        if not answer or msg.get("tool_calls") or result["choices"][0].get("finish_reason")=="length" or _BLOCKED_REPLY.search(answer):
+        if not answer or key in answer or msg.get("tool_calls") or result["choices"][0].get("finish_reason")=="length" or _BLOCKED_REPLY.search(answer):
             return "","Нет подходящего ответа."
         return answer,""
     except HTTPError as exc:
         if stats is not None:
             stats["http"]=exc.code
             record_quota(stats,exc.headers)
+            reason=_http_reason125(exc)
+            if reason:stats["resource_reason"]=reason
         exc.close()
         return "","HTTP "+str(exc.code)+" · "+{401:"Ключ не принят.",403:"Нет доступа к модели.",402:"Бесплатный доступ закончился.",
                    404:"Модель недоступна.",429:"Модель временно ограничила запросы. Это не ошибка ввода ключа."}.get(exc.code,"Ошибка сервиса.")
-    except (OSError,HTTPException,ValueError,TypeError,KeyError,IndexError,AttributeError):
+    except (OSError,HTTPException,ValueError,TypeError,KeyError,IndexError,AttributeError) as exc:
+        if stats is not None and isinstance(getattr(exc,"reason",exc),TimeoutError):
+            stats["resource_reason"]="timeout"
         return "","Не удалось получить ответ от сервиса."
 
 def record_quota(stats,headers):

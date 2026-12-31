@@ -10,6 +10,8 @@ import planner112
 import research113 as lookup
 import chatsearch1223
 import works117
+import resources125 as resources
+import resourceflow125 as resourceflow
 from memory_store import MemoryStore
 import datetime
 from local_engine import Local
@@ -22,9 +24,12 @@ REGISTRY={
  "groq":("Groq","GPT-OSS 120B / 20B","https://console.groq.com/keys"),
  "gemini":("Gemini","Google AI Studio","https://aistudio.google.com/apikey"),
  "openrouter":("OpenRouter","Gemma / Nemotron · :free","https://openrouter.ai/settings/keys"),
- "nvidia":("NVIDIA","Qwen 4 35B","https://build.nvidia.com/")}
+ "nvidia":("NVIDIA","Qwen 4 35B","https://build.nvidia.com/"),
+ "zai":("Z.AI","GLM-4.7-Flash","https://z.ai/manage-apikey/apikey-list"),
+ "cerebras":("Cerebras","GPT-OSS 120B","https://cloud.cerebras.ai/"),
+ "cohere":("Cohere","Command A+","https://dashboard.cohere.com/api-keys")}
 api.PROVIDERS["gemini"]=("Gemini","https://generativelanguage.googleapis.com/v1beta/openai/chat/completions","gemini-2.5-flash","")
-SLOTS=["groq","groq_light","gemini","nvidia","openrouter","openrouter_free"]
+SLOTS=["groq","groq_light","gemini","nvidia","openrouter","openrouter_free","zai","cerebras","cohere"]
 LABELS={n:api.slot_label(n) for n in SLOTS}
 write_lock=threading.Lock()
 
@@ -139,18 +144,19 @@ class Client:
         status="Пауза"
         for n in (p,api.LIGHT) if p=="groq" else (p,api.FREE) if p=="openrouter" else (p,):
             row=self.s.ledger.rows.get(n,{})
-            if row.get("until",0)>time.time() or self.s.ledger.budget_reset(row):
+            replacing=self.s.load().get(p) not in (None,key)
+            if not replacing and row.get("until",0)>time.time() or self.s.ledger.budget_reset(row):
                 status="429" if row.get("http")==429 else "Пауза"
                 continue
             stats={}
             answer,err=api.call(n,key,"Ответь одним словом: готово.",True,timeout=7,stats=stats)
-            if self.s.load().get(p) in (None,key) or stats.get("http")==429:self.s.ledger.record(n,stats,err)
+            if not replacing:self.s.ledger.record(n,stats,err)
             if answer:return "OK"
             status=str(stats.get("http") or "Таймаут")
             if status=="200":status="Нет ответа"
             if status=="401":break
         return status
-    def test(self,p,value,account):
+    def test(self,p,value,account,inline=False):
         if p not in REGISTRY:raise ValueError()
         with self.lock:
             if p in self.testing:return dict(error="Проверка уже идёт")
@@ -172,11 +178,15 @@ class Client:
                 if status=="OK":
                     if key!=old:
                         self.pending[p]=key
-                    else:self.pending.pop(p,None)
+                    else:
+                        self.pending.pop(p,None)
+                        self.s.verified125(p)
+                        for n in SLOTS:
+                            if api.credential(n)==p:resources.ResourceCascadeManager(self.home).reset("llm",n)
                     self.valid.add(p)
-                else:self.valid.discard(p);self.pending.pop(p,None)
+                elif not inline:self.valid.discard(p);self.pending.pop(p,None)
                 self.results[p]=status
-                if not self.valid and self.mode=="cloud":self.unlocked=False;self.listener.control("off")
+                if not inline and not self.valid and self.mode=="cloud":self.unlocked=False;self.listener.control("off")
                 return dict(self.describe(),tested=p,status=status)
         finally:
             with self.lock:self.testing.discard(p)
@@ -192,11 +202,9 @@ class Client:
                     current=self.s.load()
                     current[target]=k
                     atomic(self.s.path,api.protect(json.dumps(current).encode()))
+                    self.s.verified125(p,replaced=True)
                     for n in SLOTS:
-                        if api.credential(n)==p:
-                            self.s.until.pop(n,None)
-                            self.s.changes[n]=self.s.changes.get(n,0)+1
-                            if self.s.ledger.rows.get(n,{}).get("denied"):self.s.ledger.rotate([n])
+                        if api.credential(n)==p:resources.ResourceCascadeManager(self.home).reset("llm",n)
             self.pending.clear()
             self.settings["order"]=order
             self.mode=self.settings["mode"]="cloud"
@@ -369,15 +377,35 @@ class Client:
             turns=row["messages"]
             mode=self.mode
         t=time.monotonic()
+        manager=resources.ResourceCascadeManager(self.home).begin()
+        self.s.resources125=manager
+        original=text
         try:
+            try:job=resourceflow.resume(self,a,turns)
+            except ValueError:return dict(error="Запрос уже завершён или изменился. Открой последний ответ нужного чата.")
+            previous=turns[-1] if job else {}
+            if job:turns=turns[:-2]
+            resourceflow.configure(manager,self,SLOTS)
+            skip=job["layer"] if job and a.get("resourceAction")=="skip" else None
+            if skip=="search":manager.skip_search=True
             # A software brief can quote action requests, searches and exports.
             # Treat those as plain input to the selected model after the privacy gate.
             brief=works117.docs.implementation_brief(text)
-            docspec=None if brief else works117.docs.parse_request(text)
+            import services125
+            text,caption=(text,None) if brief else resourceflow.shape(text)
+            visual=None if brief else services125.prompt(text)
+            if skip=="images":
+                if visual is not None:
+                    text="Опиши словами без создания файла или изображения. Тема — "+visual
+                    visual=None
+                    brief=True
+                caption=None
+            a=dict(a,text=text)
+            docspec=None if brief or visual is not None else works117.docs.parse_request(text)
             article=bool(docspec or works117._NEXT.fullmatch(text) or works117._DRAFT.fullmatch(text) or works117.ed.is_mcp(text) and re.search(
                 r"(?i)что такое|объясни|чем отличается|поясни|ответь",text))
             with self.lock:
-                if article or brief:
+                if article or brief or visual is not None:
                     recollection=step=None
                 elif planner112.is_command(text):
                     recollection=None
@@ -393,9 +421,17 @@ class Client:
             result=("memory",recollection) if recollection else ("core",step[1]) if step else None
             sources=[]
             extra={}
+            if not result and (visual is not None or caption) and (mode=="commands" or mode=="cloud" and not self.order()):
+                result,extra=resourceflow.model_needed(works117.docs.language(text))
+            if not result and previous.get("file") and job["layer"]=="images":
+                # Never regenerate a document when only its companion image failed.
+                result=("core",previous.get("resourceBase",previous["text"]))
+                extra={k:v for k,v in previous.items() if k not in ("resourceRequest","resourceManifest","role","text","ms","model","noSpeech")}
+                sources=extra.pop("sources",[])
             if not result and not brief:
                 try:
-                    work=(None if article else self.media119(a,mode)) or works117.produce(self,dict(a,routeChat120=True),turns,mode)
+                    if visual is not None:work=services125.create(self,a,visual)
+                    else:work=(None if article else self.media119(a,mode)) or works117.produce(self,dict(a,routeChat120=True),turns,mode)
                 except (ValueError,OSError,KeyError,TypeError):
                     return dict(error=works117._phrase(works117.docs.language(text),"Не удалось проверить материалы или записать файл. Проверь тему и место на диске.","Не вдалося перевірити матеріали або записати файл. Перевір тему та вільне місце.","Could not verify the materials or write the file. Check the topic and free space."))
                 if self.cancel.is_set():return dict(error="Остановлено")
@@ -424,12 +460,27 @@ class Client:
                     result=("core",("Выдержки из открытых страниц. Не удалось проверить пересказ модели.\n\n" if evidence and mode!="commands" else "")+summary)
                     if evidence and sources and mode!="commands":
                         prompt=lookup.prompt(text,evidence)
+                        lang=manifest.language
+                        if lang=="ru" and not re.search("[а-яёіїєґ]",text,re.I):lang=manifest.language="en"
+                        def localize(answer,local_only=False):
+                            if lookup.answer_language(answer,lang):return answer
+                            if self.cancel.is_set() or "[" not in answer:return ""
+                            # Never expand a local-only task into a cloud request.
+                            data=json.dumps(dict(target={"ru":"Russian","uk":"Ukrainian","en":"English"}[lang],answer=answer),ensure_ascii=False)
+                            valid=lambda s:lookup.same_facts(answer,s,lang)
+                            if local_only:
+                                translated=display119(self.local.reply([dict(role="system",content=works117._RENDER_RULES),
+                                    dict(role="user",content=data)],self.cancel)).strip()
+                            else:
+                                pair=self.s.answer(works117._RENDER+data,"client",lambda x:None,self.cancel.is_set,accept=valid)
+                                translated=pair[1] if pair else ""
+                            return translated if valid(translated) else ""
                         if mode in ("local","hybrid"):
                             try:
                                 compact,seen=lookup.local_fact_prompt123(text,evidence,manifest.language)
                                 local=display119(self.local.reply(compact,self.cancel)).strip()
-                                if lookup.supported(local,seen):
-                                    result=(None,local)
+                                if lookup.supported(local,seen) and (answer:=localize(local,True)):
+                                    result=(None,answer)
                             except Exception:pass
                         if result[0]=="core" and mode in ("cloud","hybrid") and not self.cancel.is_set() and self.order():
                             try:
@@ -439,10 +490,12 @@ class Client:
                                     # Do not wrap another chat transcript inside the user message.
                                     payload=json.loads(prompt[1]["content"])
                                     if isinstance(evidence,lookup._CachedEvidence):payload["cached"]=evidence.notice
-                                    if attempt:payload["retry"]="one sentence, cite exactly one source, retain its terminology"
+                                    if attempt:payload["retry"]="Write one sentence IN THE LANGUAGE OF THE SOURCE, cite exactly one source, retain its terminology. The client will translate."
+                                    elif not lookup.answer_language(evidence,lang):
+                                        payload["source_language"]="Write the answer in the language of the excerpts using their terminology and [N]. Translation follows separately."
                                     cloud=self.s.answer(works117._GROUNDED+json.dumps(payload,ensure_ascii=False),"client",lambda x:None,self.cancel.is_set,accept=lambda x:lookup.supported(x,evidence))
-                                    if cloud and lookup.supported(cloud[1],evidence):
-                                        result=cloud
+                                    if cloud and lookup.supported(cloud[1],evidence) and (answer:=localize(cloud[1])):
+                                        result=(cloud[0],answer)
                                         break
                             except Exception:pass
                     if evidence and result[0]!="core" and len(manifest.records)==len(evidence.splitlines()):
@@ -459,13 +512,23 @@ class Client:
                     manifest.finish(extra)
             if not result and not brief and lookup.wants_sources(text) and not lookup.no_search(text):
                 manifest=works117.ed.Manifest(self)
-                manifest.search="unavailable" if a.get("online") is True else "disabled"
+                manifest.language=lang=works117.docs.language(text)
+                online=a.get("online") is True
+                manifest.search="skipped" if online else "disabled"
+                manifest.reason="no_public_query" if online else "internet_disabled"
+                if works117.docs.requested_name(text) and not works117.docs.chat_only(text):
+                    manifest.export="not_created"
                 extra["noSpeech"]=True
                 manifest.finish(extra)
-                result=("core","Поиск недоступен. Свежих подтверждений нет. Подготовить текст без проверки источников?" if a.get("online") is True else
-                        "Для проверки источников разреши интернет в настройках. В сеть ничего не отправлено.")
+                result=("core",works117._phrase(lang,
+                        "Не удалось выделить общедоступную тему. Поиск не запускала. Укажи тему отдельной строкой.",
+                        "Не вдалося виділити публічну тему. Пошук не запускала. Вкажи тему окремим рядком.",
+                        "Search did not start. Put a public topic on a separate line.") if online else
+                        works117._phrase(lang,"Для проверки источников разреши интернет в настройках. В сеть ничего не отправлено.",
+                        "Дозволь інтернет у налаштуваннях. Запит не надсилався.",
+                        "Allow internet access in Settings. No request was sent."))
             if not result and mode=="commands":
-                return dict(error="Сейчас доступны локальные команды. Для беседы выбери модель в разделе «Модели ИИ».")
+                result,extra=resourceflow.model_needed(works117.docs.language(text))
             if not result and mode in ("local","hybrid"):
                 if not brief and core.candidate(text):
                     plan=core.plan(self.local,text,self.cancel)
@@ -491,7 +554,8 @@ class Client:
                     result=(None,answer)
                 except Exception:
                     if self.cancel.is_set():return dict(error="Остановлено")
-                    if mode=="local":return dict(error="Локальная модель не ответила. Проверь «Модели ИИ». В облако ничего не отправлено.")
+                    manager.record("llm","local",0,"network")
+                    if mode=="local":result,extra=resourceflow.model_needed(works117.docs.language(text))
                     partial119(None)
                 finally:self.local.on_delta=None
             if not result and mode in ("cloud","hybrid") and not self.cancel.is_set() and self.order():
@@ -501,9 +565,20 @@ class Client:
                 stream={"on_delta":partial119} if self.stream else {}
                 result=self.s.answer(works117.chat_prompt(prompt,text),"client",lambda x:None,self.cancel.is_set,accept=lambda answer:bool(answer.strip()),**stream)
             if self.cancel.is_set():return dict(error="Остановлено")
+            if not result:result,extra=resourceflow.model_needed(works117.docs.language(text))
+            if caption and extra.get("file") and not self.cancel.is_set():
+                image_line,image_meta=services125.create(self,a,caption)
+                extra["resourceBase"]=result[1]
+                extra.update(image_meta)
+                result=(result[0],result[1]+"\n\n"+image_line)
+            if self.cancel.is_set():return dict(error="Остановлено")
+            resourceflow.finish(manager,result,extra,self)
             if result:label,answer=("Память · локально" if result[0]=="memory" else "Astra Core" if result[0]=="core" else LABELS[result[0]] if result[0] else self.local.name+" · локально"),result[1]
             else:return dict(error="Нет доступной текстовой модели. Проверь квоты или подключи текстовый ключ.")
             if self.cancel.is_set():return dict(error="Остановлено")
+            if extra.get("generated125") and not extra.get("file"):label=extra["imageProvider"]
+            if previous.get("file"):label=previous["model"]
+            text=original
             with self.lock:
                 private=bool(extra.pop("_private",False)) or result[0] in (None,"memory","core")
                 today=datetime.date.today().isoformat()
@@ -521,6 +596,8 @@ class Client:
                 if step and step[0]=="reminders" and answer.startswith("Напомню"):self.memory.event(step[0],answer)
                 return dict(session=row)
         finally:
+            self.s.resources125=None
+            manager.end()
             self.job124.finish(a["i"])
             self.active=None
     def access_state118(self):
@@ -571,6 +648,17 @@ class Client:
             wake=self.settings.get("wake") or {}
             if wake.get("consent",wake.get("auto")) is not True:
                 return dict(mode="off",error="Разреши доступ к микрофону.")
+        if op=="resource125":
+            try:return resourceflow.rpc(self,a,rights["internet"],REGISTRY,SLOTS)
+            except Exception:return dict(ok=False,message="Не удалось проверить подключение. Проверь ключ и доступ к сети.")
+        if op in ("keys125","generated-preview125"):
+            import services125
+            if op=="keys125":return services125.manage(self.home,a,rights["internet"])
+            return services125.preview(self.home,a)
+        if op=="chat" and a.get("online") is True:
+            token=lookup.SEARCH_PROFILE.set(self.home)
+            try:return self.handle(a)
+            finally:lookup.SEARCH_PROFILE.reset(token)
         return self.handle(a)
     def handle(self,a):
         op=a["op"]

@@ -1,6 +1,29 @@
 /* Trusted, packaged function invoked with JSON data in an isolated JS world. */
 (function({action:a,arg:q=""}){
- const all=sel=>Array.from(document.querySelectorAll(sel));
+ // Only open shadow trees in this document. Never enter frames or closed
+ // roots. Apply the same challenge, credential and modal checks to each tree.
+ const roots=[document];
+ for(const root of roots)for(const e of root.querySelectorAll("*"))if(e.shadowRoot)roots.push(e.shadowRoot);
+ const all=sel=>roots.flatMap(root=>Array.from(root.querySelectorAll(sel)));
+ const host=e=>e?.getRootNode?.().host;
+ const contains=(parent,e)=>{
+   for(let p=e;p;p=host(p))if(parent.contains(p))return true;
+   return false;
+ };
+ const nearest=(e,sel)=>{
+   for(let p=e;p;p=host(p)){const n=p.closest?.(sel);if(n)return n}
+   return null;
+ };
+ const at=(x,y)=>{
+   let hit=document.elementFromPoint(x,y);
+   for(let depth=0;hit?.shadowRoot&&depth<32;depth++){
+     const inner=hit.shadowRoot.elementFromPoint?.(x,y);
+     if(!inner||inner===hit)break;
+     hit=inner;
+   }
+   return hit;
+ };
+ const ref=(e,id)=>(e.getRootNode?.()||document).getElementById(id);
  const visible=e=>!!e&&e.getClientRects().length&&getComputedStyle(e).visibility==="visible"&&getComputedStyle(e).opacity!=="0";
  const norm=s=>String(s||"").normalize("NFKC").replace(/[\u00ad\u200b-\u200f\ufeff]/g,"").replace(/\s+/g," ").trim().toLowerCase().replace(/ё/g,"е");
  const ok=(message,more={})=>({state:"VERIFIED",message,...more});
@@ -14,16 +37,16 @@
  if(/^\/(?:sorry(?:\/|$)|captcha(?:\/|$)|challenge(?:\/|$))/i.test(location.pathname)||all(challenge).some(visible))
    return {state:"PERMISSION_REQUIRED",requiresLogin:true,message:"На странице проверка безопасности. Пройди её вручную и верни управление Астре."};
  if(!["https:","http:","about:"].includes(location.protocol)||sensitive.test(location.pathname)||all(credential).some(visible))return {...blocked(),requiresLogin:true};
- const shown=e=>visible(e)&&!e.closest('[inert],[hidden],[aria-hidden=true]')&&
+ const shown=e=>visible(e)&&!nearest(e,'[inert],[hidden],[aria-hidden=true]')&&
    (!e.checkVisibility||e.checkVisibility({opacityProperty:true,visibilityProperty:true}));
  const dialogs=all('dialog[open],[role="dialog"],[role="alertdialog"],[aria-modal="true"]').filter(e=>{
    if(!shown(e))return false;
    const r=e.getBoundingClientRect();
    return r.right>0&&r.left<innerWidth&&r.bottom>0&&r.top<innerHeight;
  });
- const activeDialogs=dialogs.filter(e=>!dialogs.some(other=>other!==e&&e.contains(other)));
+ const activeDialogs=dialogs.filter(e=>!dialogs.some(other=>other!==e&&contains(e,other)));
  const scope=activeDialogs.length===1?activeDialogs[0]:document;
- const within=sel=>Array.from(scope.querySelectorAll(sel));
+ const within=sel=>scope===document?all(sel):all(sel).filter(e=>contains(scope,e)&&e!==scope);
  if(a==="inspect")return ok("Страница доступна.",{ready:document.readyState!=="loading",active:document.visibilityState==="visible",title:document.title.slice(0,200)});
  if(activeDialogs.length>1&&a!=="pointerOutcome")return fail("На странице несколько открытых окон. Сначала выбери одно вручную.","NEEDS_CLARIFICATION");
  if(a==="find"){
@@ -55,19 +78,28 @@
    return e.isConnected&&visible(e)&&e.value===q?ok("Проверила текст в поле."):fail("Поле не приняло текст.");
  }
  const names=e=>[e.innerText,e instanceof HTMLInputElement?e.value:"",e.getAttribute("aria-label"),e.title,
-   (e.getAttribute("aria-labelledby")||"").split(/\s+/).map(id=>document.getElementById(id)?.textContent).join(" "),
+   (e.getAttribute("aria-labelledby")||"").split(/\s+/).map(id=>ref(e,id)?.textContent).join(" "),
    e.querySelector("img[alt]")?.alt,
    !e.innerText?.trim()?e.querySelector('[aria-label]:not([aria-hidden=true])')?.getAttribute("aria-label"):""
  ].map(norm).filter(Boolean);
- const eligible=e=>scope.contains(e)&&shown(e)&&!e.matches(":disabled")&&!e.closest('[aria-disabled=true]')&&getComputedStyle(e).pointerEvents!=="none";
- const mark=e=>JSON.stringify([names(e),...["aria-expanded","aria-pressed","aria-checked","aria-selected","data-state","aria-disabled","disabled"].map(k=>e.getAttribute(k))]);
- const center=e=>{const box=e.getBoundingClientRect();return {x:Math.floor(box.left+box.width/2),y:Math.floor(box.top+box.height/2)}};
- const hit=(e,p)=>document.visibilityState==="visible"&&p.x>=0&&p.x<innerWidth&&p.y>=0&&p.y<innerHeight&&e.contains(document.elementFromPoint(p.x,p.y));
+ const controls='button,[role="button"],input[type="button"],input[type="submit"],[role="tab"],[role="menuitem"],[role="link"],summary';
+ const eligible=e=>contains(scope,e)&&shown(e)&&!e.matches(":disabled")&&!nearest(e,'[aria-disabled=true]')&&getComputedStyle(e).pointerEvents!=="none";
+ const mark=e=>JSON.stringify([names(e),...["aria-expanded","aria-pressed","aria-checked","aria-selected","data-state","aria-disabled","disabled","open","aria-controls"].map(k=>e.getAttribute(k))]);
+ const hit=(e,p)=>{
+   if(document.visibilityState!=="visible"||p.x<0||p.x>=innerWidth||p.y<0||p.y>=innerHeight)return false;
+   const child=at(p.x,p.y);
+   if(!contains(e,child))return false;
+   if(["up","down","top","bottom"].includes(a))return true;
+   // A parent card can contain a separate action. Never send its click to
+   // a nested link, submit button or other control.
+   const inner=nearest(child,controls+',a[href],input,textarea,select,[contenteditable=true]');
+   return !inner||inner===e||!contains(e,inner);
+ };
  const aim=e=>{
    const r=e.getBoundingClientRect();
    const left=Math.max(0,r.left),right=Math.min(innerWidth,r.right),top=Math.max(0,r.top),bottom=Math.min(innerHeight,r.bottom);
    if(right-left<2||bottom-top<2)return;
-   for(const [x,y] of [[.5,.5],[.25,.5],[.75,.5],[.5,.25],[.5,.75]]){
+   for(const [x,y] of [[.5,.5],[.25,.5],[.75,.5],[.5,.25],[.5,.75],[.1,.1],[.9,.1],[.1,.9],[.9,.9]]){
      const p={x:Math.floor(left+(right-left)*x),y:Math.floor(top+(bottom-top)*y)};
      if(hit(e,p))return p;
    }
@@ -94,8 +126,9 @@
      /password|otp|passcode|credit|secret|captcha|account|credential|api.?key/i.test(meta(field)));
  };
  const allowed=(e,wanted)=>{
-   const labels=names(e),anchor=e.closest("a[href]"),form=e.form||e.closest("form");
+   const labels=names(e),anchor=nearest(e,"a[href]"),form=e.form||nearest(e,"form");
    if(!labels.length||sensitive.test(labels.join(" ")+" "+(anchor?.href||""))||anchor&&(anchor.hasAttribute("download")||!/^https?:/.test(anchor.href)))return false;
+   if(nearest(e.parentElement||host(e),'button,[role="button"],[role="link"],a[href]')&&anchor!==e)return false;
    if(labels.some(n=>aliases[0].includes(n))&&!aliases[0].includes(wanted))return false;
    if(!form)return true;
    if(sensitive.test(form.action))return false;
@@ -106,13 +139,33 @@
  // in a single link. Match the visible heading without treating random text
  // elsewhere on the page as a button.
  const youtube=location.origin==="https://www.youtube.com"||location.origin==="https://m.youtube.com";
- const sponsor=e=>e.closest('[data-text-ad],[data-ta-slot],[data-ad-slot],[data-ad-client],.ads-ad,.commercial-unit-desktop-top,ytd-ad-slot-renderer,ytd-promoted-video-renderer,ytd-promoted-sparkles-web-renderer,ytd-in-feed-ad-layout-renderer,[is-ad],[aria-label="Sponsored" i],[aria-label="Реклама" i]');
+ const sponsor=e=>nearest(e,'[data-text-ad],[data-ta-slot],[data-ad-slot],[data-ad-client],.ads-ad,.commercial-unit-desktop-top,ytd-ad-slot-renderer,ytd-promoted-video-renderer,ytd-promoted-sparkles-web-renderer,ytd-in-feed-ad-layout-renderer,[is-ad],[aria-label="Sponsored" i],[aria-label="Реклама" i]');
  const cleanTitle=s=>norm(s).replace(/[^\p{L}\p{N}]+/gu," ").trim();
- const adPlaying=()=>!!document.querySelector("#movie_player.ad-showing,#movie_player.ad-interrupting,.html5-video-player.ad-showing,.html5-video-player.ad-interrupting");
+ const adPlaying=()=>all("#movie_player.ad-showing,#movie_player.ad-interrupting,.html5-video-player.ad-showing,.html5-video-player.ad-interrupting").length>0;
  const adFail=()=>fail("Сейчас идёт реклама. Воспроизведение выбранного видео не подтверждено.");
  const playTitle=a==="playTitle"||a==="playYouTube";
- const primary=e=>!sponsor(e)&&!e.closest("ytd-video-preview,ytd-moving-thumbnail-renderer,ytd-thumbnail,#inline-preview-player,[data-preview]")&&
-     (!youtube||e.matches("video.html5-main-video")&&e.closest("#movie_player"));
+ const primary=e=>!sponsor(e)&&!nearest(e,"ytd-video-preview,ytd-moving-thumbnail-renderer,ytd-thumbnail,#inline-preview-player,[data-preview]")&&
+     (!youtube||e.matches("video.html5-main-video")&&nearest(e,"#movie_player"));
+ // Restricted case agreement, not fuzzy matching. Every word must occur
+ // in the same position, including numbers, qualifiers and negation.
+ const endings=[
+   ["ия",["ию","ии","ией"]],["ая",["ую","ой"]],["яя",["юю","ей"]],
+   ["ое",["ого","ому","ом"]],["ый",["ого","ому","ым","ом"]],
+   ["ий",["его","ему","им","ем"]],["ые",["ых","ым","ыми"]],
+   ["ие",["их","им","ими"]],["а",["у","е","ой","ою","і"]],
+   ["я",["ю","е","ей","і"]],["ы",["ов","ам","ами","ах"]],
+   ["и",["ей","ям","ями","ях","ів"]],["і",["их","ім","ими"]]
+ ];
+ const inflected=(word,spoken)=>{
+   if(word===spoken)return true;
+   if(!/^[а-яіїєґ]{4,}$/u.test(word)||!/^[а-яіїєґ]{4,}$/u.test(spoken))return false;
+   return endings.some(([suffix,forms])=>word.endsWith(suffix)&&word.length-suffix.length>=3&&
+     forms.some(form=>word.slice(0,-suffix.length)+form===spoken));
+ };
+ const equivalent=(name,wanted)=>{
+   const words=cleanTitle(name).split(" "),asked=cleanTitle(wanted).split(" ");
+   return asked.length===words.length&&words.every((w,i)=>inflected(w,asked[i]));
+ };
  const matchTitle=(subject,wanted,partial)=>{
    if(norm(subject)===wanted)return 3;
    const title=cleanTitle(subject),key=cleanTitle(wanted);
@@ -134,9 +187,11 @@
      if(adPlaying())return adFail();
      return ok("Проверяю плеер на странице.",{player:true});
    }
-   const selector=a==="link"||a==="playYouTube"?"a[href]":'button,[role="button"],input[type="button"],input[type="submit"]'+(shade?"":",a[href]");
-   const candidates=within(selector).filter(e=>eligible(e)&&!sponsor(e)&&(!shade||color(e)===shade));
+   const selector=a==="link"||a==="playYouTube"?"a[href]":controls+(shade?"":",a[href]");
+   const elements=within(selector);
+   const candidates=elements.filter(e=>eligible(e)&&!sponsor(e)&&(!shade||color(e)===shade));
    const group=aliases.find(g=>g.includes(wanted));
+   const descriptive=!!wanted&&!group&&!shade&&!playTitle&&!sensitive.test(wanted)&&cleanTitle(wanted).length>=4;
    let best=0,matches=[];
    const target=new Map();
    for(const e of candidates){
@@ -151,19 +206,30 @@
      }
      if(!wanted){matches.push(e);continue}
      const texts=names(e);
-     if(anchor&&!shade){
-       const headings=Array.from(e.querySelectorAll('h1,h2,h3,h4,[role=heading],#video-title')).filter(shown);
+     if((anchor||descriptive)&&!shade){
+       const headings=Array.from(e.querySelectorAll?.('h1,h2,h3,h4,[role=heading],#video-title')||[]).filter(shown);
        texts.push(...headings.map(h=>h.innerText));
+       if(descriptive&&!headings.length){
+         // A visible title can have a separate count, duration or description.
+         // Only the leading label is a target, never arbitrary body fragments.
+         const first=norm(e.innerText?.split(/\r?\n/).find(s=>s.trim()));
+         if(first&&first!==texts[0])texts.push(first);
+         const label=e.querySelector("span,strong,b,[data-title]");
+         if(label&&shown(label)&&norm(e.innerText).startsWith(norm(label.innerText)+" "))texts.push(label.innerText);
+       }
      }
      const partial=!!anchor&&playTitle;
-     const score=texts.reduce((n,t)=>Math.max(n,anchor?matchTitle(t,wanted,partial):norm(t)===wanted?3:0),0);
+     const score=texts.reduce((n,t)=>Math.max(n,anchor?matchTitle(t,wanted,partial):norm(t)===wanted?3:0,
+       descriptive&&equivalent(t,wanted)?1:0),0);
      if(score>best){best=score;matches=[]}
      if(score>0&&score===best)matches.push(e);
    }
    if(!matches.length&&group&&a!=="link")matches=candidates.filter(e=>names(e).some(n=>group.includes(n)));
    if(!matches.length){
      if(playTitle)return fail("Не нашла видео с таким заголовком. Назови точное название.",a==="playYouTube"&&!target.size||a==="playTitle"&&!candidates.length?"NOT_READY":"FAILED");
-     return fail(a==="link"?"Не нашла ссылку с такой надписью.":"Не нашла доступную кнопку или ссылку на странице.");
+     const retryable=descriptive&&a==="click"&&!activeDialogs.length&&
+       !elements.some(e=>names(e).some(n=>equivalent(n,wanted)));
+     return fail(a==="link"?"Не нашла ссылку с такой надписью.":"Не нашла доступную кнопку или ссылку на странице.",retryable?"NOT_READY":"FAILED");
    }
    // A thumbnail and its title may lead to exactly the same video.
    if(matches.length>1&&matches.every(e=>e.matches("a[href]"))&&
@@ -190,8 +256,10 @@
    // The reference exists in the named isolated world only. Never reuse a stale coordinate.
    const before=globalThis.__astraPointer118;
    if(before)document.removeEventListener("click",before.listener,true);
-   const item=globalThis.__astraPointer118={e,p,wanted,scope,mark:mark(e),shade,href:anchor?.href,play:labels.some(n=>aliases[1].includes(n)),media:new Map(within("video,audio").map(v=>[v,{time:v.currentTime,paused:v.paused}]))};
-   item.listener=event=>{item.trusted=event.isTrusted&&e.contains(event.target)};
+   const panel=(e.getAttribute("aria-controls")||"").trim();
+   const item=globalThis.__astraPointer118={e,p,wanted,scope,mark:mark(e),shade,href:anchor?.href,play:labels.some(n=>aliases[1].includes(n)),media:new Map(within("video,audio").map(v=>[v,{time:v.currentTime,paused:v.paused}])),
+     panel,panelShown:!!panel&&!!shown(ref(e,panel)),dialogs:activeDialogs,details:e.closest("details")?.open};
+   item.listener=event=>{item.trusted=event.isTrusted&&event.composedPath().includes(e)};
    document.addEventListener("click",item.listener,{once:true,capture:true});
    return ok("Нашла кнопку.",p);
  }
@@ -207,7 +275,10 @@
    if((item.play||youtube)&&adPlaying())return adFail();
    const started=all("video,audio").some(v=>shown(v)&&primary(v)&&!v.paused&&!v.ended&&v.readyState>=2&&
      (!item.media.has(v)||item.media.get(v).paused)&&v.currentTime>(item.media.get(v)?.time||0));
-   const changed=!e.isConnected||!shown(e)||mark(e)!==item.mark;
+   const panelChanged=item.panel&&!!shown(ref(e,item.panel))!==item.panelShown;
+   const detailsChanged=e.matches("summary")&&item.details!==e.closest("details")?.open;
+   const modalOpened=activeDialogs.length===1&&!item.dialogs.includes(activeDialogs[0]);
+   const changed=!e.isConnected||!shown(e)||mark(e)!==item.mark||panelChanged||detailsChanged||modalOpened;
    const confirmed=!!item.trusted&&(started||!item.play&&changed);
    if(confirmed||q==="last"){
      document.removeEventListener("click",item.listener,true);
@@ -217,14 +288,18 @@
    return ok(started?"Проверила воспроизведение.":confirmed?"Нажала и проверила изменение кнопки.":"Проверяю результат.",{confirmed});
  }
  if(["up","down","top","bottom"].includes(a)){
+   if(document.visibilityState!=="visible")return fail("Вкладка скрыта. Сначала открой её.");
    let root=document.scrollingElement||document.documentElement;
    const modal=scope!==document;
-   if(modal||root.scrollHeight<=root.clientHeight+1||/^(hidden|clip)$/.test(getComputedStyle(root).overflowY)){
-     const panes=within("main,section,div,article,ul,[role=region]").filter(e=>shown(e)&&e.clientHeight>=80&&e.scrollHeight>e.clientHeight+1&&/^(auto|scroll|overlay)$/.test(getComputedStyle(e).overflowY)&&aim(e));
+   const locked=[root,document.body].some(e=>e&&/^(hidden|clip)$/.test(getComputedStyle(e).overflowY));
+   if(modal||root.scrollHeight<=root.clientHeight+1||locked){
+     const panes=within("*").filter(e=>e!==root&&e.clientHeight>=64&&e.scrollHeight>e.clientHeight+1&&
+       !e.matches("textarea,input,[contenteditable=true]")&&/^(auto|scroll|overlay)$/.test(getComputedStyle(e).overflowY)&&shown(e)&&aim(e));
      if(modal&&!panes.length&&scope.scrollHeight>scope.clientHeight+1&&/^(auto|scroll|overlay)$/.test(getComputedStyle(scope).overflowY)&&aim(scope))panes.push(scope);
      if(panes.length>1)return fail("Вижу несколько областей прокрутки. Выбери нужную вручную.","NEEDS_CLARIFICATION");
      if(panes.length===1)root=panes[0];
      else if(modal)return fail("В открытом окне нет доступной области прокрутки. Страницу за ним не трогала.");
+     else if(locked)return fail("Прокрутка страницы заблокирована.");
    }
    const y=root.scrollTop,delta=Math.round(root.clientHeight*(q==="small"?.24:.8));
    root.scrollTo({top:a==="top"?0:a==="bottom"?root.scrollHeight:y+(a==="up"?-delta:delta),behavior:"instant"});
@@ -236,18 +311,35 @@
    return ok("Проверяю выход из полноэкранного режима.");
  }
  if(a==="checkexit")return !document.fullscreenElement?ok("Вышла из полноэкранного режима."):fail("Страница осталась в полноэкранном режиме.");
- if(["play","checkplay","fullscreen","checkfull"].includes(a)){
+ if(["play","checkplay","fullscreen","checkfull","pause","mute","unmute","volume","louder","softer"].includes(a)){
    if(document.visibilityState!=="visible")return fail("Вкладка с видео скрыта.","NEEDS_CLARIFICATION");
-   if(activeDialogs.length)return fail("Сначала закрой открытое окно вручную.","PERMISSION_REQUIRED");
+   if(activeDialogs.length&&!within("video,audio").some(v=>shown(v)&&primary(v)))return fail("Сначала закрой открытое окно вручную.","PERMISSION_REQUIRED");
    if(adPlaying())return adFail();
  }
- const media=within("video,audio").filter(e=>shown(e)&&primary(e)&&(e.readyState>=1||a==="play"&&(e.srcObject||e.currentSrc||e.src||e.querySelector("source[src]"))));
+ // A player's own play overlay can cover its <video>. Never click it or a
+ // surrounding ad; use the media API and still require an advancing clock.
+ const playerAim=v=>{
+   if(aim(v))return true;
+   const player=nearest(v,"#movie_player,.html5-video-player,.video-js,.plyr,[data-player],[data-vjs-player]");
+   if(!player||player.querySelectorAll("video,audio").length!==1)return false;
+   const box=v.getBoundingClientRect();
+   const node=at((box.left+box.right)/2,(box.top+box.bottom)/2);
+   const overlay=nearest(node,'button,[role="button"],.ytp-cued-thumbnail-overlay,.vjs-poster,.plyr__poster');
+   return !!overlay&&contains(player,overlay)&&!sponsor(overlay)&&
+      (overlay.matches(".ytp-cued-thumbnail-overlay,.vjs-poster,.plyr__poster")||
+       names(overlay).some(n=>aliases[1].includes(n))&&allowed(overlay,"play"));
+ };
+ let media=within("video,audio").filter(e=>shown(e)&&primary(e)&&(e.readyState>=1||a==="play"&&(e.srcObject||e.currentSrc||e.src||e.querySelector("source[src]"))));
+ if(media.length>1){
+   const onscreen=media.filter(playerAim);
+   if(onscreen.length===1)media=onscreen;
+ }
  if(!media.length&&a==="play")return fail("Плеер ещё не появился на странице.","NOT_READY");
  const v=one(media);
  if(v.state)return v;
  if(["play","fullscreen"].includes(a)){
-   if(!aim(v))v.scrollIntoView({block:"center",inline:"center",behavior:"instant"});
-   if(!aim(v)||!primary(v)||!shown(v))return fail("Плеер перекрыт или недоступен.");
+   if(!playerAim(v))v.scrollIntoView({block:"center",inline:"center",behavior:"instant"});
+   if(!playerAim(v)||!primary(v)||!shown(v))return fail("Плеер перекрыт или недоступен.");
  }
  const capture=()=>({v,src:v.currentSrc||v.src,stream:v.srcObject,url:location.href});
  const samePlayer=s=>s&&s.v===v&&s.src===(v.currentSrc||v.src)&&s.stream===v.srcObject&&s.url===location.href;
@@ -276,7 +368,7 @@
  if(a==="checkplay"){
    const last=globalThis.__astraMedia121;
    if(!last||last.url!==location.href||last.v!==v||last.stream!==v.srcObject||last.src&&last.src!==(v.currentSrc||v.src))return fail("Плеер или источник изменился. Воспроизведение не подтверждено.");
-   if(!v.paused&&!v.ended&&v.readyState>=2&&v.currentTime>Math.max(last.time,Number(q))&&aim(v)){
+   if(!v.paused&&!v.ended&&v.readyState>=2&&v.currentTime>Math.max(last.time,Number(q))&&playerAim(v)){
      last.src=v.currentSrc||v.src;
      last.verified=true;
      return ok("Видео воспроизводится.");
@@ -289,6 +381,7 @@
    return v.muted===(a==="mute")?ok(v.muted?"Выключила звук.":"Вернула звук."):fail("Не получилось изменить состояние звука.");
  }
  if(["volume","louder","softer"].includes(a)){
+   if(a==="volume"&&!/^(?:\d{1,2}|100)$/.test(String(q)))return fail("Выбери громкость от 0 до 100.");
    const value=a==="volume"?Number(q)/100:Math.max(0,Math.min(1,v.volume+(a==="louder"?.1:-.1)));
    v.volume=value;
    return Math.abs(v.volume-value)<.001?ok("Громкость "+Math.round(v.volume*100)+" %.",{volume:v.volume}):fail("Не получилось изменить громкость.");

@@ -24,7 +24,7 @@ _LIMIT = 2_000_000
 TITLE_LIMIT = 1024
 _DRAFT_LIMIT = 12_000_000
 _SECRETS = (
-    ("provider_key",re.compile(r"(?<!\w)(?:gsk_|nvapi-|sk-(?:or-|proj-)?|AIza|gh[pousr]_|github_pat_)[a-z0-9_-]{8,}",re.I)),
+    ("provider_key",re.compile(r"(?<!\w)(?:BSA(?=[a-z0-9_-]{20})|tvly-|hf_|csk-|gsk_|nvapi-|sk-(?:or-|proj-)?|AIza|gh[pousr]_|github_pat_)[a-z0-9_-]{8,}",re.I)),
     ("private_key",re.compile(r"-----BEGIN [\w ]*PRIVATE KEY|\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]+")),
     ("auth_url",re.compile(r"https?://[^/\s?#]*@|[?&](?:auth|authorization|token|key|pwd|pass|cookie|secret|signature|sig|sessionid|x-amz-signature)=[^\s&]+",re.I)),
     ("credential_assignment",re.compile(r"""(?ix)(?<!\w)(?:пароль|pass(?:word|phrase)|pwd|api[ _-]?(?:key|ключ)|ключ[ _-]?api|auth(?:orization)?|access[_ -]?token|токен|token|secret|cookie|sessionid|п[иі]н[ -]?код|pin|cvv|cvc|код (?:подтверждения|підтвердження|доступ[ау]))["']?\s*[:=]\s*["']?[^\s,;"']+""")),
@@ -94,10 +94,19 @@ _LENGTH = re.compile(
 
 
 def chat_only(text):
+    # "Не добавляй В документ картинки" restricts the contents of the
+    # requested file. "Не добавляй документ" and "не добавляй в чат файл"
+    # still prohibit delivering it. Keep matching later independent refusals.
+    into_document=(r"(?:\s+(?!(?:файл|документ|вложени|отч[её]т|docx|txt|markdown))[\w-]+){0,3}"
+                   r"\s+(?:в|во|у|до|внутрь)\s+(?:(?:этот|сам|самый|итоговый|готовый|новый|"
+                   r"текстовый|выходной|основной|конечный|мой|наш|цей|підсумковий|готовий|"
+                   r"текстовий|markdown|md|docx|txt)\s+){0,2}(?:документ\w*|файл\w*|отч[её]т\w*|markdown|docx|txt)\b")
     return bool(re.search(
         r"(?i)\b(?:без (?:создания |створення |отдельного )?(?:файл\w*|документ\w*|вложени\w*|вкладен\w*|сохранени\w*|збереженн\w*)|"
         r"(?:файл\w*|документ\w*) (?:мне |мені )?не (?:нуж\w*|потріб\w*|надо|треба|созда\w*|створ\w*|дела\w*|сохраня\w*)|"
-        r"не (?:надо |нужно |треба |нужно мне |стоит )?(?:созда\w*|створ\w*|дела\w*|роби\w*|готов\w*|формир\w*|сохра\w*|збер\w*|делай|пиши|добавляй|прилож\w*|прикреп\w*|експортуй|экспортируй)(?:\s+[\w-]+){0,4}\s+(?:файл\w*|документ\w*|вложени\w*|docx|txt|markdown|отч[её]т\w*)|"
+        r"не (?:надо |нужно |треба |нужно мне |стоит )?(?:созда\w*|створ\w*|дела\w*|роби\w*|готов\w*|формир\w*|сохра\w*|збер\w*|делай|"
+        r"(?:пиши|добавляй|додавай)(?!"+into_document+r")|прилож\w*|прикреп\w*|експортуй|экспортируй)"
+        r"(?:\s+[\w-]+){0,4}\s+(?:файл\w*|документ\w*|вложени\w*|docx|txt|markdown|отч[её]т\w*)|"
         r"(?:ответь|отвечай|напиши|пришли|пиши|відповідай|відповідь|выведи|покажи|виведи|лише|только|просто)\s+(?:(?:прямо|сразу|здесь|тут|только|лише|сам текст|текст|мне|мені)\s+){0,3}(?:[ву] чат[еі]?|здесь|тут)|"
         r"(?:только|лише) (?:связный |звичайний )?текст|do not create (?:a )?file|no file)\b",text))
 

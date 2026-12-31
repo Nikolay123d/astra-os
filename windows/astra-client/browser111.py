@@ -125,13 +125,10 @@ class Browser:
             st.lpAttributeList={"handle_list":handles}
             args=[str(exe),"--user-data-dir="+str(profile),"--no-first-run","--no-default-browser-check",
                   "--remote-debugging-pipe","--remote-debugging-io-pipes="+",".join(map(str,handles)),"about:blank"]
-            if name=="opera":
-                # Typing in Astra can cover the isolated Opera window. Keep
-                # its active tab responsive while covered. This applies only
-                # to this child process, never to the user's normal browser.
-                # Visibility, exact target and postcondition checks still run.
-                args[-1:-1]=["--disable-features=CalculateNativeWinOcclusion",
-                             "--disable-backgrounding-occluded-windows"]
+            # Keep the active page responsive when Astra covers the isolated
+            # window. Hidden tabs still fail visibility and hit testing.
+            args[-1:-1]=["--disable-features=CalculateNativeWinOcclusion",
+                         "--disable-backgrounding-occluded-windows"]
             self.p=subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
                   startupinfo=st,creationflags=subprocess.CREATE_NO_WINDOW)
         except Exception:
@@ -171,7 +168,17 @@ class Browser:
         # never pages from a personal profile or private browser UI targets.
         # Opera exposes startup pages that report about:blank before their
         # private start UI takes over. Never adopt any of those as Astra tabs.
-        if not self.allow_startup_tab:return [data[key] for key in self.owned if key in data]
+        if not self.allow_startup_tab:
+            # An Opera link may create a child tab. Only follow a direct
+            # opener from our own pages, never Opera's unowned startup UI.
+            self.owned=[key for key in self.owned if key in data]
+            parents=set(self.owned)
+            for key,row in data.items():
+                parent=row.get("openerId")
+                if key not in parents and parent in parents and row["url"]!="about:blank" and (
+                        row.get("browserContextId")==data[parent].get("browserContextId")):
+                    self.owned.append(key)
+            return [data[key] for key in self.owned]
         self.owned=[key for key in self.owned if key in data]
         for key,row in data.items():
             if key not in self.owned and (self.first or self.owned) and (row["url"]!="about:blank" or (self.first and not self.owned)):
@@ -261,10 +268,36 @@ class Browser:
             except Stop as e:
                 if e.state!="FAILED" or delay==.95:raise
 
+    def named_target(self,sid,action,arg):
+        # A dynamically populated result may not exist at DOMContentLoaded.
+        # Only retry a pure lookup. Never retry a click, an ambiguous match,
+        # a denied action or a coordinate after a navigation or reload.
+        def document():
+            frame=self.rpc("Page.getFrameTree",sid)["frameTree"]["frame"]
+            if frame.get("unreachableUrl"):raise Stop("Страница недоступна. Проверь интернет.")
+            return frame["id"],frame["loaderId"],frame["url"]
+        original=document()
+        def current():
+            if document()!=original:raise Stop("Страница изменилась во время поиска. Нажатие отменено.")
+        for delay in (0,.12,.24,.4,.6):
+            if delay:
+                time.sleep(delay)
+                current()
+                if not self.evaluate(sid,"inspect")["active"]:
+                    raise Stop("Вкладка скрыта. Открой её в отдельном окне Астры.","NEEDS_CLARIFICATION")
+            try:point=self.evaluate(sid,action,arg)
+            except Stop as e:
+                if e.state!="NOT_READY":raise
+                if delay==.6:
+                    raise Stop("Не нашла доступный элемент на текущей странице в отдельном окне Астры. Уточни надпись или вкладку.")
+                continue
+            current()
+            return point
+
     def click(self,sid,action,arg,selected=None):
         frame=lambda:self.rpc("Page.getFrameTree",sid)["frameTree"]["frame"]
         before=frame()["url"]
-        point=selected if selected is not None else self.evaluate(sid,action,arg)
+        point=selected if selected is not None else self.named_target(sid,action,arg)
         if before!=frame()["url"]:raise Stop("Страница изменилась до нажатия.")
         if "link" in point:
             if destination121(before,point["link"]) and urlsplit(before).fragment==urlsplit(point["link"]).fragment:
@@ -308,7 +341,7 @@ class Browser:
             if visibility["result"].get("value")=="visible":seen.append(t)
         if len(seen)==1:return seen[0]
         if len(seen)>1:raise Stop("Вижу несколько окон. Сверни лишние окна браузера Астры.","NEEDS_CLARIFICATION")
-        raise Stop("Покажи нужную вкладку в окне Астры.","NEEDS_CLARIFICATION")
+        raise Stop("Покажи нужную вкладку в отдельном окне Астры. Личные вкладки мне недоступны.","NEEDS_CLARIFICATION")
 
     def activate(self,tid,creating=False):
         self.rpc("Target.activateTarget",targetId=tid)
@@ -407,7 +440,8 @@ class Browser:
                 return message
             if action in ("navigate","search","searchNew","result","link","refresh","back","forward"):
                 target=""
-                if action in ("result","link"):target=self.evaluate(sid,action,arg)["link"]
+                if action=="link":target=self.named_target(sid,action,arg)["link"]
+                elif action=="result":target=self.evaluate(sid,action,arg)["link"]
                 elif action=="navigate":target=arg
                 elif action.startswith("search"):target=search_url(arg)
                 before=self.rpc("Page.getFrameTree",sid)["frameTree"]["frame"]
@@ -465,7 +499,8 @@ def action(home,a):
     try:
         with registry:
             if name not in clients:
-                if op not in ("open","new","search","searchNew","navigate","site","siteNew","playYouTube"):raise Stop("Сначала открой браузер через Астру.")
+                if op not in ("open","new","search","searchNew","navigate","site","siteNew","playYouTube"):
+                    raise Stop("Сначала открой "+("Opera" if name=="opera" else "Chrome")+" через Астру. Кнопки доступны только в её отдельном окне.")
                 clients[name]=Browser(home,name)
             engine=clients[name]
         text=engine.run(op,arg)

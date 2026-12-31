@@ -1,0 +1,232 @@
+"""Per-profile, Windows-protected credentials and explicit image requests."""
+import base64, hashlib, http.client, io, json, os, re, secrets, threading
+from pathlib import Path
+import documents117 as docs
+import expert_api
+import resources125 as resources
+from astra_memory import atomic
+
+_lock=threading.RLock()
+_SEARCH=dict(name="Tavily",model="Search",url="https://app.tavily.com/",
+             quota="Без ключа действуют общие ограничения. Бесплатный ключ — до 1 000 кредитов в месяц. Сверяйте лимит в кабинете.",
+             kind="search",account=False)
+
+def _all():
+    import imageproviders125
+    import searchproviders125
+    return {"tavily":_SEARCH,**searchproviders125.PROVIDERS,**{name:dict(meta,kind="image") for name,meta in imageproviders125.PROVIDERS.items()}}
+
+def _path(home):
+    home=Path(home).absolute()
+    p=home/"services125.dpapi"
+    if home.resolve()!=home or p.resolve()!=p or p.is_symlink():raise ValueError()
+    if p.exists():docs._regular(p,100000)
+    return p
+
+def _read(home):
+    p=_path(home)
+    if not p.exists():return {}
+    data=json.loads(expert_api.protect(p.read_bytes(),True))
+    if not isinstance(data,dict):raise ValueError()
+    return data
+
+def search_slots(home):
+    if home is None:return []
+    with _lock:return [s for s in _read(home) if s in ("tavily","brave")]
+
+def search_key(home,slot="tavily"):
+    if home is None or slot not in ("tavily","brave"):return ""
+    with _lock:return _read(home).get(slot,{}).get("key","")
+
+def prioritize(home,layer,chosen):
+    with _lock:
+        data=_read(home)
+        providers=_all()
+        allowed=[s for s in data if s in providers and _layer(providers[s])==layer]
+        if not set(chosen)<=set(allowed):raise ValueError()
+        new={k:data[k] for k in chosen}
+        new.update(data)
+        atomic(_path(home),expert_api.protect(json.dumps(new).encode()))
+        if list(_read(home))!=list(new):raise ValueError()
+
+def _layer(meta):return "search" if meta["kind"]=="search" else "images"
+
+def _tavily_check(key):
+    if not re.fullmatch(r"tvly-[a-zA-Z0-9._-]{12,240}",key):
+        return False,"Проверь формат ключа Tavily."
+    conn=http.client.HTTPSConnection("api.tavily.com",timeout=8)
+    try:
+        conn.request("GET","/usage",headers={"Authorization":"Bearer "+key})
+        with conn.getresponse() as res:
+            if res.status!=200:return False,"Tavily · HTTP "+str(res.status)
+            data=json.loads(res.read(80000))
+            ok=isinstance(data,dict) and isinstance(data.get("key"),dict)
+            return ok,"Ключ проверен." if ok else "Не удалось подтвердить ключ."
+    finally:conn.close()
+
+def manage(home,req,online):
+    import imageproviders125
+    try:
+        providers=_all()
+        slot=req.get("slot","")
+        action=req.get("action")
+        gates=resources.ResourceCascadeManager(home)
+        if action=="status":
+            with _lock:data=_read(home)
+            visible={k:dict(v,connected=k in data,quotaType={"horde_image":"free","stability_image":"starter"}.get(k,"regular"),
+                        status=gates.status(_layer(v),k) if k in data else "disabled") for k,v in providers.items()}
+            return dict(providers=visible,order=[s for s in data if s in providers and _layer(providers[s])=="images"],
+                        searchOrder=[s for s in data if s in providers and _layer(providers[s])=="search"])
+        if slot not in providers or action not in ("open","check","remove","prefer"):
+            return dict(ok=False,message="Неизвестный сервис.")
+        if not online and action in ("open","check"):
+            return dict(ok=False,message="Включи доступ к интернету в настройках.")
+        if action=="open":
+            url=providers[slot]["url"]
+            if not url.startswith("https://"):raise ValueError()
+            os.startfile(url)
+            return dict(ok=True,message="Ссылка передана браузеру.")
+        if action=="check":
+            if slot=="horde_image" and req.get("volunteerConsent") is not True:
+                return dict(ok=False,message="Подтверди передачу описаний добровольцам AI Horde.")
+            key=req.get("key","").strip()
+            if (slot!="brave" and key.startswith("BSA")) or slot!="tavily" and key.startswith(("tvly-","csk-","github_pat_","ghp_","sk-or-","gsk_","AIza","nvapi-")):
+                return dict(ok=False,message="Этот ключ относится к другому сервису.")
+            account=req.get("account","").strip() if providers[slot].get("account") else ""
+            if not re.fullmatch(r"[!-~]{10,100}" if slot=="horde_image" else r"[!-~]{12,1024}",key) or account and not re.fullmatch(r"[a-zA-Z0-9_-]{1,96}",account):
+                return dict(ok=False,message="Проверь формат ключа и идентификатора.")
+            if slot=="tavily":ok,message=_tavily_check(key)
+            elif _layer(providers[slot])=="search":
+                import searchproviders125
+                ok,message=searchproviders125.check(slot,key)
+            else:ok,message=imageproviders125.check(slot,key,account)
+            if not ok:
+                with _lock:same=_read(home).get(slot,{}).get("key")==key
+                code=re.search(r"\b(401|402|403|429)\b",message)
+                if same and code:gates.record(_layer(providers[slot]),slot,int(code[1]))
+                return dict(ok=False,message=message)
+        with _lock:
+            data=_read(home)
+            if action=="check":
+                data[slot]=dict(key=key,account=account)
+                if slot=="horde_image":data[slot]["volunteerConsent"]=True
+            elif action=="remove":
+                data.pop(slot,None)
+                message="Ключ удалён с этого компьютера."
+            else:
+                if slot not in data:raise ValueError()
+                data={slot:data[slot],**data}
+                message="Порядок обновлён."
+            atomic(_path(home),expert_api.protect(json.dumps(data).encode()))
+            if data!=_read(home):raise ValueError()
+            if action in ("check","remove"):gates.reset(_layer(providers[slot]),slot)
+            return dict(ok=True,message=message)
+    except Exception:
+        return dict(ok=False,message="Не удалось проверить сервис или сохранить настройку. Проверь подключение.")
+
+def prompt(text):
+    if not isinstance(text,str) or len(text)>12000:return None
+    line=re.sub(r"(?i)^(?:(?:астра|astra|ну|пожалуйста|будь ласка|можешь)[, ]+)+","",text.strip())
+    m=re.match(r"(?is)^(?:(?:сгенерируй|создай|згенеруй|створи|generate|create|сделай)\s+(?:мне |мені |an? )?"
+               r"(?:изображение|картинку|фотографию|фото|иллюстрацию|арт|зображення|світлину|ілюстрацію|image|picture|photo|illustration)"
+               r"|нарисуй|намалюй|draw)(?:\s+|[:,-]+\s*|$)(.*)$",line)
+    if not m:return None
+    return re.sub(r"^(?:мне |мені |на тему |с описанием |с таким описанием |of )","",m[1],flags=re.I).strip(" \n:-")
+
+def _save(home,raw):
+    from PIL import Image
+    if not isinstance(raw,bytes) or not 30<len(raw)<=16000000:raise ValueError()
+    with Image.open(io.BytesIO(raw),formats=["PNG","JPEG","WEBP"]) as img:
+        if img.width*img.height>12000000 or max(img.size)>6000 or getattr(img,"is_animated",False):raise ValueError()
+        img.load()
+        clean=img.convert("RGBA" if "A" in img.getbands() else "RGB")
+        clean.info.clear()
+    out=io.BytesIO()
+    clean.save(out,format="PNG")
+    content=out.getvalue()
+    if len(content)>16000000:raise ValueError()
+    sha=hashlib.sha256(content).hexdigest()
+    filename="Astra-"+secrets.token_hex(8)+".png"
+    path=docs._dir(home)/filename
+    with path.open("xb") as f:f.write(content)
+    docs._regular(path,16000000)
+    if hashlib.sha256(path.read_bytes()).hexdigest()!=sha:raise ValueError()
+    return dict(name=filename,sha256=sha,width=clean.width,height=clean.height)
+
+def preview(home,req):
+    from PIL import Image
+    try:
+        name=req["name"]
+        if not re.fullmatch("Astra-[0-9a-f]{16}[.]png",name):raise ValueError()
+        path=docs._dir(home)/name
+        docs._regular(path,16000000)
+        data=path.read_bytes()
+        if hashlib.sha256(data).hexdigest()!=req["sha256"]:raise ValueError()
+        with Image.open(io.BytesIO(data),formats=["PNG"]) as img:
+            if img.width*img.height>12000000:raise ValueError()
+            img.thumbnail((800,800))
+            out=io.BytesIO()
+            img.convert("RGB").save(out,format="JPEG",quality=88)
+            return dict(jpg=base64.b64encode(out.getvalue()).decode("ascii"))
+    except Exception:return dict(error="Изображение недоступно.")
+
+def create(client,req,description):
+    import imageproviders125 as images
+    from works117 import _phrase
+    lang=docs.language(req["text"])
+    tr=lambda *a:_phrase(lang,*a)
+    def failure(reason):return reason,dict(noSpeech=True,_private=True,documentLanguage=lang)
+    if not description or len(description)>2048:
+        return failure(tr("Опиши одну картинку до 2048 знаков.","Опиши одне зображення до 2048 знаків.","Describe one image in up to 2,048 characters."))
+    if not req.get("online") or not client.access_state118()["internet"]:
+        return failure(tr("Для генерации нужен интернет.","Для створення потрібен інтернет.","Image generation requires internet access."))
+    with _lock:order=[s for s in _read(client.home) if s in images.PROVIDERS]
+    cascade=resources.current() or resources.ResourceCascadeManager(client.home)
+    cascade.configure("images",order)
+    def recover():
+        if not order:message=tr("Подключи генератор или продолжи без картинки.","Підключи генератор або продовж без зображення.","Connect an image provider or continue without one.")
+        elif all(cascade.status("images",s)=="quota_exhausted" for s in order):
+            message=tr("Квоты всех генераторов исчерпаны.","Квоти всіх генераторів вичерпано.","All image credits exhausted.")
+        else:message=tr("Нет доступного генератора. Можно добавить другой ключ.","Немає доступного генератора. Можна додати інший ключ.","No generator available. You can connect another one.")
+        _,extra=failure(message)
+        extra["resourceRequest"]=resources.request("images","exhausted" if order else "unconfigured")
+        return message,extra
+    if not order:return recover()
+    errors=[]
+    for slot in order:
+        if not cascade.available("images",slot):continue
+        name=images.PROVIDERS[slot]["name"]
+        def status(paused=False):
+            if client.stream:client.stream(req["i"],dict(document119="image125",kind="photo",generator=name,
+                                                      documentLanguage=lang,paused=paused))
+        def ready():
+            return (client.job124.checkpoint(req["i"],client.cancel,status) and not client.cancel.is_set()
+                    and client.access_state118()["internet"])
+        if not ready():break
+        with _lock:creds=_read(client.home).get(slot)
+        if not creds or slot=="horde_image" and creds.get("volunteerConsent") is not True:continue
+        status()
+        try:
+            raw=images.generate(slot,creds["key"],description,client.cancel,creds["account"])
+        except (ValueError,OSError,TimeoutError,RuntimeError) as exc:
+            if client.cancel.is_set():break
+            # A provider policy refusal must not be retried on another provider.
+            if re.search(r"(?i)moderat|safety|content.policy|заблокир|безопас|ограничение содерж|политик|фильтр",str(exc)):
+                return failure(tr("Запрос отклонён фильтром сервиса.","Запит відхилено фільтром сервісу.","The provider declined this request."))
+            if not isinstance(exc,images.TryNext):
+                return failure(tr("Не удалось подтвердить результат. Повторно запрос не отправляла.",
+                        "Не вдалося підтвердити результат. Повторно не надсилала.",
+                        "Result uncertain. No automatic retry.")+" "+name)
+            code=re.search(r"\b[45]\d\d\b",str(exc))
+            cascade.record("images",slot,int(code[0]) if code else 0,getattr(exc,"reason",""),getattr(exc,"retry_after",None))
+            errors.append(name+(" HTTP "+code[0] if code else ""))
+            continue
+        if not ready():break
+        try:file=_save(client.home,raw)
+        except (OSError,ValueError,TypeError):
+            return failure(tr("Не удалось проверить и сохранить изображение.","Не вдалося перевірити й зберегти зображення.","Could not verify and save the image."))
+        cascade.record("images",slot)
+        return (tr("Изображение готово.","Зображення готове.","Image created."),
+                dict(generated125=file,imageProvider=name,providerFallback=errors,_private=True,documentLanguage=lang))
+    if client.cancel.is_set():return failure("Остановлено.")
+    return recover()

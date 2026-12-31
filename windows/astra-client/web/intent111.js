@@ -302,6 +302,19 @@ function part(input){
  return null;
 }
 function target(name){return /chrome|хром/iu.test(name)?"chrome":/опер|opera/iu.test(name)?"opera":"webview"}
+function nativeButton(text){
+ const raw=normalize(text);
+ const windowName="(?:в (?:активном |текущем |этом |открытом )?(?:окне|приложении|приложении windows|плеере)|[ву] (?:активному |цьому )?(?:вікні|застосунку|додатку))";
+ const verb="(?:нажми|жми|кликни|натисни)(?: на)?(?: кнопку)?";
+ const m=raw.match(new RegExp("^"+windowName+"[, ]+"+verb+" (.+)$","iu"))||
+         raw.match(new RegExp("^"+verb+" (.+?) "+windowName+"$","iu"))||
+         raw.match(new RegExp("^"+verb+" "+windowName+" (?:кнопку )?(.+)$","iu"));
+ if(!m)return null;
+ const label=m[1].replace(/^[«"“]|[»"”]$/gu,"").trim();
+ if(sensitive.test(label)||privateUk.test(label)||/^(?:это|там|тут|туда|эту|кнопку)$|(?:^| )(?:не|отмена|отмени|закрой|удалить|отправить|подтвердить|затем|потом|введи|нажми|открой)(?: |$)/iu.test(label)||
+    !/^[\p{L}\d][\p{L}\d /-]{0,54}$/u.test(label))return clarify("Назови одну безопасную кнопку в активном окне.");
+ return {state:"RECOGNIZED",nativeLabel:label};
+}
 function parse(text){
  let raw=normalize(text);
  if(!raw||raw.length>1900)return null;
@@ -319,6 +332,12 @@ function parse(text){
  const mediaRequest=/^(?:найди|поищи|подбери|покажи|выведи|открой|включи|знайди|пошукай|підбери|відкрий|увімкни) /iu.test(raw)
    &&/(?:^|[\s,«"])(?:видео|відео|ролик|фильм|фільм|сериал|серіал|триллер|трилер|фото|картинк|изображени|зображенн|світлин)/iu.test(outside);
  if(mediaRequest&&/(?:^|[\s,])(?:[ву] (?:этот |наш |цей )?чат(?:е|і)?|сюда|сюди|прямо здесь|прямо тут)(?:$|[\s,.!?])/iu.test(outside))return null;
+ // A spoken site hint is not part of a button's accessible name.
+ if(/^(?:нажми|кликни|натисни) /iu.test(raw)){
+   raw=raw.replace(/^(нажми|кликни|натисни) (?:пожалуйста |сейчас |зараз |будь ласка )+/iu,"$1 ")
+     .replace(/^(нажми|кликни|натисни) (?:вот |вон )?(?:на )?(?:эту |ту |цю )?кнопку (?:под названием|с текстом|с именем|з назвою) /iu,"$1 кнопку ")
+     .replace(/^(нажми|кликни|натисни) (?:на )?(?:эту|ту|цю) кнопку (.+)$/iu,"$1 кнопку $2");
+ }
  let requestedViewer="";
  if(mediaRequest){
    const place="(?:во?|у) ((?:браузер[еі] )?"+names+"|браузер[еі])";
@@ -398,7 +417,7 @@ function parse(text){
  }
  return {state:"RECOGNIZED",steps};
 }
-const api={parse,normalize};
+const api={parse,normalize,nativeButton};
 if(typeof module!=="undefined")module.exports=api;
 else root.AstraIntent=api;
 })(globalThis);

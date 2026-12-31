@@ -206,7 +206,8 @@ internal sealed partial class ChatWindow {
         for(int i=0;;i++){
             if(delays[i]>0)await Task.Delay(delays[i]);
             Guard111(epoch);
-            if(core.Source!=address)throw new BrowserError("Адрес вкладки изменился. Остановилась до запуска.");
+            if(page==null||page.CoreWebView2!=core||core.Source!=address)
+                throw new BrowserError("Вкладка или адрес изменились. Остановилась до действия.");
             try{return await Dom111(core,action,arg,epoch);}
             catch(BrowserError e){
                 if(e.State!="NOT_READY")throw;
@@ -255,8 +256,11 @@ internal sealed partial class ChatWindow {
     }
     async Task<string> Click118(CoreWebView2 core,string action,string arg,int epoch,Dictionary<string,object> selected=null){
         var before=core.Source;
-        var point=selected??await Dom111(core,action,arg,epoch);
-        if(core.Source!=before)throw new BrowserError("Страница изменилась до нажатия.");
+        // The helper polls NOT_READY only. Never repeat an actual click or
+        // navigation, even if its result cannot subsequently be verified.
+        var point=selected??await WaitPlayer121(core,action,arg,epoch);
+        Guard111(epoch);
+        if(page==null||page.CoreWebView2!=core||core.Source!=before)throw new BrowserError("Страница изменилась до нажатия.");
         if(point.ContainsKey("link")){
             if(Destination121(before,(string)point["link"])&&new Uri(before).Fragment==new Uri((string)point["link"]).Fragment)
                 throw new BrowserError("Эта ссылка уже открыта. Нового перехода не произошло.");
@@ -266,6 +270,8 @@ internal sealed partial class ChatWindow {
         object x=point["x"],y=point["y"];
         await Dev111(core,"Input.dispatchMouseEvent",new{type="mouseMoved",x=x,y=y},epoch);
         await Dom111(core,"pointerCheck","",epoch);
+        Guard111(epoch);
+        if(page==null||page.CoreWebView2!=core||core.Source!=before)throw new BrowserError("Страница изменилась до нажатия.");
         await Dev111(core,"Input.dispatchMouseEvent",new{type="mousePressed",x=x,y=y,button="left",buttons=1,clickCount=1},epoch);
         await Dev111(core,"Input.dispatchMouseEvent",new{type="mouseReleased",x=x,y=y,button="left",buttons=0,clickCount=1},epoch);
         foreach(int delay in new[]{60,120,240,400,600}){

@@ -84,6 +84,14 @@ class Ledger:
                     self.rows[n]={k:row[k] for k in ("day","calls") if k in row}
             self.save()
 
+    def verified_replacement125(self,names):
+        """Discard the old credential's refusal only after testing its replacement."""
+        with self.lock:
+            for n in names:
+                row=self.rows.get(n,{})
+                self.rows[n]={k:row[k] for k in ("day","calls") if k in row}
+            self.save()
+
     def blocked(self,n):
         with self.lock:
             row=self.rows.get(n,{})
@@ -123,7 +131,14 @@ class Ledger:
                 if left==0:
                     row["empty"]=True
                     if reset and reset>now:resets.append(reset)
-            if code in (401,402,403,404):row["denied"]=True
+            reason=stats.get("resource_reason")
+            if reason in ("quota_exhausted","rate_limited"):
+                retry=stats.get("retry-after",0)
+                if retry>now:resets.append(retry)
+                if not resets:
+                    resets=[v for k,v in stats.items() if k.startswith("x-ratelimit-reset") and v>now]
+                row["until"]=max(resets or [now+(86400 if reason=="quota_exhausted" else 60)])
+            elif reason=="invalid_key" or code in (401,402,403,404):row["denied"]=True
             elif code==429 or row.get("empty") or error:
                 retry=stats.get("retry-after",0)
                 if not resets and code==429 and not retry:

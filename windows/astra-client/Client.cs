@@ -33,7 +33,7 @@ internal sealed partial class ChatWindow {
         dictating113=false;
         if(mic!=null){try{mic.RecognizeAsyncCancel();mic.Dispose();}catch{}mic=null;}
     }
-    static readonly string[] sites={"https://console.groq.com/keys","https://aistudio.google.com/apikey","https://openrouter.ai/settings/keys","https://build.nvidia.com/"};
+    static readonly string[] sites={"https://console.groq.com/keys","https://aistudio.google.com/apikey","https://openrouter.ai/settings/keys","https://build.nvidia.com/","https://z.ai/manage-apikey/apikey-list","https://cloud.cerebras.ai/","https://dashboard.cohere.com/api-keys"};
     void StopOpera(){
         if(service!=null&&!service.HasExited)service.StandardInput.WriteLine("{\"op\":\"opera-match\",\"mode\":\"stop\",\"i\":-1}");
     }
@@ -153,10 +153,11 @@ internal sealed partial class ChatWindow {
         if(cmd=="save117"){
             if(!entered||userControl||parent113!=null||(child113!=null&&child113.userControl))return true;
             try{
-                var match=Regex.Match(value,@"\A([a-f0-9]{64}) ([\w -]{1,60}-[0-9a-f]{16}\.(docx|txt|md))\z");
+                var match=Regex.Match(value,@"\A([a-f0-9]{64}) ([\w -]{1,60}-[0-9a-f]{16}\.(docx|txt|md|png))\z");
                 if(!match.Success)throw new IOException();
                 string folder=Path.Combine(Profile,"Documents117"),file=match.Groups[2].Value;
                 string source=Path.Combine(folder,file),ext=match.Groups[3].Value;
+                if(ext=="png"&&!Regex.IsMatch(file,@"\AAstra-[a-f0-9]{16}\.png\z"))return true;
                 foreach(string p in new[]{Profile,folder,source})
                     if((File.GetAttributes(p)&FileAttributes.ReparsePoint)!=0)throw new IOException();
                 using(var input=File.OpenRead(source))
@@ -164,7 +165,7 @@ internal sealed partial class ChatWindow {
                     if(input.Length<1||input.Length>16000000||
                         BitConverter.ToString(hash.ComputeHash(input)).Replace("-","").ToLowerInvariant()!=match.Groups[1].Value)
                         throw new IOException();
-                    using(var dialog=new SaveFileDialog{Title="Сохранить документ Астры",FileName=Regex.Replace(file,@"-[0-9a-f]{16}(?=\.(docx|md|txt)$)",""),
+                    using(var dialog=new SaveFileDialog{Title=ext=="png"?"Сохранить изображение":"Сохранить документ Астры",FileName=Regex.Replace(file,@"-[0-9a-f]{16}(?=\.(docx|md|txt|png)$)",""),
                         AddExtension=true,DefaultExt=ext,Filter=ext.ToUpperInvariant()+"|*."+ext,
                         RestoreDirectory=true,OverwritePrompt=true,CheckPathExists=true}){
                         if(dialog.ShowDialog(this)!=DialogResult.OK)return true;
@@ -179,7 +180,7 @@ internal sealed partial class ChatWindow {
                             if(File.Exists(dialog.FileName))File.Replace(tmp,dialog.FileName,null);
                             else File.Move(tmp,dialog.FileName);
                         }finally{if(File.Exists(tmp))File.Delete(tmp);}
-                        Notify("appstatus","Документ сохранён.");
+                        Notify("appstatus",ext=="png"?"Изображение сохранено.":"Документ сохранён.");
                     }
                 }
             }catch{Notify("appstatus","Не удалось сохранить файл. Проверь папку и расширение документа.");}
@@ -204,6 +205,7 @@ internal sealed partial class ChatWindow {
             if(value.Length>16000000)return true;
             var req=wire.Deserialize<Dictionary<string,object>>(value);
             string op=(string)req["op"];
+            if(op=="native-button125"){NativeButton125(req);return true;}
             if(op=="browser111-revoke")return true;
             if(op=="browser111"){
                 if(!full||!entered||userControl||(child113!=null&&child113.userControl)){

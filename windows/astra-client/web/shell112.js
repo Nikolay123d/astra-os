@@ -76,6 +76,7 @@ window.Shell112=(()=>{
  }
  function open(k,live=false){
    if(!(k in tabs))return;
+   if(view==="models"&&k!=="models"){++scan;clearServices125()}
    if(view==="browser"&&k!=="browser")window.Browser112.close();
    if(view==="planner"&&k!=="planner")window.AstraPlanner.close();
    if(view==="settings"&&k!=="settings")endTest();
@@ -190,6 +191,123 @@ window.Shell112=(()=>{
  const modelState=node("small","");
  modelState.id="modelState1223";modelState.setAttribute("role","status");
  $("modelsView").querySelector(".tabs112").after(modelState);
+ const imageTab=node("button","Генерация картинок");
+ imageTab.id="imagesTab125";imageTab.type="button";
+ $("inCloud112").after(imageTab);
+ const searchKeys=node("div",""),imageKeys=node("div","");
+ searchKeys.id="searchKeys125";imageKeys.id="imageKeys125";
+ searchKeys.hidden=imageKeys.hidden=true;
+ $("slots112").before(searchKeys);$("providers112").after(imageKeys);
+ let serviceBusy=false;
+ function clearServices125(){
+   for(const area of [imageKeys,searchKeys]){
+     for(const input of area.querySelectorAll("input"))input.value="";
+     area.replaceChildren();area.hidden=true;
+   }
+ }
+ function lockServices125(){
+   for(const area of [imageKeys,searchKeys]){
+     for(const button of area.querySelectorAll("button")){
+       button.disabled=serviceBusy||button.dataset.op!=="open"&&(working||connecting);
+     }
+   }
+ }
+ async function services125(kind,seq,gesture){
+   // A programmatic tour or a voice route may show a panel. Only a local
+   // gesture can inspect configured slots or initiate a credentials request.
+   if(!gesture?.isTrusted||view!=="models")return;
+   const area=kind==="image"?imageKeys:searchKeys;
+   const legal=node("small",kind==="image"?
+     "Запрос получат подключённые сервисы по очереди до первого успешного ответа. Каждая попытка может расходовать квоту. Проверь условия и тарифы сервисов.":
+     "Поисковые запросы получают подключённые сервисы. Поиск и проверка ключа могут расходовать квоту. Проверь условия сервиса и свой тариф.");
+   const list=node("div",""),feedback=node("div","Читаю настройки…");
+   list.className="serviceList125";feedback.setAttribute("role","status");
+   area.hidden=false;area.replaceChildren(legal,feedback,list);
+   const current=()=>view==="models"&&seq===scan&&area.isConnected&&!area.hidden;
+   const cards=new Map();
+   function field(label,limit){
+     const input=node("input","");
+     input.type="password";input.autocomplete="off";input.spellcheck=false;input.maxLength=limit;
+     input.placeholder=label;input.setAttribute("aria-label",label);return input;
+   }
+   function build(slot,meta){
+     const row=node("div",""),head=node("div",""),status=node("span","");
+     row.className="serviceCard125";row.dataset.service=slot;
+     head.className="serviceHead125";
+     const title=kind==="search"?"Поиск · "+meta.name:meta.name;
+     head.append(node("strong",title),status);row.append(head);
+     const note=[kind==="image"?meta.model:"",meta.quota].filter(Boolean).join(" · ");
+     if(note)row.append(node("small",note));
+     const form=node("div",""),key=field("API-ключ · "+meta.name,1024);
+     form.className="serviceFields125";
+     const account=meta.account?field("Account ID · "+meta.name,96):null;
+     if(account)form.append(account);form.append(key);row.append(form);
+     const bar=node("div",""),result=node("div","");
+     result.className="serviceResult125";result.setAttribute("role","status");
+     bar.className="serviceActions125";
+     function operation(action,label){
+       const button=node("button",label,async event=>{
+         if(!event.isTrusted||serviceBusy||button.disabled||!current())return;
+         if(action!=="open"&&(working||connecting))return;
+         const payload={action,slot};
+         if(action==="check"){
+           payload.key=key.value.trim();payload.account=account?.value.trim()||"";
+           if(!payload.key||account&&!payload.account){
+             result.textContent=!payload.key?"Введи API-ключ.":"Введи идентификатор аккаунта.";
+             (!payload.key?key:account).focus();return;
+           }
+           if(slot==="horde_image"){
+             if(!confirm("AI Horde передаёт описание изображения компьютеру добровольца, в том числе при автоматическом переключении сервисов. Не добавляй личные данные. Разрешить такую передачу и подключить AI Horde?"))return;
+             payload.volunteerConsent=true;
+           }
+           key.value="";if(account)account.value="";
+         }
+         if(action==="remove"&&!confirm("Удалить ключ "+meta.name+" с этого компьютера?"))return;
+         serviceBusy=true;lockServices125();
+         result.textContent=action==="check"?"Проверяю ключ…":"Выполняю…";
+         try{
+           const reply=await rpc("keys125",payload);
+           if(!current())return;
+           let text=reply.message||reply.error||(reply.ok?"Готово.":"Не удалось выполнить действие.");
+           for(const secret of [payload.key,payload.account])if(secret)text=text.replaceAll(secret,"•••");
+           result.textContent=text;
+           if(!reply.ok||action==="open")return;
+           if(action==="check"&&kind==="image")result.textContent+=" Попробуй в чате «Сгенерируй картинку северного сияния над озером».";
+           if(action==="remove"){key.value="";if(account)account.value=""}
+           await refresh();
+         }catch{if(current())result.textContent="Не получила подтверждение. Проверь состояние сервиса."}
+         finally{serviceBusy=false;lockServices125()}
+       });
+       button.type="button";button.dataset.op=action;bar.append(button);return button;
+     }
+     operation("check","Проверить и подключить");
+     const openKey=operation("open","Получить ключ ↗");openKey.title=meta.url||meta.name;
+     const prefer=operation("prefer","Сделать первым"),remove=operation("remove","Удалить");
+     row.append(bar,result);
+     return {row,status,prefer,remove};
+   }
+   async function refresh(){
+     const reply=await rpc("keys125",{action:"status"});
+     if(!current())return;
+     if(!reply.providers){feedback.textContent="Не удалось прочитать состояние сервисов.";return}
+     const names=Object.keys(reply.providers).filter(s=>reply.providers[s]?.kind===kind);
+     const rank=((kind==="search"?reply.searchOrder:reply.order)||[]).filter(s=>names.includes(s)&&reply.providers[s].connected);
+     const ordered=Array.from(new Set([...rank,...names]));
+     feedback.textContent=ordered.length?"":"Для этой версии нет доступных сервисов.";
+     for(const slot of ordered){
+       const meta=reply.providers[slot],n=rank.indexOf(slot);
+       if(!cards.has(slot))cards.set(slot,build(slot,meta));
+       const {row,status,prefer,remove}=cards.get(slot);
+       row.classList.toggle("connected125",!!meta.connected&&(!meta.status||meta.status==="active"));
+       const state=({active:"Подключён",quota_exhausted:"Квота исчерпана",invalid_key:"Ключ не принят",rate_limited:"Лимит запросов",disabled:"Отключён"})[meta.status];
+       status.textContent=(state||(meta.connected?"Подключён":"Не подключён"))+(n>=0?" · №"+(n+1):"");
+       remove.hidden=!meta.connected;prefer.hidden=n<=0;
+       list.append(row);
+     }
+     lockServices125();
+   }
+   try{await refresh()}catch{if(current())feedback.textContent="Не удалось прочитать состояние сервисов."}
+ }
  function syncModels(){
   const warm=startupJobs119.has("model");
   modelState.textContent=working?"Сменить модель можно после ответа или остановки.":connecting?"Идёт подключение модели.":warm?startupJobs119.get("model")+"…":"";
@@ -199,19 +317,21 @@ window.Shell112=(()=>{
   $("connect112").disabled=working||connecting;
   $("advanced112").disabled=working||warm;
   $("advanced112").lastChild.textContent=connecting?"Показать ход подключения":"Локальный чат работает без интернета.";
+  lockServices125();
  }
- async function machines(cloud){
+ async function machines(cloud,event){
   const seq=++scan;
+  clearServices125();
   syncModels();
-  choose(["onPC112","inCloud112"],cloud?"inCloud112":"onPC112");
+  choose(["onPC112","inCloud112","imagesTab125"],cloud?"inCloud112":"onPC112");
   $("chooseLocal112").hidden=cloud;$("providers112").hidden=!cloud;
   if(cloud){
    const list=$("slots112");list.replaceChildren();
    for(const [i,n] of Object.keys(config.providers).entries()){
-    const b=node("button","Создать ключ ↗",()=>post("provider "+i)),row=node("div","");
+    const b=node("button","Создать ключ ↗",e=>{if(e.isTrusted)post("provider "+i)}),row=node("div","");
     row.append(node("strong",config.providers[n][0]),node("small",config.states[n]||"Не задан"),b);list.append(row);
    }
-   return;
+   return services125("search",seq,event);
   }
   const list=$("machines112");list.replaceChildren();
   const base=localReady&&/qwen3[-\s]*1[.,]7/i.test(config.localName);
@@ -228,7 +348,15 @@ window.Shell112=(()=>{
   if(r.error)list.append(node("p",r.error));
   syncModels();
  }
- $("onPC112").onclick=()=>machines(false);$("inCloud112").onclick=()=>machines(true);
+ $("onPC112").onclick=()=>machines(false);$("inCloud112").onclick=e=>machines(true,e);
+ imageTab.onclick=e=>{
+   if(!e.isTrusted)return;
+   const seq=++scan;
+   clearServices125();
+   choose(["onPC112","inCloud112","imagesTab125"],"imagesTab125");
+   $("chooseLocal112").hidden=$("providers112").hidden=true;
+   services125("image",seq,e);
+ };
  $("connect112").onclick=()=>$("keys").click();$("hybrid112").onclick=()=>{showModels(false);if($("modelDialog").open&&!connecting)consentView(true)};
  $("advanced112").onclick=$("findModels112").onclick=()=>showModels();
  $("gguf112").onclick=()=>{showModels(false);if($("modelDialog").open)$("pickFile").click()};

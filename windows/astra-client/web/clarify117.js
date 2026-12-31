@@ -54,7 +54,27 @@ function damagedNoun(verb,token){
    if(cut||middle)return {k:expected};
  }
 }
+// Noisy dictation can end in a real request. Never execute a recovered
+// substring directly. Confirm one bounded label on the same browser target.
+function clickSuggestion(text){
+ if(text.length>230||/[\r\n]/u.test(text))return;
+ const t=norm(text).replace(/\s+/g," ");
+ const m=t.match(/^(?:(.{1,118}?)[, ]+(?:а |и |але |і )?(?:астра[, ]+|можешь |можеш |пожалуйста |будь ласка ))?(?:ты |ти )?(?:можешь |можеш )?(?:сейчас |зараз )?(?:нажать|нажми|кликнуть|кликни|натисни|натиснути) (.+)$/u);
+ if(!m||/(?:^|[ ,])(?:не|нет|ні|без|отмена|скасуй|как|як|почему|чому|нельзя|расскажи|объясни|сказал\w*|говорит|нажми|кликни|открой|натисни)(?:[ ,]|$)/u.test(m[1]||""))return;
+ if(/(?:парол|покуп|куки|cookie|оплат|подтвер|прими|принять|прийня|удали|отправ|зарегистр|перевед|скачай|соглас|подпис|войти|купить|разреш|доступ|введи|платіж|видали|секрет|[0-9]{5,})/u.test(t))return;
+ let label=m[2].replace(/^(?:(?:э[-э]*|эм|ну|пожалуйста|будь ласка)[ ,]+)+/u,"")
+   .replace(/^(?:(?:на |по )?(?:кнопку|кнопке|ссылку|посилання) (?:с названием |с текстом |с надписью )?|на )/u,"")
+   .replace(/[, ]+(?:на |по )?(?:кнопку|кнопке|ссылку|посилання)$/u,"")
+   .replace(/[, ]+на (?:сайте |странице |сторінці )?(?:кинопоиске|кінопошуку|ютубе|youtube|экране|странице|сторінці)$/u,"")
+   .replace(/^[«"“]|[»"”]$/gu,"").trim();
+ if(!m[1]&&!/^(?:(?:ты |ти )?(?:можешь |можеш )?(?:сейчас |зараз )?(?:нажать|кликнуть|натиснути)|(?:нажми|кликни|натисни) (?:э[-э]* |эм ))/u.test(t)&&!/(?:на |по )?кнопк[уе]$/u.test(t)&&!/(?:на кинопоиске|на ютубе|на youtube)$/u.test(t))return;
+ if(!/^[\p{L}0-9][\p{L}0-9 '\u2019-]{0,62}$/u.test(label)||label.split(" ").length>8||
+    /(?:^| )(?:нажми|кликни|открой|найди|натисни|браузере|опере|хроме|приложении|окне|кнопку|не|нет|эту|ту|туда|там|это|потом|затем|да|и зат[еэ]м)(?: |$)/u.test(label))return;
+ return "Нажми кнопку «"+label+"»";
+}
 function suggest(text,last="",ready=false){
+ const repaired=clickSuggestion(text);
+ if(repaired)return repaired;
  const q=norm(text);
  if(!q||q.length>96||/[^a-zа-яіїєґ ,]/u.test(q))return;
  if(/^(?:про|прог|прогн|пого|погод|пагод)$/u.test(q)){
@@ -117,7 +137,7 @@ function make(clock){
  return {clear(){pending=null},check(q,scope,last,ready){
    const old=pending;pending=null;
    if(old&&no.test(norm(q)))return {cancel:true};
-   if(old&&yes.test(norm(q)))return old.scope===scope&&clock()<old.until?{text:old.command}:{cancel:true};
+   if(old&&yes.test(norm(q)))return !/[?？]/u.test(q)&&old.scope===scope&&clock()<old.until?{text:old.command}:{cancel:true};
    const command=suggest(q,last,ready);
    if(command===undefined)return {text:q};
    if(!command)return {repeat:true};
@@ -135,7 +155,7 @@ function resolve(t){
  const x=state.check(t,[sid,target111,full,$("resume").hidden,epoch111].join("|"),last,!!window.AstraIntent?.parse(t)?.steps);
  clearTimeout(timer);bar?.remove();bar=null;
  if(x.text)return x.text;
- const line=x.ask?"Вы имели в виду «"+x.ask+"»? Скажите «да» или «нет».":x.repeat?"Фраза оборвалась. Повторите вопрос целиком.":"Действие отменено.";
+ const line=x.ask?.startsWith("Нажми кнопку «")?"Нажать "+x.ask.slice("Нажми кнопку ".length)+" в "+({webview:"браузере Астры",opera:"Opera",chrome:"Chrome"}[target111]||"выбранном браузере")+"? Скажите «да» или «нет».":x.ask?"Вы имели в виду «"+x.ask+"»? Скажите «да» или «нет».":x.repeat?"Фраза оборвалась. Повторите вопрос целиком.":"Действие отменено.";
  if(talking)silent();
  notice(line);
  if(x.ask){

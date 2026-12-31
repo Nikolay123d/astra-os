@@ -160,12 +160,15 @@ class Manifest:
               cache_miss=self.misses,search=self.search,export=self.export)
         meta.update(toolStatus=self.tools(),sourceManifest=dict(version=3,id=self.id,checkedAt=self.checked,
                    cache_hit=bool(self.hits),cache_hits=self.hits,cache_miss=self.misses,
+                   search=self.search,search_attempted=bool(self.providers),
                    mode=self.mode,reason=self.reason,search_used=bool(self.records),providers=self.providers,review=self.review,count=len(entries),no_sources=not self.records,
                    entries=entries,sections=self.links))
 
 def clean_body(text):
     # All bibliography labels and status markers come from the tool layer.
-    text=re.sub(r"(?im)^[ \t]*(?:#{1,6}[ \t]*|\*\*)?(?:\d+[.)]\s*)?(?:источники|джерела|ссылки|sources|references)"
+    text=re.sub(r"(?im)^[ \t]*(?:#{1,6}[ \t]*|\*\*)?(?:\d+[.)]\s*)?(?:источники|джерела|ссылки|sources|references|"
+                  r"диагностика поиска|діагностика пошуку|search diagnostics|карта источников|мапа джерел|source map|"
+                  r"манифест источников|маніфест джерел|source manifest|лог генерации|журнал генерації|generation log)"
                   r"(?:\s+(?:и|та|&|and)\s+(?:проверка|верификация|статус|проверки|перевірка|verification|ссылки))?"
                   r"[ \t]*(?:\([^\n)]{1,55}\))?[:* \t]*$(?s:.*?)(?=^#{1,6}[ \t]+|\Z)","",text).strip()
     text=re.sub(r"(?i)\bстатeless\b","stateless",text)
@@ -468,7 +471,9 @@ _UNIT = {
     "mb": r"mb|мб|мегабайт\w*|megabytes?",
     "usd": r"usd|доллар\w*|долар\w*|dollars?",
     "eur": r"евро|євро|eur|euros?",
-    "kw": r"kw|квт", "mw":r"mw|мвт", "gw":r"gw|гвт",
+    "kw":r"(?:kw|квт|kilowatts?|к[іи]ловатт?(?:а|ов|ів)?)(?![⋅·-]?(?:h|ч|год)\b)",
+    "mw":r"(?:mw|мвт|megawatts?|мегаватт?(?:а|ов|ів)?)(?![⋅·-]?(?:h|ч|год)\b)",
+    "gw":r"(?:gw|гвт|gigawatts?|г[іи]гаватт?(?:а|ов|ів)?)(?![⋅·-]?(?:h|ч|год)\b)",
     "kwh":r"kwh|квт[⋅·-]?ч|квт[⋅·-]?год",
     "w":r"ватт\w*|ват(?:и|ів)?|w|вт",
     "tps":r"(?:tokens?|токен\w*)\s*(?:/|в |за |per )\s*(?:с|секунд\w*|s|sec(?:ond)?s?)",

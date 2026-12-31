@@ -38,7 +38,8 @@ class Routing(unittest.TestCase):
         self.assertEqual(rows[1]["url"],"https://api.openalex.org/works/W321")
         self.assertEqual(rows[1]["excerpt"],self.abstract)
         self.assertEqual([e["reason"] for e in trace[:2]],["rate_limit","timeout"])
-        self.assertEqual(trace[-1]["provider"],"openalex_record")
+        self.assertEqual([e["provider"] for e in trace[-2:]],["openalex_record","crossref"])
+        self.assertEqual(trace[-1]["http_status"],403)
     def test_lost_record(self):
         for changed in [dict(is_retracted=True),dict(title="Other"),dict(id="https://openalex.org/W999"),dict(abstract_inverted_index={})]:
             self.assertFalse(self.search(dict(self.row,**changed))[0])

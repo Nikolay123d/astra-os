@@ -196,9 +196,11 @@ globalThis.astraWake=(()=>{
    if(!r.phrase||r.phrase==="стоп"||!active||blocked()||talking||listening!=="talk")return r;
    if(one)void finishManual(one);
    // Typed and spoken commands share the same clarification and permissions path.
-   if(r.phrase&&(working||connecting)&&!window.Clarify117?.info(r.phrase)&&(window.Aurora113?.route(r.phrase)||routeBrowser111(r.phrase)))return;
    if(working||connecting||$("modelDialog").open){
-     if(!local(r.phrase))notice("Сначала завершу ответ. Чтобы прервать его, скажи «Астра, стоп».");
+     const cmd=window.Clarify117?window.Clarify117.resolve(r.phrase):r.phrase;
+     if(!cmd)return;
+     if(!window.Clarify117?.info(cmd)&&(window.Aurora113?.route(cmd)||local(cmd)))return;
+     notice("Сначала завершу ответ. Чтобы прервать его, скажи «Астра, стоп».");
      return;
    }
    const draft=$("draft").value;

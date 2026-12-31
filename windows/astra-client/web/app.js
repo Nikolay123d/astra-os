@@ -10,7 +10,7 @@ function rpc(op,data={},onDelta){
  const i=++number;
  return new Promise(res=>{
   const progress=op==="chat"?turn122(data.text,i):null;
-  const timeout=op==="browser111"?38000:op==="test"?22000:op==="reminders-due"?10000:op==="chat"?600000:125000;
+  const timeout=op==="native-button125"?8500:op==="browser111"?38000:op==="test"?22000:op==="reminders-due"?10000:op==="chat"?600000:125000;
   let alarm;
   const renew=()=>{
    clearTimeout(alarm);
@@ -243,7 +243,7 @@ function keep(){
 function select(p){
  keep();selected=p;$("provider").value=p;
  $("key").value=values[p]?.key||"";
- txt("tip",({groq:"Groq · Free Plan. Войдите и нажмите Create API Key.",gemini:"Google AI Studio · создайте ключ в проекте Free tier без биллинга.",openrouter:"OpenRouter · создайте ключ в разделе Keys. Астра запрашивает только модели :free.",nvidia:"NVIDIA Build · выберите модель и Generate API Key. Проверьте доступность бесплатной квоты."})[p]);
+ txt("tip",({groq:"Groq · Free Plan. Войдите и нажмите Create API Key.",gemini:"Google AI Studio · создайте ключ в проекте Free tier без биллинга.",openrouter:"OpenRouter · создайте ключ в разделе Keys. Астра запрашивает только модели :free.",nvidia:"NVIDIA Build · выберите модель и Generate API Key. Проверьте доступность бесплатной квоты.",zai:"Z.AI · Standard API Key. GLM-4.7-Flash. Проверьте актуальные условия модели.",cerebras:"Пробный баланс после проверки способа оплаты. Проверьте срок, тариф и автопополнение. Платный ключ расходует баланс.",cohere:"Пробный ключ для тестирования. Проверьте лимиты в кабинете. Платный ключ расходует баланс."})[p]);
  for(const b of $("signups").children)b.setAttribute("aria-current",String(b.dataset.slot===p));
  txt("model",config.providers[p][1]);paint();
 }
@@ -540,6 +540,7 @@ function browserState111(state,line){
  }
 }
 function routeBrowser111(text){
+ if(window.AstraIntent?.nativeButton&&routeWindow125(text))return true;
  const route=window.AstraIntent?.parse(text);
  if(!route)return false;
  if(route.state==="CANCELLED"){
@@ -626,6 +627,27 @@ function routeBrowser111(text){
  })();
  return true;
 }
+function routeWindow125(text){
+ const cmd=window.AstraIntent?.nativeButton?.(text);
+ if(!cmd)return false;
+ const inform=line=>{notice(line);if(!working&&!talking&&listening==="talk")say(line)};
+ if(!cmd.nativeLabel){inform(cmd.message);return true}
+ if(!active||!full||!$("resume").hidden){inform("Для управления окном нужны разрешение на управление ПК и выход из ручного входа.");return true}
+ if(browserBusy111||working){inform("Дождись завершения текущего действия.");return true}
+ const label=cmd.nativeLabel;
+ const signature="window:"+label.toLowerCase();
+ if(last111===signature&&performance.now()-lastTime111<1200){inform("Повторную команду пропустила.");return true}
+ last111=signature;lastTime111=performance.now();
+ const token=++epoch111;
+ browserBusy111=true;
+ notice("Проверяю кнопку в активном окне…");
+ rpc("native-button125",{label,text:"Нажми кнопку "+label}).then(result=>{
+   if(token!==epoch111)return;
+   browserBusy111=false;
+   inform(result.message||result.error||"Не удалось подтвердить действие в окне.");
+ },()=>{if(token===epoch111){browserBusy111=false;inform("Нет ответа от активного окна.")}});
+ return true;
+}
 function local(text,skill=""){
  if(!skill&&(window.AstraNative?.route(text)||routeBrowser111(text)))return true;
  const p=text.toLowerCase().replace(/^астра[, ]+/,"").replace(/[.!?]+$/,"");
@@ -704,11 +726,11 @@ $("stop").onclick=()=>{if(browserBusy111){routeBrowser111("Стоп");if(!workin
 $("draft").onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();$("send").requestSubmit()}};
 $("send").onsubmit=async e=>{
  e.preventDefault();let text=$("draft").value.trim();if(!text||!active||!$("gate").hidden||$("profileDialog").open)return;
- const recovery=window.Aurora113?.takeRecovery1221?.($("send"),text);
+ const recovery=window.Aurora113?.takeRecovery1221?.($("send"),text)||window.Resources125?.take($("send"),text);
  const language=window.Aurora113?.language1221?.(text)||"ru";
  if(text.length>32000&&Array.from(text).length>32000){notice("Раздели запрос на части до 32 000 символов. Текст сохранён в поле ввода.");return}
  if(!recovery&&globalThis.AstraTour?.handle(text)){$("draft").value="";return}
- if(!recovery&&!working&&!connecting&&!browserBusy111)text=Clarify117.resolve(text);
+ if(!recovery)text=Clarify117.resolve(text);
  if(!text){$("draft").value="";return}
  if(!recovery&&window.AstraNative?.closeRoute?.(text)){$("draft").value="";return}
  const information=!!recovery||Clarify117.info(text);
@@ -721,7 +743,7 @@ $("send").onsubmit=async e=>{
  working=true;stopping=false;deferredMood="";silent();work(true);
  $("submit").hidden=true;$("stop").hidden=false;$("active").disabled=true;
  window.Shell112?.syncModels?.();
- $("empty")?.remove();message({role:"user",text});
+ $("empty")?.remove();if(!recovery?.resourceResume)message({role:"user",text});
  const area=$("messages");
  let live=null,partial=null;
  const r=await rpc("chat",{text,sid,online:window.astraInternetAllowed?.()===true,...recovery},(delta,restart,deferSpeech)=>{

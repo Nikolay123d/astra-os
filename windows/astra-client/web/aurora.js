@@ -236,22 +236,27 @@ window.Aurora113=(()=>{
    const status=m.toolStatus||{},record=m.sourceManifest;
    const fallback=record?.mode==="search_unavailable_llm_fallback";
    const cached=isCached1222(m);
-   const searchState=fallback?"unavailable":cached&&["verified","fetched","unused",undefined].includes(status.search)?"cached":status.search;
+   // Zero usable results can follow real requests. Only an explicit skip
+   // confirms that no search was attempted.
+   const skipped=status.search==="skipped"||record?.search==="skipped";
+   const searchState=skipped?"skipped":fallback?"unavailable":cached&&["verified","fetched","unused",undefined].includes(status.search)?"cached":status.search;
    const panel=node("div","");panel.className="toolInfo120";let count=0;
    const add=(line,style)=>{const entry=node("span",line);entry.className=style;panel.append(entry);count++};
    const search={
     verified:record?.version>=3?t("Поиск выполнен","Пошук виконано","Search completed"):t("Поиск · проверено","Пошук · перевірено","Search · verified"),
     fetched:t("Поиск · страницы получены","Пошук · сторінки отримано","Search · pages fetched"),
     disabled:t("Поиск отключён","Пошук вимкнено","Search disabled"),
+    skipped:t("Поиск не запускался","Пошук не запускався","Search not started"),
     unavailable:fallback?t("Поиск недоступен · Ответ модели без проверки по источникам","Пошук недоступний · Відповідь моделі без перевірки за джерелами","Search unavailable · Model answer not verified against sources"):
       t("Поиск недоступен · Не удалось подтвердить по источникам","Пошук недоступний · Не вдалося підтвердити за джерелами","Search unavailable · Could not verify against sources"),
     cached:t("Из кэша · Без повторной проверки","Із кешу · Без повторної перевірки","From cache · Not checked again"),
     unverified:t("Поиск · без подтверждения","Пошук · без підтвердження","Search · unverified"),
     unused:t("Поиск не использовался","Пошук не використовувався","Search not used")};
    const output={saved:t("Файл сохранён","Файл збережено","File saved"),unavailable:t("Экспорт недоступен","Експорт недоступний","Export unavailable"),
+    not_created:t("Файл не создан","Файл не створено","File not created"),
     partial:t("Частичный экспорт","Частковий експорт","Partial export"),unused:t("Экспорт не запрашивался","Експорт не запитувався","Export not requested")};
    const {done,planned}=m.document||m;
-   const rejected=m.noSpeech||m.failedDocument||fallback||["unavailable","disabled","unverified"].includes(searchState)||status.export==="unavailable";
+   const rejected=m.noSpeech||m.failedDocument||fallback||["unavailable","disabled","unverified","skipped"].includes(searchState)||["unavailable","not_created"].includes(status.export);
    if(Number.isSafeInteger(done)&&Number.isSafeInteger(planned)&&planned>0&&done>=0&&done<=planned&&(done>0||!rejected))
      add(t("Выполнено","Виконано","Completed")+" · "+done+"/"+planned,done===planned?"verified120":"uncertain120");
    if(Object.hasOwn(search,searchState)){
@@ -296,6 +301,7 @@ window.Aurora113=(()=>{
      const level=present(p.level)?" · "+t("Уровень","Рівень","Level")+" "+p.level:"";
      group.append(node("strong",title+level));
      if(present(p.request_url))group.append(node("code",p.request_url));
+     if(p.method==="POST"&&present(p.public_query))group.append(node("small","POST · "+p.public_query));
      result(group,p);
      if(p.rejected&&typeof p.rejected==="object"&&!Array.isArray(p.rejected)){
        const reasons=Object.entries(p.rejected).filter(([,n])=>Number.isSafeInteger(n)&&n>=0).map(([k,n])=>k+" × "+n);
@@ -434,14 +440,14 @@ window.Aurora113=(()=>{
      if(valid(info.done,info.planned))completed=[info.done,info.planned];
      if(valid(msg.part,msg.parts)&&msg.part>0)part=msg.part+"/"+msg.parts;
      const n=completed?completed.join("/"):"";
-     const label=kind==="photo"?t("Поиск фотографий","Пошук фотографій","Photo search"):
+     const label=phase==="image125"?t("Генерация изображения","Створення зображення","Image generation"):kind==="photo"?t("Поиск фотографий","Пошук фотографій","Photo search"):
        kind==="both"?t("Генерация документа и фото","Створення документа й фото","Document and photo generation"):
        t("Генерация документа","Створення документа","Document generation");
      set(title,label);el.setAttribute("aria-label",label);el.dataset.kind=kind;
      paper.hidden=kind==="photo";photo.hidden=kind==="document";
      count.hidden=!completed;set(count,n);progress.hidden=!completed;
      if(completed){progress.max=completed[1];progress.value=completed[0];progress.setAttribute("aria-label",label)}
-     const current=phase==="photos"||phase==="photo"||(phase==="sources"&&kind==="photo")?
+     const current=phase==="image125"?(t("Создаю изображение","Створюю зображення","Generating image")+(msg.generator?" · "+msg.generator:"")):phase==="photos"||phase==="photo"||(phase==="sources"&&kind==="photo")?
        t("Ищу фотографии…","Шукаю фотографії…","Looking for photos…"):stage122(lang,phase);
      const action=hint|| (pending?(paused?t("Возобновляю…","Відновлюю…","Resuming…"):t("Запрашиваю паузу…","Запитую паузу…","Requesting a pause…")):
        paused?t("На паузе","Призупинено","Paused"):current+(part?" · "+part:""));
@@ -566,6 +572,23 @@ window.Aurora113=(()=>{
     const label=t("Следующая глава","Наступний розділ",current?"Write the next chapter":"Next chapter");
     tools.append(node("button",label,e=>submitDocument(e,current?label:t("Продолжи следующую главу","Напиши наступний розділ","Write the next chapter"))));
   }
+  if(m.generated125){
+    const file=m.generated125;
+    const img=node("img",""),card=node("button","",e=>{
+      if(e.isTrusted)post("save117 "+file.sha256+" "+file.name);
+    });
+    img.alt=t("Созданное изображение","Створене зображення","Generated image");
+    card.type="button";card.style.cssText="max-width:100%;display:grid;gap:8px;margin:12px 0";
+    img.style.cssText="max-width:100%;max-height:48vh;object-fit:contain;border-radius:12px";
+    const line=node("span",t("Загружаю изображение…","Завантажую зображення…","Loading image…"));
+    card.append(img,line);el.append(card);
+    rpc("generated-preview125",{name:file.name,sha256:file.sha256}).then(reply=>{
+      if(!reply.jpg){img.hidden=true;line.textContent=t("Файл недоступен","Файл недоступний","File unavailable");card.disabled=true;return}
+      img.src="data:image/jpeg;base64,"+reply.jpg;
+      line.textContent=t("Сохранить PNG","Зберегти PNG","Save PNG")+" · "+file.width+" × "+file.height;
+    });
+    if(m.providerFallback?.length)el.append(node("small",t("Не ответили","Не відповіли","Unavailable")+" · "+m.providerFallback.join(", ")));
+  }
   if(m.pictures?.length){
     const row=node("div","");row.className="images117";
     for(const pic of m.pictures){
@@ -658,7 +681,8 @@ window.Aurora113=(()=>{
     catch{notice(t("Разреши копирование или выдели текст.","Дозволь копіювання або виділи текст.","Allow copying or select the text."))}
   }));
   if(!m.noSpeech&&(!m.failedDocument||m.file)&&visible.trim())tools.append(node("button",t("Озвучить","Озвучити","Read aloud"),()=>talking?silent():say(visible,true)));
-  if(user)tools.append(node("button",t("Повторить","Повторити","Retry"),()=>{
+  if(m.resourceRequest||m.resourceManifest)window.Resources125?.render(el,m,t);
+  if(user&&!m.resourceRequest?.active)tools.append(node("button",t("Повторить","Повторити","Retry"),()=>{
    if(working||connecting)return;
    const field=$("draft"),before=field.value;
    try{field.value=user;$("send").requestSubmit()}finally{if(before)field.value=before}

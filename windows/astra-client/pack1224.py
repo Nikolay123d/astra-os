@@ -28,7 +28,7 @@ sources=C/"out/win110/src"
 music=C/"out/win113/music.wav"
 prior=C/"out/win1223/release"
 cs="AstraDesk.cs ChatWindow.cs DesktopShot.cs Programs.cs VisualActions.cs WindowControl.cs".split()
-py=("client.py research113.py planner112.py local_engine.py skills_core.py voice.py browser111.py "
+py=("client.py resourceflow125.py resources125.py searchproviders125.py services125.py imageproviders125.py research113.py planner112.py local_engine.py skills_core.py voice.py browser111.py "
     "weights.py preferences.py memory_store.py listener.py asr114.py giga114.py voice_setup116.py images117.py documents117.py works117.py videos119.py editorial120.py review1222.py chatsearch1223.py").split()
 common="astra_memory capabilities expert_api knowledge local_qwen provider_health quota_ledger research state_map".split()
 # No source, configuration, executable output, model prompts or web file is ever written through a link.
@@ -116,7 +116,7 @@ def stage_files():
         # Do not let a stray backup in web/ become a public asset.
         for src in (C/"web").iterdir():
             if src.is_file() and src.suffix in (".html",".js",".css",".png"):
-                require(safe(src).is_file() and "web/"+src.name in rows["core"],"Review new public resource: "+src.name)
+                require(safe(src).is_file() and ("web/"+src.name in rows["core"] or src.name=="resources125.js"),"Review new public resource: "+src.name)
         for name,(expected,_) in rows["core"].items():
             if name in owned or name.startswith("web/"):continue
             dependency(z,name,expected,version==PRIOR)
@@ -149,7 +149,7 @@ def stage_files():
     refs+=[str(stage/("Microsoft.Web.WebView2."+x)) for x in ("Core","WinForms")]
     subprocess.run([D/"csc.exe","/nologo","/optimize+","/codepage:65001","/platform:x64","/target:winexe",
                     "/win32icon:Astra.ico","/out:"+str(private(stage/"AstraOS.exe")),
-                    *["/r:"+n+".dll" for n in refs],"Client.cs","BrowserCommands.cs","Remote113.cs",
+                    *["/r:"+n+".dll" for n in refs],"Client.cs","BrowserCommands.cs","Remote113.cs","NativeButton125.cs",
                     *[sources/n for n in cs]],check=True)
     subprocess.run([stage/"runtime/python.exe","-B","-I","-X","utf8","-c",
                     "import client, voice, listener, browser111, asr114, giga114, planner112, voice_setup116, images117, documents117, works117, editorial120, review1222, chatsearch1223; assert callable(editorial120.evidence_issue); assert callable(asr114.Manager.install_default); "
@@ -211,7 +211,7 @@ def indexed_rows(core,z,rows):
             require(hashlib.sha256(raw).hexdigest().upper()==val,"File changed while packaging: "+n)
             data=zlib.compress(raw,3,wbits=-15)
             records.append(Entry(n,val,size,len(data),8,zlib.crc32(raw),0,data))
-    must_have=set(rows["core"])|set(py)|set(VAD)|{"web/clarify117.js",PROMPTS}
+    must_have=set(rows["core"])|set(py)|set(VAD)|{"web/clarify117.js","web/resources125.js",PROMPTS}
     require(sha(stage/PROMPTS)==PROMPT_SHA,"Wrong voice reply resource")
     require(must_have<={r.name for r in records},"Missing runtime or client component")
     for n in ("images117.py","documents117.py","works117.py","editorial120.py","review1222.py","chatsearch1223.py","web/clarify117.js","voice_setup116.py"):

@@ -138,6 +138,51 @@ body:has(#chat[data-view=browser]) #portrait112{visibility:visible}
 #advanced112 svg,#detail112 svg,#chooseLocal112 button svg,#sample112 svg,#micInfo svg,#add112 svg{margin-right:12px}
 #slots112{overflow:auto}
 #slots112>div{min-height:70px;margin:8px 0}#slots112 small{margin-left:auto}
+#chat #modelsView>.tabs112{width:100%;min-height:45px;flex:none}
+#chat #modelsView>.tabs112 button{min-width:0;font-size:clamp(13px,1.22vw,18px);white-space:normal;line-height:1.15;padding:8px 4px;overflow-wrap:anywhere}
+#chat #modelsView #imagesTab125{flex:1.35}
+#chat #modelsView :is(#providers112,#imageKeys125){flex:1;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:2px 6px 6px 2px}
+#chat #providers112>*{flex:none}
+#chat #providers112 p{font-size:15px;line-height:1.4}
+#chat #slots112{overflow:visible}
+#chat #slots112>div{min-height:52px;padding:8px 12px;gap:8px;flex-wrap:wrap;font-size:16px;overflow-wrap:anywhere}
+#chat #slots112 button{padding:7px 10px;font-size:14px}
+#chat :is(#imageKeys125,#searchKeys125){font-size:15px;line-height:1.4;overflow-wrap:anywhere}
+#chat :is(#imageKeys125,#searchKeys125) small{display:block;color:#c6dbee;font-size:13px}
+.serviceList125{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin-top:8px}
+.serviceCard125{min-width:0;padding:13px;display:grid;gap:8px;border-radius:18px;border:1px solid #6c8ba1;background:var(--glass112);box-shadow:var(--outline112)}
+.serviceHead125,.serviceActions125,.serviceFields125{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.serviceHead125{justify-content:space-between}
+.serviceHead125 strong{font-size:17px}
+.serviceHead125 span{font-size:13px;color:#c8deed}
+.connected125 .serviceHead125 span{color:var(--cyan)}
+.connected125{border-color:#47f4ec99}
+#chat #messages .resourceTrail125{margin:8px 0;color:#afcedd;font-size:13px;overflow-wrap:anywhere;white-space:normal}
+#chat #messages .resourceTrail125 summary{cursor:pointer;color:#76e3da;white-space:pre-line}
+#chat #messages .resourceCard125{display:grid;grid-template-columns:minmax(0,1fr);gap:9px;padding:12px 14px;margin:12px 0;max-width:100%;box-sizing:border-box;font-size:14px;line-height:1.45;white-space:normal;overflow-wrap:anywhere;border-radius:16px;border:1px solid #45d6cb80;background:linear-gradient(125deg,#0d394d9c,#0a1e35d4);color:#c6dfee}
+#chat #messages .resourceCard125 strong{display:block;color:#a8fff5;font-size:15px}
+#chat #messages .resourceCard125 [hidden]{display:none!important}
+#chat #messages .resourceCard125 :is(button,input){font-size:14px}
+#chat #messages .resourceCard125 button{min-height:31px;height:auto;max-width:100%;border:1px solid #4e829c;background:#0b2947cc;color:#d4eeee;padding:6px 10px;overflow-wrap:anywhere;white-space:normal;line-height:1.3;border-radius:10px}
+#chat #messages .resourceCard125 button:is([data-action=choose],[data-action=check]){background:#12545e;border-color:#59e8da;color:#d9fffa}
+#chat #messages .resourceCard125 button:is(:hover:enabled,:focus-visible){border-color:#7cffe9;color:white}
+#chat #messages .resourceCard125 button:disabled{opacity:.6}
+#chat #messages .resourceCard125 :is(.resourceLinks125,.resourceSlot125>div:first-child){display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#chat #messages .resourceSlot125{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;font-size:13px;padding:9px 0;border-bottom:1px solid #5ec0dc4a}
+#chat #messages .resourceSlot125>div:first-child{justify-content:space-between}
+#chat #messages .resourceSlot125 label{display:flex;gap:8px;align-items:center;cursor:pointer;font-size:15px;color:#e3fbff}
+#chat #messages .resourceSlot125 input[type=checkbox]{width:17px;height:17px;accent-color:#64e8dd}
+#chat #messages .resourceSlot125 button{font-size:13px;background:transparent}
+#chat #messages .resourceCard125 [role=status]{color:#ffdc95}
+#chat #messages .resourceCard125 [role=status]:empty{display:none}
+#chat #messages .resourceCard125 :is(button[data-action=check],div>strong:not(:first-child)){margin-top:9px}
+#chat .serviceFields125 input{width:100%;box-sizing:border-box;min-width:0;flex:1 1 175px;min-height:36px;font-size:14px;padding:7px 10px;border-radius:11px}
+#chat .serviceActions125 button{font-size:14px;border:1px solid #668cac;padding:7px 10px;border-radius:11px;max-width:100%;white-space:normal}
+#chat .serviceActions125 button[data-op=check]{border-color:#64e8dd;color:#bbfff8;background:#084150}
+#chat .serviceActions125 button[data-op=remove]{color:#ffb5bc}
+#chat .serviceActions125 button:hover:enabled{border-color:var(--cyan)}
+.serviceResult125:empty{display:none}
+.serviceResult125{font-size:14px;color:#cce9f7}
 #memoryView{padding-top:42px;gap:28px}
 #memoryView .between{font-size:21px;padding:0 12px}
 #memoryView h1{font-size:clamp(26px,2.7vw,35px)}
