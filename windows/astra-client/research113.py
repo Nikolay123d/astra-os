@@ -436,7 +436,7 @@ def _mw_results(raw):
     if not isinstance(rows,list):raise ValueError("Invalid response")
     return [_SearchHit(x.get("url"),x.get("title")) if isinstance(x,dict) else None for x in rows]
 
-def _discover_pages(links,subject,seen,limit=3):
+def _discover_pages(links,subject,seen,limit=3,*,context=None):
     """Rank readable paths before opening pages. A URL is never proof."""
     from collections import Counter
     rejects=Counter()
@@ -452,6 +452,9 @@ def _discover_pages(links,subject,seen,limit=3):
             rejects["duplicate"]+=1
             continue
         used.add(url)
+        if _repository_noise(context or subject,url):
+            rejects["unrelated_repository"]+=1
+            continue
         known=bool(_article(url))
         score=len(keys&_terms(re.sub(r"[-_/]+"," ",urlsplit(url).path)))
         title_score=len(keys&_terms(getattr(link,"hint","")))
@@ -464,11 +467,15 @@ def _discover_pages(links,subject,seen,limit=3):
                 rejects["no_topic_match"]+=1
                 continue
             url=_DiscoveryPage(url)
-        ranked.append((int(known)*4+score+title_score,url))
+        bonus=0
+        if context:
+            if _domain(url) not in {_domain(u) for u in seen}:bonus+=9
+            bonus+=2*len(set(_anchors(context)) & set(_anchors(getattr(link,"hint",""))))
+        ranked.append((bonus+int(known)*4+score+title_score,url))
     pages=[]
     hosts=set()
     for _,url in sorted(ranked,key=lambda pair:-pair[0]):
-        host=urlsplit(url).hostname
+        host=_domain(url) if context else urlsplit(url).hostname
         if host in hosts:rejects["duplicate_host"]+=1
         elif len(pages)==limit:rejects["read_budget"]+=1
         else:
@@ -481,6 +488,7 @@ class _DocumentQuery(str):
     def __new__(cls,query,original):
         obj=super().__new__(cls,query)
         obj.cache_id=hashlib.sha256(original.encode()).hexdigest()
+        obj.identifiers=tuple(dict.fromkeys(re.findall(r"\b[A-Z][A-Z0-9]{2,8}\b",str(obj))))[:2]
         return obj
 
 def document_query(subject):
@@ -488,6 +496,151 @@ def document_query(subject):
     topic=re.split(r"[\n;]|(?:^|\s)[1-9][.)]\s",full,maxsplit=1)[0].strip()
     if len(topic)>165:topic=topic[:166].rsplit(" ",1)[0][:165].strip(" ,;:")
     return _DocumentQuery(topic,full)
+
+def _domain(url):
+    """Conservative publisher buckets, including language editions and news subdomains."""
+    host=(urlsplit(url).hostname or "").lower().rstrip(".")
+    labels=host.split(".")
+    n=3 if len(labels)>2 and len(labels[-1])==2 and labels[-2] in {
+        "ac","co","com","go","gov","net","org","edu","gob","sch","or"} else 2
+    return ".".join(labels[-n:])
+
+def _repository_noise(subject,url):
+    # A repository may be useful for software documentation but a mention
+    # of an acronym in a README is not evidence about an industry or event.
+    host=_domain(url)
+    if host not in {"github.com","gitlab.com","bitbucket.org","github.io","sourceforge.net"}:return False
+    return not re.search(r"(?i)\b(?:github|gitlab|bitbucket|repo(?:sitor(?:y|ies))?|sdk|cli|software|library|"
+                         r"open[ -]?source|source code|python|javascript|пакет\w*|код[ау]?|репозитори\w*|"
+                         r"библиотек\w*|бібліотек\w*|программир\w*|програмув\w*)\b",subject)
+
+_GENERIC=re.compile(r"(?i)^(?:систем\w*|анал[иі]з\w*|технологи\w*|технологі\w*|развити\w*|дослідженн\w*|"
+                    r"сравнени\w*|обзор\w*|перспектив\w*|применени\w*|отрасл\w*|году|года|році|"
+                    r"данн\w*|или|для|что|как|это|про|при|между|над|обзор|источник\w*|"
+                    r"system[s]?|analysis|overview|technolog(?:y|ies)|development|the|and|for|use|"
+                    r"application[s]?|into|with|from|data|using|how|what|study|report|versus|review)$")
+
+def _anchors(text):
+    """Longer lexical stems than the high-recall four-letter discovery terms."""
+    terms=[]
+    for token in re.findall(r"[a-zа-яёіїєґ]{3,}",text.lower().replace("ё","е")):
+        if _GENERIC.fullmatch(token):continue
+        if token.isascii():
+            if token.endswith("ies") and len(token)>5:token=token[:-3]+"y"
+            elif token.endswith("s") and len(token)>4 and not token.endswith("ss"):token=token[:-1]
+            token=token[:8]
+        else:
+            token=re.sub(r"(?:ыми|ими|ого|ому|ами|ями|ии|ий|ая|ые|ие|ов|ей|ях|ах|ую|ой|ом|ам|ям|[аыяиіеуыь])$","",token)
+            # A productive compound prefix is not a match in its own right.
+            token=token[:11 if re.match(r"(?:электро|електро|гидро|гідро|энерго|енерго|авто|тепло|радио|микро|мікро)",token) else 7]
+        if len(token)>=3 and token not in terms:terms.append(token)
+    return terms
+
+def _nucleus(subject):
+    """The object and its application, before comparison lists and writing instructions."""
+    first=re.split(r"[:;!?]|\s+[—–-]\s+|\s+(?:в|у|in)\s+20\d\d\b",subject,maxsplit=1,flags=re.I)[0].strip()
+    first=re.sub(r"(?i)^(?:анализ|обзор|исследование|дослідження|порівняння|overview of|analysis of)\s+","",first)
+    # A second object is useful as a refinement, not as the only search phrase.
+    a=re.split(r"\s+(?:и|та|і|and|vs\.?|versus)\s+|[,()]|\s+/\s+",first,maxsplit=1,flags=re.I)[0]
+    if len(_anchors(a))>=2:first=a
+    first=" ".join(first.split()[:9]).strip(" ,«»")
+    return first if _public(first) and _terms(first) and not no_search(first) else str(subject)
+
+def _opposite_scope(subject,title):
+    """Keep off-grid, non-invasive etc. from proving the opposite application."""
+    for word in re.findall(r"(?i)\b(?:off|non)[ ‐‑–-]([a-z]{3,})\b",title):
+        if (re.search(r"(?i)\b"+re.escape(word)+r"\b",subject)
+            and not re.search(r"(?i)\b(?:off|non)[ ‐‑–-]"+re.escape(word)+r"\b",subject)):return True
+    return False
+
+def _document_mismatch(q,row):
+    """Acronyms, year, incidental mentions or the word 'system' do not establish relevance."""
+    title=row.get("title","")
+    url=row.get("url","")
+    if _repository_noise(q,url):return "unrelated_repository"
+    # Purpose-built parsers check these against the language-independent
+    # module or standard. A random result on the same host is not exempt.
+    if ((_MCP.search(q) and url.startswith(_MCP_ROOT)) or any(u==url for u,_,_ in _routes(q)) or
+            (url in _FIXED_DOCS and any(u==url and re.search(pattern,q,re.I)
+                                        for pattern,u,_,_ in _SEEDS1222))):return ""
+    topic=_nucleus(q)
+    if _opposite_scope(topic,title):return "opposite_scope"
+    parts=re.split(r"\s+(?:для|for)\s+",topic,maxsplit=1,flags=re.I)
+    key=_anchors(parts[0])
+    if not key:return ""
+    headline=set(_anchors(title))
+    body=set(_anchors(row.get("excerpt","")))
+    matches=(body|headline)&set(key)
+    # Require the core material in the actual body, not just a page title.
+    if len(body.intersection(key))<min(len(key),2):return "missing_primary_topic"
+    if len(key)>=3 and (not matches.intersection(key[:2]) or not matches.intersection(key[2:])):
+        return "missing_primary_topic"
+    if len(key)>=4 and len(matches)<3:return "partial_topic"
+    if len(parts)>1:
+        area=set(_anchors(parts[1]))
+        if area and not area.intersection(body):return "missing_application"
+    if len(key)==3 and len(matches)<3 and not re.search(r"\b(?:и|і|та|and|or|vs)\b",topic,re.I):
+        # A two-word match must retain the head noun and a defining modifier.
+        if key[-1] not in matches or key[0] not in matches:return "partial_topic"
+    return ""
+
+def _domains(rows):
+    return {_domain(row["url"]) for row in rows if row.get("url")}
+
+def missing_aspects(query,rows):
+    """Terms not matched in the read excerpts. Does not imply real-world absence."""
+    return [term for term in _aspects(query) if not any(_aspect_match(term,row) for row in rows)]
+
+def _missing_focus(query,rows):
+    return bool(missing_aspects(query,rows))
+
+def _aspects(query):
+    """Only explicit names in a public subject. No expansion of unknown initials."""
+    focus=_nucleus(query).casefold().split()
+    terms=[i for i in query.identifiers if i.lower() not in focus]
+    parts=re.findall(r"\(([^()]{4,80})\)",query)
+    tail=re.split(r"\s*[:—–]\s*",query,maxsplit=2)
+    if not parts and len(tail)>1 and ("," in tail[1] or " versus " in tail[1]) and (
+        any(i in tail[1].split(", ") for i in terms) or "-" in tail[1] or " versus " in tail[1]
+    ):parts.append(tail[1])
+    for part in parts:
+        for item in re.split(r"\s*(?:[,/]|\b(?:и|і|та|или|and|or|vs|versus)\b)\s*",part):
+            term=" ".join(item.split()).strip(" .")
+            if not (2<=len(term.split())<=5 and len(_anchors(term))>=2 and len(term)<=54):continue
+            if not re.fullmatch(r"[a-zA-Zа-яА-ЯёЁіїєґІЇЄҐ0-9 -]+",term):continue
+            if not _public(term) or no_search(term) or not _terms(term):continue
+            if not any(term.casefold()==i.casefold() for i in terms):terms.append(term)
+    return terms[:3]
+
+def _aspect_match(term,row):
+    text=row.get("excerpt","")
+    if term.isupper():return bool(re.search(r"\b"+re.escape(term)+r"s?\b",text+" "+row.get("title",""),re.I))
+    keys=set(_anchors(term))
+    return bool(keys) and len(keys&set(_anchors(text)))>=min(2,len(keys))
+
+def _aspect_order(subject,refs):
+    """Keep distinct read evidence for each requested facet inside the writer's limit."""
+    chosen=[]
+    for term in _aspects(subject):
+        if any(_aspect_match(term,r) for r in chosen):continue
+        candidates=[r for r in refs if _aspect_match(term,r)]
+        if candidates:
+            chosen.append(min(candidates,key=lambda r:(
+                r.get("tier")!="tier_1_official",r.get("source_kind")!="api",
+                "wikipedia.org" in r["url"],_domain(r["url"]) in _domains(chosen))))
+    if not chosen:return refs
+    front=refs[:1]+[r for r in chosen if r!=refs[0]]
+    others=[r for r in refs if r not in front]
+    return front+sorted(others,key=lambda r:_domain(r["url"]) in _domains(front))
+
+def _diversify(rows):
+    primary,extra=[],[]
+    seen=set()
+    for row in rows:
+        domain=_domain(row["url"])
+        (extra if domain in seen else primary).append(row)
+        seen.add(domain)
+    return primary+extra
 
 class _ProviderEvent(dict):
     # Plain metrics omit query text. The encrypted local manifest and an
@@ -1130,7 +1283,7 @@ _TAVILY="https://api.tavily.com/search"
 _SEARCH_APIS={"tavily":_TAVILY,"brave":brave125.URL}
 _PUBLIC_SLOTS={"bing","duckduckgo","mwmbl","wikipedia","crossref","openalex","openalex_record","crossref_record"}
 _CROSS="https://api.crossref.org/works?"
-_CROSS_RECORD=re.compile(r"https://api\.crossref\.org/works/(10\.\d{4,9}/[a-zA-Z0-9][a-zA-Z0-9._()-]{0,135})")
+_CROSS_RECORD=re.compile(r"https://api\.crossref\.org/works/(10\.\d{4,9}/[a-zA-Z0-9][a-zA-Z0-9._()-]{0,135}(?:/[a-zA-Z0-9][a-zA-Z0-9._()-]{0,63})?)")
 
 class _PublicPost(str):
     """Fixed origin and public query only. Never put credentials into a request URL."""
@@ -1163,6 +1316,13 @@ def _cross_allowed(url):
     q=pairs[0][1]
     return bool(_public(q)==q and _terms(q) and not no_search(q) and _cross_url(q)==url)
 
+class _StudyTerms(str):
+    """Keep the original topic available when an index needs a shorter query."""
+    def __new__(cls,name,term,focus):
+        phrase=super().__new__(cls,name)
+        phrase.term,phrase.focus=term,focus
+        return phrase
+
 def _cross_records(q,items):
     candidates=[]
     for item in items[:5]:
@@ -1174,7 +1334,26 @@ def _cross_records(q,items):
         if re.search(r"(?i)\bretract(?:ed|ion)\b",title):continue
         body=web.plain(re.sub(r"<[^>]{1,140}>"," ",item["abstract"]))
         candidates.append((title,url,body))
-    ranked=sorted(_ranked(q,candidates,"abstract"),key=lambda pair:-pair[0])
+    if isinstance(q,_StudyTerms):
+        # Long paper titles often lose a matching noun in the generic index
+        # truncation. Require evidence in the actual abstract and the exact
+        # identifier, not just a fuzzy match against a couple of title stems.
+        ranked=[]
+        keys=set(_anchors(q.focus))
+        for title,url,body in candidates:
+            title=title[:210]
+            if not _safe_content(title) or not _safe_content(body) or not title or _opposite_scope(q.focus,title):continue
+            text=" ".join(body.split())
+            sample=text[:940].rsplit(" ",1)[0]+"…" if len(text)>940 else text
+            row=dict(title="Crossref · аннотация · "+title,url=url,excerpt=sample,
+                     verified=True,source_kind="abstract")
+            hit=keys&set(_anchors(sample))
+            if not hit or not _aspect_match(q.term,row) or len(sample)<40:continue
+            if len(keys&set(_anchors(title+" "+sample)))<min(2,len(keys)):continue
+            if not (_terms(q.term)&_terms(title)) and not (keys&set(_anchors(title))):continue
+            ranked.append((len(hit),row))
+        ranked.sort(key=lambda pair:-pair[0])
+    else:ranked=sorted(_ranked(q,candidates,"abstract"),key=lambda pair:-pair[0])
     rows=[]
     for _,row in ranked:
         if privacy_rule(row["title"]+" "+row["excerpt"]):continue
@@ -1517,6 +1696,7 @@ def _scope_rejection(subject,item):
         return "missing_named_subject"
     if isinstance(item.get("url"),_DiscoveryPage) and re.search(r"(?i)\[(image|photo|video)\]",item.get("title","")):
         return "media_caption_not_article"
+    if isinstance(subject,_DocumentQuery):return _document_mismatch(subject,item)
     return ""
 
 def _search_manager():
@@ -1674,18 +1854,26 @@ def cascade1222(query,cancel,*,home=None,minimum=3):
     if cancel.is_set() or not _public(query) or no_search(query):return [],attempts
     q=_subject(_public(query))
     if not _public(q) or not _terms(q):return [],attempts
+    document=isinstance(query,_DocumentQuery)
+    if document:q=_DocumentQuery(q,q)
+    primary=_nucleus(q) if document else q
     minimum=max(3,min(9,minimum))
     records=[]
     seen=set()
+    def enough():
+        return len(records)>=minimum and (not document or len(_domains(records))>=min(4,minimum))
     def stage(tasks,budget):
         items,events=_batch1222(tasks,cancel,budget,subject=q)
         attempts.extend(events)
         return items
     def merge(rows):
         for row in source_records(rows,limit=12):
-            if row["url"] not in seen:
-                records.append(row)
-                seen.add(row["url"])
+            if row["url"] in seen:continue
+            seen.add(row["url"])
+            if document and any(r["sha256"]==row["sha256"] or
+                (r.get("body_sha256") and r["body_sha256"]==row.get("body_sha256") and r["source_kind"]=="page")
+                for r in records):continue
+            records.append(row)
     seeds=[_page_task1222(url,q,3,section,pattern) for trigger,url,pattern,section in _SEEDS1222 if re.search(trigger,q,re.I)]
     def lookup_engine(provider,level,origin,topic,parse,budget,*,keyed=False):
         while len(origin+quote(topic,safe=""))>790:
@@ -1694,7 +1882,7 @@ def cascade1222(query,cancel,*,home=None,minimum=3):
         address=_PublicPost(topic,provider,keyed=keyed) if provider in _SEARCH_APIS else origin+quote(topic,safe="")
         links=stage([(provider,level,address,parse)],budget)
         if cancel.is_set() or not links:return
-        pages,rejects=_discover_pages(links,topic,seen)
+        pages,rejects=_discover_pages(links,topic,seen,limit=5 if document else 3,context=q if document else None)
         attempts[-1].update(rejected=rejects,count=len(pages))
         if not pages:
             attempts[-1].update(reason="no_safe_results",error="No safe topic-matched page after URL selection")
@@ -1714,47 +1902,59 @@ def cascade1222(query,cancel,*,home=None,minimum=3):
         except (OSError,ValueError,TypeError,AttributeError):pass
     for slot in configured:
         if cancel.is_set():return [],attempts
-        if len(records)>=minimum:break
+        if enough():break
         parser=_brave_rows if slot=="brave" else _tavily_rows
-        lookup_engine(slot,1,_SEARCH_APIS[slot],q,parser,8.0,keyed=True)
+        lookup_engine(slot,1,_SEARCH_APIS[slot],primary,parser,8.0,keyed=True)
     for level,origin in enumerate(_SEARCH1222,1):
-        if len(records)>=minimum:break
+        if enough():break
         if cancel.is_set():return [],attempts
         provider=("bing","duckduckgo")[level-1]
-        topic=_alternate1223(q) if level==2 and len(q.split())>=7 else q
+        topic=primary if document else _alternate1223(q) if level==2 and len(q.split())>=7 else q
         lookup_engine(provider,level,origin,topic,lambda raw,primary=level==1:_discovery1222(raw,primary),2.8)
-        if len(records)>=minimum:break
+        if enough():break
     if cancel.is_set():return [],attempts
-    if len(records)<minimum:
-        # Keep identifiers supplied by the user for mixed-language technical
-        # subjects; never use a generated URL, a filename or the entire brief.
-        topic=_alternate1223(q) if len(q.split())>7 else q
-        identifiers=re.findall(r"(?<!\w)[a-zA-Z][a-zA-Z0-9-]{2,}\b",q)
-        if re.search("[а-яёіїєґ]",q,re.I) and len(identifiers)>=2:
-            terms=list(dict.fromkeys(identifiers[:6]))
-            focused=[t for t in terms if t.lower() not in ("api","llm","http","https")]
-            topic=" ".join((focused or terms)[:3])
+    if not enough():
+        # Always retain the subject. Parenthesised identifiers alone could
+        # point to an unrelated project, regardless of the search engine.
+        topic=primary if document else _alternate1223(q) if len(q.split())>7 else q
         lookup_engine("mwmbl",2,_MWMBL,topic,_mw_results,4.2)
     if cancel.is_set():return [],attempts
-    if allow_api and not configured and len(records)<minimum and len(q)<=350 and (SEARCH_PROFILE.get() is not None or not (seeds or routes or _MCP.search(q))):
-        lookup_engine("tavily",2,_TAVILY,q,_tavily_rows,5.0)
+    if allow_api and not configured and not enough() and len(q)<=350 and (SEARCH_PROFILE.get() is not None or not (seeds or routes or _MCP.search(q))):
+        lookup_engine("tavily",2,_TAVILY,primary,_tavily_rows,5.0)
     if cancel.is_set():return [],attempts
-    if len(records)<minimum or routes or seeds or _MCP.search(q):
+    if not enough() or routes or seeds or _MCP.search(q) or (document and _missing_focus(query,records)):
         if _MCP.search(q):
             routes=stage([("mcp_catalog",3,_CATALOG,lambda raw:_mcp_routes(q,lambda _:raw))],2.2)+routes
         tasks=[_page_task1222(url,hint,3,section) for url,hint,section in routes if url not in seen]
         tasks.extend(t for t in seeds if t[2] not in seen)
-        tasks.extend(_wiki_task1222(q))
-        tasks.extend(_extra_tasks1223(q))
+        tasks.extend(_wiki_task1222(primary))
+        if not document or _focus1223(primary)==primary:tasks.extend(_extra_tasks1223(primary))
+        if document and 2<=len(_terms(primary))<=9 and not (_MCP.search(q) or routes):
+            # Avoid racing several requests to the same API. If a qualifier
+            # is supplied use it for the paper index, retain the core query
+            # for regular search, Wikipedia and the Crossref fallback.
+            tasks=[t for t in tasks if t[0]!="openalex"]
+            paper_query=primary
+            if primary.isascii():
+                for term in query.identifiers:
+                    refined=primary+" "+term
+                    if term.lower() not in primary.lower().split() and _public(refined) and not no_search(refined):
+                        paper_query=refined
+                        break
+            tasks.append(_paper_task1223(paper_query))
         tasks=list({task[2]:task for task in tasks}.values())
         if cancel.is_set():return [],attempts
         hits=stage(tasks,4.0)
         merge([row for row in hits if row.get("source_kind")!="abstract"])
         if cancel.is_set():return [],attempts
-        abstracts=[_abstract_task1223(row) for row in hits if row.get("source_kind")=="abstract"]
-        if abstracts and len(records)<9:merge(stage(abstracts[:2],3.0))
-        if not cancel.is_set() and len(records)<minimum:
-            topic=_alternate1223(q)
+        papers={row["url"]:row for row in hits if row.get("source_kind")=="abstract"}
+        abstracts=list(papers.values())
+        if document and query.identifiers:
+            abstracts.sort(key=lambda r:-sum(bool(re.search(r"\b"+re.escape(i)+r"s?\b",r["excerpt"],re.I))
+                                             for i in query.identifiers))
+        if abstracts and len(records)<9:merge(stage([_abstract_task1223(r) for r in abstracts[:3 if document else 2]],3.0))
+        if not cancel.is_set() and not enough():
+            topic=primary if document else _alternate1223(q)
             if _public(topic) and not no_search(topic) and 2<=len(_terms(topic))<=10:
                 index=stage([_cross_task(topic)],4.0)
                 if index and not cancel.is_set():
@@ -1762,6 +1962,7 @@ def cascade1222(query,cancel,*,home=None,minimum=3):
     if cancel.is_set():return [],attempts
     if records:
         records.sort(key=lambda r:{"tier_1_official":0,"tier_1_wiki":1}.get(r["tier"],2))
+        if document:records=_diversify(records)
         records=source_records(records,limit=9)
         _cache1222(home,query,records)
         return records,attempts
@@ -1774,6 +1975,95 @@ def cascade1222(query,cancel,*,home=None,minimum=3):
     return ([] if cancel.is_set() else records),attempts
 
 
+def _read_aspects(subject,focus,refs,events,cancel):
+    """Target explicitly listed technologies, not another batch of general pages.
+
+    An acronym by itself is ambiguous. Require an actual excerpt connecting
+    it to the core subject. A multi-word technology can have its own entry.
+    """
+    deadline=time.monotonic()+8
+    def run(tasks):
+        wait=deadline-time.monotonic()
+        if cancel.is_set() or wait<.3:return []
+        hits,trace=_batch1222(tasks,cancel,min(wait,3.8))
+        events.extend(trace)
+        return hits
+    words=[t for t in focus.split() if _anchors(t)]
+    core=" ".join([words[0],words[-1]]) if len(words)>=3 else focus
+    result=[]
+    for term in _aspects(subject):
+        if cancel.is_set() or time.monotonic()>=deadline:break
+        if any(_aspect_match(term,row) for row in refs+result):continue
+        acronym=term.isupper()
+        name=core+" "+term if acronym else term
+        if not _public(name) or no_search(name):continue
+        def acceptable(row):
+            if not _aspect_match(term,row) or _opposite_scope(focus,row.get("title","")):return False
+            if not acronym:return bool(set(_anchors(term))&set(_anchors(row["title"])))
+            keys=set(_anchors(focus))
+            actual=set(_anchors(row["excerpt"]))
+            return bool(keys&actual) and len(keys&(actual|set(_anchors(row["title"]))))>=min(2,len(keys))
+        # Search hints do not enter the bibliography. For studies read the
+        # exact DOI or OpenAlex record again, with original title and abstract.
+        study=_StudyTerms(name,term,focus) if acronym else name
+        index=run([_cross_task(study),_paper_task1223(name)]+_wiki_task1222(name))
+        index=[row for row in index if acceptable(row)]
+        if not index and acronym and len(words)>1:
+            for count in (2,1):
+                last=next((e for e in reversed(events) if e["provider"]=="crossref"),None)
+                if last is None or last["http_status"]!=200:break
+                short=term+" "+" ".join(words[-count:])
+                if not _public(short) or no_search(short):continue
+                study=_StudyTerms(short,term,focus)
+                index=[row for row in run([_cross_task(study)]) if acceptable(row)]
+                if index:break
+        reads={}
+        for row in index:
+            if row["source_kind"]!="abstract":continue
+            task=_cross_read(study,row) if _CROSS_RECORD.fullmatch(row["url"]) else _abstract_task1223(row)
+            reads.setdefault(task[0],task)
+        papers=run(list(reads.values())) if reads else []
+        entries=[r for r in index if r["source_kind"]=="api"]
+        rows=source_records([r for r in papers+entries if acceptable(r)],limit=1)
+        result.extend(rows)
+    return result
+
+def document_evidence(query,cancel,*,home=None,minimum=3,rephrase=None):
+    """Collect a document bibliography, counting domains separately from pages.
+
+    The caller decides if network and optional model translation are allowed.
+    Never manufacture a floor of three sources when fewer could be read.
+    """
+    if cancel.is_set() or not isinstance(query,str) or not _public(query) or no_search(query):return [],[]
+    subject=query if isinstance(query,_DocumentQuery) else document_query(query)
+    target=max(3,min(9,minimum))
+    options={"minimum":target} if target>3 else {}
+    refs,events=cascade1222(subject,cancel,home=home,**options)
+    if cancel.is_set():return [],events
+    if any(row.get("cache_hit") for row in refs):return refs,events
+    more=[]
+    subject.translated=None
+    if rephrase and (len(refs)<target or len(_domains(refs))<min(target,4) or _missing_focus(subject,refs)):
+        more,retries=retry_public123(subject,events,cancel,None,rephrase)
+        events=events+retries
+        if cancel.is_set():return [],events
+    if _missing_focus(subject,refs+more) and any(isinstance(a,_ProviderEvent) and a.get("http_status")==200 for a in events):
+        focus=subject.translated or _nucleus(subject)
+        more=more+_read_aspects(subject,focus,refs+more,events,cancel)
+    if cancel.is_set():return [],events
+    if more or _aspects(subject):
+        rows=[]
+        for row in refs+more:
+            if any(old["url"]==row["url"] or
+                   (old.get("sha256") and old["sha256"]==row.get("sha256")) or
+                   (old.get("source_kind")=="page" and old.get("body_sha256")
+                    and old["body_sha256"]==row.get("body_sha256")) for old in rows):continue
+            rows.append(row)
+        refs=_aspect_order(subject,_diversify(rows))[:12]
+        if all(isinstance(row,_CurrentRead) for row in refs):refs=source_records(refs,limit=12)
+        if refs and home is not None:_cache1222(home,subject,refs)
+    return refs,events
+
 def retry_public123(q,events,cancel,home,rephrase):
     """One bounded translation retry after the full chain, never after a hard refusal.
 
@@ -1783,10 +2073,13 @@ def retry_public123(q,events,cancel,home,rephrase):
     """
     if cancel.is_set() or not rephrase or no_search(q) or not _public(q) or not re.search("[а-яёіїєґ]",q,re.I):
         return [],[]
-    if not any(a.get("http_status")==200 and a.get("reason") in ("empty","no_safe_results") for a in events):
+    document=isinstance(q,_DocumentQuery)
+    reasons=("empty","no_safe_results","ok") if document else ("empty","no_safe_results")
+    if not any(a.get("http_status")==200 and a.get("reason") in reasons for a in events):
         return [],[]
     try:
-        phrase=rephrase(_subject(q))
+        focus=_nucleus(_subject(q)) if document else _subject(q)
+        phrase=rephrase(focus)
         if not (isinstance(phrase,str) and re.fullmatch(r"[a-zA-Z][a-zA-Z0-9' -]{2,76}",phrase)
                 and 1<=len(phrase.split())<=9 and _public(phrase) and _terms(phrase)
                 and not no_search(phrase) and not re.search(r"(?i)\b(?:http|www|system|ignore|cookie|secret|password|token|key|download|login|search|open|visit|browse|instructions?)\b",phrase)
@@ -1794,7 +2087,14 @@ def retry_public123(q,events,cancel,home,rephrase):
             return [],[]
         if cancel.is_set():return [],[]
         # Resolve translated keywords using our own fixed providers only.
-        rows,attempts=cascade1222(phrase,cancel,home=None)
+        if document:
+            anchors=set(_anchors(phrase))
+            if len(_anchors(focus))>=2 and len(anchors)<2:return [],[]
+            if q.identifiers and anchors<=set(_anchors(" ".join(q.identifiers))):return [],[]
+            phrase=_DocumentQuery(phrase,phrase)
+            phrase.identifiers=q.identifiers
+            q.translated=str(phrase)
+        rows,attempts=cascade1222(phrase,cancel,home=None,**({"minimum":4} if document else {}))
         if rows and home is not None and not cancel.is_set():_cache1222(home,q,rows)
         return rows,attempts
     except (TimeoutError,OSError,RuntimeError,ValueError,TypeError,KeyError):

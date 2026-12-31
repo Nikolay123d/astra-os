@@ -97,6 +97,12 @@ def chat_only(text):
     # "Не добавляй В документ картинки" restricts the contents of the
     # requested file. "Не добавляй документ" and "не добавляй в чат файл"
     # still prohibit delivering it. Keep matching later independent refusals.
+    # A UI element belongs in the chat even when the requested deliverable
+    # is a separate file. Mask only that clause, never a later refusal.
+    if re.search(r"(?i)\b(?:для скачивания|для завантаження|кнопка скачивания|кнопка завантаження)\b",text) or requested_name(text):
+        text=re.sub(r"(?i)\b(?:покажи|выведи|виведи)\s+(?:мне |мені )?[ву] чат[еі]?\s+"
+                    r"(?:карточку подключения|картку підключення|кнопку (?:скачивания|завантаження)|"
+                    r"диагностику поиска|діагностику пошуку|статус (?:поиска|пошуку|экспорта|експорту))\b"," ",text)
     into_document=(r"(?:\s+(?!(?:файл|документ|вложени|отч[её]т|docx|txt|markdown))[\w-]+){0,3}"
                    r"\s+(?:в|во|у|до|внутрь)\s+(?:(?:этот|сам|самый|итоговый|готовый|новый|"
                    r"текстовый|выходной|основной|конечный|мой|наш|цей|підсумковий|готовий|"
@@ -527,34 +533,26 @@ def _docx(lines,language):
 
 
 def _without_duplicate_h1(text,title):
-    """Drop only a complete repeated title, even when a model wrapped it across lines."""
-    header=re.match(r"^#\s+",text)
-    if not header:return text
-    lead=[]
-    rest=text[header.end():]
-    while rest:
-        line,_,rest=rest.partition("\n")
-        if not line.strip():break
-        lead.extend(line.split())
-        prefix=" ".join(lead)
-        if title==prefix:return rest.lstrip("\n")
-        if not title.startswith(prefix+" "):break
-    return text
+    from editorial120 import strip_title
+    return strip_title(text,title)
 
 
 def _lines(title,parts,language,planned):
+    from editorial120 import same_heading
     sources,chapter,draft,done=_TXT[language]
     yield "Title",title,None,False
     if planned>len(parts):
         yield "Note",f"{draft}  ·  {done} {len(parts)}/{planned}",None,False
     for i,part in enumerate(parts,1):
-        if part["title"]:
+        chapter_heading=part["title"] and not same_heading(part["title"],title)
+        if chapter_heading:
             name=part["title"]
             if not re.match(r"(?i)^(?:глава|розділ|раздел|chapter)\s+\d+",name):
                 name=f"{chapter} {i}. {name}"
             yield "Heading1",name,None,i>1
         code=False
-        for line in _without_duplicate_h1(part["text"],title).splitlines():
+        content=_without_duplicate_h1(part["text"],title)
+        for line in _without_duplicate_h1(content,part["title"]).splitlines():
             if line.lstrip().startswith(chr(96)*3):
                 code=not code
                 continue
@@ -565,7 +563,7 @@ def _lines(title,parts,language,planned):
                 line=line.strip()
                 m=re.fullmatch(r"(#{1,6})\s+(.+)|\*\*(.{1,180})\*\*",line)
                 if m:
-                    kind="Heading2" if part["title"] or (m[1] and len(m[1])>2) else "Heading1"
+                    kind="Heading2" if chapter_heading or (m[1] and len(m[1])>2) else "Heading1"
                     line=m[2] or m[3]
                     if line in (title,part["title"]):
                         continue
@@ -619,7 +617,15 @@ def _export(home,title,parts,fmt,language,planned=0,filename="",*,clean=False):
     _require(sum(len(p["text"]) for p in parts)<=_LIMIT,"Раздели работу на несколько документов.")
     # Keep evidence in the protected chat and draft. A separate export view
     # prevents technical verification labels leaking into a reader's copy.
-    printed=[dict(p,sources=[]) for p in parts] if clean else parts
+    printed=parts
+    if clean:
+        from editorial120 import clean_body,reader_body,strip_title
+        printed=[]
+        for part in parts:
+            text=strip_title(clean_body(part["text"],title),part["title"])
+            if part["sources"]:text=reader_body(text)
+            _require(text.strip(),"После вычитки раздел остался пустым.")
+            printed.append(dict(part,sources=[],text=text))
     lines=list(_lines(title,printed,language,planned))
     _require(len(lines)<=30000 and sum(len(row[1]) for row in lines)<=4_000_000,"Слишком много разделов.")
     if fmt=="docx":
@@ -650,7 +656,7 @@ def _export(home,title,parts,fmt,language,planned=0,filename="",*,clean=False):
         os.fsync(f.fileno())
     resolve_file(home,path.name,expected)
     return dict(name=path.name,suggested=part+"."+fmt,path=str(path),format=fmt,size=len(data),sha256=expected,
-                words=sum(_words(p["text"]) for p in parts),
+                words=sum(_words(p["text"]) for p in printed),
                 sources=len({s["url"] for p in parts for s in p["sources"]}))
 
 

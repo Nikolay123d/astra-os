@@ -73,8 +73,11 @@ def manage(home,req,online):
         gates=resources.ResourceCascadeManager(home)
         if action=="status":
             with _lock:data=_read(home)
-            visible={k:dict(v,connected=k in data,quotaType={"horde_image":"free","stability_image":"starter"}.get(k,"regular"),
+            visible={k:dict(v,connected=k in data,quotaType={"hf_image":"other","horde_image":"free","horde_anon_image":"free","stability_image":"starter"}.get(k,"regular"),
                         status=gates.status(_layer(v),k) if k in data else "disabled") for k,v in providers.items()}
+            for name,meta in visible.items():
+                if meta["connected"] and meta["status"]=="disabled" and _layer(meta)=="images":
+                    meta["reason"]=gates.image_reason(name)
             return dict(providers=visible,order=[s for s in data if s in providers and _layer(providers[s])=="images"],
                         searchOrder=[s for s in data if s in providers and _layer(providers[s])=="search"])
         if slot not in providers or action not in ("open","check","remove","prefer"):
@@ -86,33 +89,55 @@ def manage(home,req,online):
             if not url.startswith("https://"):raise ValueError()
             os.startfile(url)
             return dict(ok=True,message="Ссылка передана браузеру.")
+        diagnostics={}
         if action=="check":
-            if slot=="horde_image" and req.get("volunteerConsent") is not True:
+            anonymous=slot=="horde_anon_image"
+            if slot in ("horde_image","horde_anon_image") and req.get("volunteerConsent") is not True:
                 return dict(ok=False,message="Подтверди передачу описаний добровольцам AI Horde.")
-            key=req.get("key","").strip()
+            raw=req.get("key")
+            key=raw.strip() if isinstance(raw,str) else ""
+            if anonymous and (raw or req.get("account")):
+                return dict(ok=False,message="Для режима без регистрации ключ не нужен.",reason="format",http=0)
+            if not key and not anonymous:return dict(ok=False,message="Вставь API-ключ в поле выбранного сервиса.",reason="missing",http=0)
             if (slot!="brave" and key.startswith("BSA")) or slot!="tavily" and key.startswith(("tvly-","csk-","github_pat_","ghp_","sk-or-","gsk_","AIza","nvapi-")):
-                return dict(ok=False,message="Этот ключ относится к другому сервису.")
+                return dict(ok=False,message="Этот ключ относится к другому сервису.",reason="format",http=0)
             account=req.get("account","").strip() if providers[slot].get("account") else ""
-            if not re.fullmatch(r"[!-~]{10,100}" if slot=="horde_image" else r"[!-~]{12,1024}",key) or account and not re.fullmatch(r"[a-zA-Z0-9_-]{1,96}",account):
+            if slot not in ("horde_image","hf_image","horde_anon_image") and (not re.fullmatch(r"[!-~]{12,1024}",key) or account and not re.fullmatch(r"[a-zA-Z0-9_-]{1,96}",account)):
                 return dict(ok=False,message="Проверь формат ключа и идентификатора.")
             if slot=="tavily":ok,message=_tavily_check(key)
             elif _layer(providers[slot])=="search":
                 import searchproviders125
                 ok,message=searchproviders125.check(slot,key)
+            elif anonymous:ok,message=imageproviders125.check(slot,"",volunteer_consent=True)
             else:ok,message=imageproviders125.check(slot,key,account)
+            if isinstance(message,imageproviders125.CheckMessage):
+                diagnostics=dict(reason=message.reason,http=message.http)
+                retry_after=message.retry_after
+                message=str(message)
+                if retry_after and diagnostics["http"]==429:
+                    message+=" Повтори проверку через %d с."%retry_after
+            else:retry_after=None
+            for value in (key,account):
+                if value and len(value)>=8:message=message.replace(value,"•••")
             if not ok:
                 with _lock:same=_read(home).get(slot,{}).get("key")==key
-                code=re.search(r"\b(401|402|403|429)\b",message)
-                if same and code:gates.record(_layer(providers[slot]),slot,int(code[1]))
-                return dict(ok=False,message=message)
+                if same:
+                    if diagnostics:
+                        reason=diagnostics["reason"]
+                        if reason in ("invalid_key","quota_exhausted","rate_limited","scope_missing"):
+                            gates.record(_layer(providers[slot]),slot,diagnostics["http"],reason,retry_after)
+                    else:
+                        code=re.search(r"\b(401|402|403|429)\b",message)
+                        if code:gates.record(_layer(providers[slot]),slot,int(code[1]))
+                return dict(ok=False,message=message,**diagnostics)
         with _lock:
             data=_read(home)
             if action=="check":
-                data[slot]=dict(key=key,account=account)
+                data[slot]=dict(volunteerConsent=True) if anonymous else dict(key=key,account=account)
                 if slot=="horde_image":data[slot]["volunteerConsent"]=True
             elif action=="remove":
                 data.pop(slot,None)
-                message="Ключ удалён с этого компьютера."
+                message="Анонимный режим AI Horde отключён." if slot=="horde_anon_image" else "Ключ удалён с этого компьютера."
             else:
                 if slot not in data:raise ValueError()
                 data={slot:data[slot],**data}
@@ -120,7 +145,7 @@ def manage(home,req,online):
             atomic(_path(home),expert_api.protect(json.dumps(data).encode()))
             if data!=_read(home):raise ValueError()
             if action in ("check","remove"):gates.reset(_layer(providers[slot]),slot)
-            return dict(ok=True,message=message)
+            return dict(ok=True,message=message,**diagnostics)
     except Exception:
         return dict(ok=False,message="Не удалось проверить сервис или сохранить настройку. Проверь подключение.")
 
@@ -196,18 +221,24 @@ def create(client,req,description):
     for slot in order:
         if not cascade.available("images",slot):continue
         name=images.PROVIDERS[slot]["name"]
-        def status(paused=False):
+        def status(paused=False,queue=None):
             if client.stream:client.stream(req["i"],dict(document119="image125",kind="photo",generator=name,
-                                                      documentLanguage=lang,paused=paused))
+                                                      documentLanguage=lang,paused=paused,queue=queue))
         def ready():
             return (client.job124.checkpoint(req["i"],client.cancel,status) and not client.cancel.is_set()
                     and client.access_state118()["internet"])
         if not ready():break
         with _lock:creds=_read(client.home).get(slot)
-        if not creds or slot=="horde_image" and creds.get("volunteerConsent") is not True:continue
+        if not creds or slot in ("horde_image","horde_anon_image") and creds.get("volunteerConsent") is not True:continue
         status()
         try:
-            raw=images.generate(slot,creds["key"],description,client.cancel,creds["account"])
+            queue={"on_queue":lambda data:status(queue=data)} if slot in ("horde_anon_image","horde_image") and client.stream else {}
+            if slot=="horde_anon_image":raw=images.generate(slot,"",description,client.cancel,volunteer_consent=True,**queue)
+            else:raw=images.generate(slot,creds["key"],description,client.cancel,creds["account"],**queue)
+        except images.QueueExpired:
+            return failure(tr("AI Horde принял запрос. За отведённое время изображение не получено. Повторять не стала.",
+                    "AI Horde прийняв запит. За відведений час зображення не отримано. Повтору не було.",
+                    "AI Horde accepted the request. The wait expired without an image. No resubmission."))
         except (ValueError,OSError,TimeoutError,RuntimeError) as exc:
             if client.cancel.is_set():break
             # A provider policy refusal must not be retried on another provider.
@@ -218,8 +249,9 @@ def create(client,req,description):
                         "Не вдалося підтвердити результат. Повторно не надсилала.",
                         "Result uncertain. No automatic retry.")+" "+name)
             code=re.search(r"\b[45]\d\d\b",str(exc))
-            cascade.record("images",slot,int(code[0]) if code else 0,getattr(exc,"reason",""),getattr(exc,"retry_after",None))
-            errors.append(name+(" HTTP "+code[0] if code else ""))
+            http=getattr(exc,"http",int(code[0]) if code else 0)
+            cascade.record("images",slot,http,getattr(exc,"reason",""),getattr(exc,"retry_after",None))
+            errors.append(name+(" HTTP "+str(http) if http else ""))
             continue
         if not ready():break
         try:file=_save(client.home,raw)

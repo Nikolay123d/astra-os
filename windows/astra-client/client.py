@@ -28,7 +28,9 @@ REGISTRY={
  "zai":("Z.AI","GLM-4.7-Flash","https://z.ai/manage-apikey/apikey-list"),
  "cerebras":("Cerebras","GPT-OSS 120B","https://cloud.cerebras.ai/"),
  "cohere":("Cohere","Command A+","https://dashboard.cohere.com/api-keys")}
-api.PROVIDERS["gemini"]=("Gemini","https://generativelanguage.googleapis.com/v1beta/openai/chat/completions","gemini-2.5-flash","")
+# Keep the boot default and the account-specific catalog preference in sync.
+GEMINI_CANDIDATES=("gemini-3.1-flash-lite","gemini-2.5-flash","gemini-2.5-flash-lite","gemini-3-flash-preview")
+api.PROVIDERS["gemini"]=("Gemini","https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",GEMINI_CANDIDATES[0],"")
 SLOTS=["groq","groq_light","gemini","nvidia","openrouter","openrouter_free","zai","cerebras","cohere"]
 LABELS={n:api.slot_label(n) for n in SLOTS}
 write_lock=threading.Lock()
@@ -92,6 +94,7 @@ class Client:
         self.path=home/"profile.dpapi"
         self.lock=threading.RLock()
         self.settings=self.read(self.path) if self.path.exists() else {"order":list(REGISTRY),"sessions":[]}
+        works117.restore_document_titles(self.settings.get("sessions",[]))
         # Migrate priority from the six-service profile without deleting the user's vault.
         order=list(dict.fromkeys([*self.settings["order"],*REGISTRY]))
         self.settings["order"]=[p for p in order if p in REGISTRY]
@@ -134,7 +137,7 @@ class Client:
             with api.build_opener(api.ProxyHandler({}),api.NoRedirect(),api.ExpertHTTPS()).open(req,timeout=6) as response:
                 available=json.loads(response.read(4000000))
             names={m["name"].split("/")[-1] for m in available.get("models",[]) if "generateContent" in m.get("supportedGenerationMethods",[])}
-            model=next((k for k in ("gemini-3.1-flash-lite","gemini-2.5-flash","gemini-2.5-flash-lite","gemini-3-flash-preview") if k in names),None)
+            model=next((k for k in GEMINI_CANDIDATES if k in names),None)
             if not model:return "Нет модели"
             api.PROVIDERS[p]=("Gemini · "+model,api.PROVIDERS[p][1],model,"")
             LABELS[p]=api.PROVIDERS[p][0]
@@ -402,6 +405,9 @@ class Client:
                 caption=None
             a=dict(a,text=text)
             docspec=None if brief or visual is not None else works117.docs.parse_request(text)
+            document_title=works117.chat_heading(text,docspec)
+            if not caption and skip!="images" and document_title:
+                caption=works117.companion(text,docspec)
             article=bool(docspec or works117._NEXT.fullmatch(text) or works117._DRAFT.fullmatch(text) or works117.ed.is_mcp(text) and re.search(
                 r"(?i)что такое|объясни|чем отличается|поясни|ответь",text))
             with self.lock:
@@ -566,11 +572,11 @@ class Client:
                 result=self.s.answer(works117.chat_prompt(prompt,text),"client",lambda x:None,self.cancel.is_set,accept=lambda answer:bool(answer.strip()),**stream)
             if self.cancel.is_set():return dict(error="Остановлено")
             if not result:result,extra=resourceflow.model_needed(works117.docs.language(text))
-            if caption and extra.get("file") and not self.cancel.is_set():
+            if caption and extra.get("file") and not extra.get("partialDocument") and not self.cancel.is_set():
                 image_line,image_meta=services125.create(self,a,caption)
                 extra["resourceBase"]=result[1]
                 extra.update(image_meta)
-                result=(result[0],result[1]+"\n\n"+image_line)
+                result=(result[0],works117.delivery_note(result[1],image_line))
             if self.cancel.is_set():return dict(error="Остановлено")
             resourceflow.finish(manager,result,extra,self)
             if result:label,answer=("Память · локально" if result[0]=="memory" else "Astra Core" if result[0]=="core" else LABELS[result[0]] if result[0] else self.local.name+" · локально"),result[1]
@@ -586,6 +592,8 @@ class Client:
                 turns=[*turns,dict(role="user",text=text,private=private,date=today,memoryHidden=hidden),dict(role="assistant",text=answer,model=label,sources=sources,private=private,date=today,memoryHidden=hidden,ms=round(1000*(time.monotonic()-t)))][-120:]
                 turns[-1].update(extra)
                 row=dict(row,messages=turns)
+                if document_title and (extra.get("document") or extra.get("file") or extra.get("draft")):
+                    row["title"]=document_title
                 before=self.settings
                 self.settings=dict(before,sessions=[row]+[r for r in sessions if r["id"]!=sid][:59],preferences=preferences.observe(before,text,private))
                 try:self.save()

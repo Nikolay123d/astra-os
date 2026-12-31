@@ -48,7 +48,9 @@ class Flow(unittest.TestCase):
         self.make.assert_not_called()
         self.assertEqual(first["session"]["messages"][-1]["resourceRequest"]["layer"],"images")
         providers=self.dispatch(dict(op="resource125",action="status",layer="images"))["providers"]
-        self.assertEqual(len(providers),4)
+        self.assertEqual(set(providers),{"cf_image","hf_image","stability_image","horde_image","horde_anon_image"})
+        self.assertFalse(providers["horde_anon_image"]["connected"])
+        self.assertEqual(providers["horde_anon_image"]["quotaType"],"free")
         self.assertEqual(providers["stability_image"]["quotaType"],"starter")
         self.assertEqual(providers["cf_image"]["quotaType"],"regular")
         self.setup_key("hf_image");self.setup_key("cf_image")

@@ -164,7 +164,66 @@ class Manifest:
                    mode=self.mode,reason=self.reason,search_used=bool(self.records),providers=self.providers,review=self.review,count=len(entries),no_sources=not self.records,
                    entries=entries,sections=self.links))
 
-def clean_body(text):
+def same_heading(candidate,title):
+    """Match a full heading or the long title before a trailing subtitle."""
+    def norm(s):
+        s=" ".join(s.casefold().replace("ё","е").split()).strip(" *_#.:«»“”\"")
+        return re.sub(r"(?i)^(?:глава|раздел|розділ|chapter|section)\s+\d+[.:)]?\s+","",s)
+    if not title:return False
+    head,full=norm(candidate),norm(title)
+    if not head:return False
+    if head==full:return True
+    return (len(head)>=32 and len(head.split())>=5 and full.startswith(head)
+            and bool(re.match(r"^(?:\s+[-–—]\s+|:\s+)",full[len(head):])))
+
+
+def strip_title(text,title):
+    """Some generated titles wrap onto multiple lines. Consume only a match."""
+    while title and text:
+        header=re.match(r"^(?:#{1,2}[ \t]+|\*\*(?=[^\n]+\*\*[ \t]*(?:\n|$)))",text)
+        if not header:break
+        lead=""
+        rest=text[header.end():]
+        while rest and len(lead)<=len(title)+32:
+            line,_,rest=rest.partition("\n")
+            if not line.strip() or line.startswith("#"):return text
+            lead+=" "+line
+            if same_heading(lead,title) and not (rest and lead.rstrip().endswith((":","—","–","-"))
+                                                 and len(" ".join(lead.split())) < len(title)):
+                text=rest.lstrip("\n")
+                break
+        else:break
+    return text
+
+
+_ASIDE=re.compile(
+    r"(?i)^(?:"
+    r"(?:визуализация|візуалізація|иллюстрация|ілюстрація|illustration|visuali[sz]ation|image)[ *_:—–-]+"
+    r"(?:для (?:данн|эт|цього)|рекоменду|предлагается|пропонується|встав|добав|додай|создайте|створіть|"
+    r"for this (?:document|article)|insert\b|add\b|recommend|suggest|I recommend)"
+    r"|(?:промпт для (?:изображения|генерации)|описание для генерации|запит для генерації|image prompt|"
+    r"служебная (?:пометка|информация)|службова примітка|editor.s note to the author|"
+    r"статус экспорта|статус експорту|export status|source_manifest|cache_hit|toolStatus|"
+    r"статус генерации|статус перевірки джерел|статус проверки источников)[ *_]*[:=]"
+    r"|(?:из-за отсутствия|ввиду отсутствия|через відсутність|без|no) (?:активного )?(?:api[- ]?)?ключа? (?:для )?генерац"
+    r")")
+
+
+def _trim_asides(text):
+    # Strip only terminal production instructions. Do not remove captions,
+    # thematic headings, examples from code blocks or genuine reader caveats.
+    lines=text.splitlines()
+    if sum(s.lstrip().startswith(chr(96)*3) for s in lines)%2:return text
+    while lines:
+        last=lines[-1].strip(" \t#>*_")
+        if not _ASIDE.match(last):break
+        lines.pop()
+        while lines and (not lines[-1].strip() or re.fullmatch(r"[-*_]{3,}",lines[-1].strip())):
+            lines.pop()
+    return "\n".join(lines)
+
+
+def clean_body(text,title=""):
     # All bibliography labels and status markers come from the tool layer.
     text=re.sub(r"(?im)^[ \t]*(?:#{1,6}[ \t]*|\*\*)?(?:\d+[.)]\s*)?(?:источники|джерела|ссылки|sources|references|"
                   r"диагностика поиска|діагностика пошуку|search diagnostics|карта источников|мапа джерел|source map|"
@@ -181,7 +240,9 @@ def clean_body(text):
                 r"использованные источники|источники|використані матеріали|використані джерела|джерела|"
                 r"sources(?: used)?|references|materials used)[* \t]*:[* \t]*(?:\[\d{1,4}\][ \t,;]*)+[.* \t]*$","",text)
     text=re.sub(r"(?<=\])(?:[ \t]*[,;][ \t]*)(?=\[\d{1,4}\])","",text)
-    return re.sub(r"(?i)\[(?:unverified|verified|требует проверки|не проверено|проверено)\]", "",text).strip()
+    text=re.sub(r"(?i)\[(?:unverified|verified|требует проверки|не проверено|проверено)\]", "",text).strip()
+    if title:text=strip_title(text,title)
+    return _trim_asides(text).strip()
 
 def invalid(text,topic):
     if re.search(r"(?i)(?:\b(?:файл|документ)\s+(?:успешно\s+)?(?:готов|сохран[её]н|создан|скачан|загружен|прикрепл[её]н)|"
@@ -430,6 +491,7 @@ def final_issue(body,refs,language,plan,*,cited=True):
     if not body.strip():return "пустой текст"
     task=plan.get("task","")
     if issue:=invalid(body,task):return issue
+    if issue:=_scope_issue(body,refs,task,language):return issue
     if not cited:
         if issue:=_leak(body,refs):return issue
     if issue:=integrity(body,refs if cited else [],language,plan):return issue
@@ -612,6 +674,206 @@ def _matching_rank(value,key,label,axes,parts):
     return False
 
 
+# Topic anchors are a rejection check for obvious mismatches, not a way to
+# certify facts. Matching just one subtopic is enough for a chapter. Keep
+# the request out of the reviewer payload, including filenames and paths.
+_NOISE=set("""
+обзор анали стать докум текст напиш соста созда отчет включ работ разде введе заклю вывод итого
+сравн факто выбор метри табли данны данно котор кажды могут будет после этого други также между перед
+подго опиши форма загол источ главу главе главы риски приме време годах слова файла прове обозн
+новые новых услов основ конце значе задач главн систе метод случа первы второ поста испол предс часть
+поиск скачи сдела прикр полны требо сохра живой подро txt docx markd
+огляд розді висно прикл статт статі склад підго джере умови части викор аналі порів даних
+about write artic repor sourc intro concl secti chapt analy overv table examp syste which these their
+other where while could would based impor above first below there those using after
+""".split())
+
+
+def _anchors(s):
+    stems=set()
+    for word in re.findall(r"[a-zA-Zа-яА-ЯёЁіїєґІЇЄҐ]{3,}",s):
+        if len(word)<5 and not word.isupper():continue
+        key=word.casefold().replace("ё","е")[:5]
+        if key not in _NOISE:stems.add(key)
+    return stems
+
+
+def _same_script(a,b,minimum):
+    # Never require lexical overlap in a translation.
+    for alphabet in (True,False):
+        if sum(x.isascii()==alphabet for x in a)>=minimum and sum(x.isascii()==alphabet for x in b)>=minimum:return True
+    return False
+
+
+def review_terms(task,body):
+    """Only reuse vocabulary that the reviewer already receives in the draft."""
+    focus=_anchors(task or "")
+    words=re.findall(r"[a-zA-Zа-яА-ЯёЁіїєґІЇЄҐ]{3,32}",body)
+    return list(dict.fromkeys(w for w in words if w.casefold().replace("ё","е")[:5] in focus))[:20]
+
+
+def _scope_issue(body,refs,task,language):
+    focus=_anchors(task or "")
+    sources={i:((r.get("title") or "")+" "+r["excerpt"]) for i,r in enumerate(refs or (),1)
+             if r.get("verified") is not False and r.get("source_kind")!="snippet"
+             and r.get("status") not in {"unverified","unavailable"} and r.get("excerpt")}
+    terms={n:_anchors(s) for n,s in sources.items()}
+    support=set().union(*terms.values())
+    def problem(n,ru,uk,en):
+        if language=="uk":return f"Рядок {n}. "+uk
+        if language=="en":return f"Line {n}. "+en
+        return f"Строка {n}. "+ru
+    code=table=False
+    chunks=[]
+    heading=0
+    for n,line in enumerate(body.splitlines(),1):
+        item=line.strip()
+        if item.startswith(chr(96)*3):code=not code;continue
+        if code or not item or not item.startswith("|"):table=False
+        if code or not item:continue
+        if item.startswith("#"):
+            heading=n
+            chunks.append((n,_anchors(item),set()))
+            continue
+        anchors=_anchors(item)
+        if heading:chunks[-1][2].update(anchors)
+        if item.startswith("|") and not table:
+            table=True
+            continue
+        if focus and anchors.intersection(focus):
+            for m in re.finditer(r"(?i)\b(?:в отличие от|по сравнению с|на відміну від|порівняно з|unlike|compared (?:to|with))\s+([^,.;\n]{8,145}),",item):
+                other=_anchors(m[1])
+                if (len(other)>=3 and not other.intersection(focus|support)
+                        and _same_script(other,focus,2) and (not support or _same_script(other,support,2))):
+                    return problem(n,"Убери постороннее сравнение или свяжи его с темой и конкретной выдержкой.",
+                                   "Прибери стороннє порівняння або підтвердь його джерелом.",
+                                   "Remove the unrelated comparison or ground it in the cited material.")
+        ids={int(i) for i in re.findall(r"(?i)\[s?(\d{1,4})\]",item)}
+        if not sources or not ids.issubset(sources):continue
+        selected=set().union(*(terms[i] for i in ids)) if ids else support
+        if item.startswith("|"):
+            # A named product in a table must occur in the linked material.
+            # Generic labels and translated descriptive headings are not names.
+            label=item[1:].partition("|")[0].strip("* ")
+            names=re.findall(r"\b(?:[a-zA-Z]+[a-z][A-Z][a-zA-Z]+|[A-Z][a-z]+(?: [A-Z][a-z]+){2,}|[A-Z][A-Za-z]+-?[0-9]{2,}[A-Za-z]*)\b",label)
+            for name in names:
+                token=re.sub(r"[\s-]+","",name.casefold())
+                short="".join(word[0] for word in name.split())
+                if not any(token in re.sub(r"[\s-]+","",sources[i].casefold()) or
+                           (len(short)>=3 and re.search(r"\b"+short+r"\b",sources[i])) for i in (ids or sources)):
+                    return problem(n,"Укажи название из выдержки в этой строке таблицы или убери неподтверждённое название.",
+                                   "Звір назву в рядку таблиці з джерелом.","Check the product name in this table row against its evidence.")
+        elif ids and not anchors.intersection(selected) and _same_script(anchors,selected,5) and anchors.intersection(support-selected):
+            return problem(n,"Сверь номер ссылки с содержанием абзаца. Указанная выдержка относится к другому вопросу.",
+                           "Звір номер посилання зі змістом абзацу.","Check the cited excerpt against the paragraph.")
+    if not focus:return ""
+    # A paragraph copied from an unrelated result cannot validate itself.
+    # Use this stricter test only when another source directly anchors the
+    # task. Preserve short snippets and cross-language sources.
+    linked=support
+    if focus.intersection(support):
+        linked=set().union(*(s for s in terms.values() if s.intersection(focus) or not _same_script(s,focus,3)))
+    for n,label,words in chunks:
+        # Reject a wholly alien, substantive section. A short transition,
+        # a translated description or a related chapter is not a mismatch.
+        if (len(label)>=2 and len(words)>=6 and not (label|words).intersection(focus|linked)
+                and _same_script(words,focus,2) and (not support or _same_script(words,support,2))):
+            return problem(n,"Раздел не связан с заданием и материалами. Перепиши его по теме, без посторонних сравнений.",
+                           "Перепиши сторонній розділ за темою та джерелами.","Rewrite the unrelated section using the requested topic and evidence.")
+    return ""
+
+
+_REGION_COLUMN=re.compile(r"(?i)\b(?:регион|регіон|географ|стран[аы]|країн|region|countr|geograph|location)")
+_STATUS_COLUMN=re.compile(r"(?i)\b(?:статус|стади|стаді|зрелост|зрілост|status|stage|maturity|готовность|готовність)")
+_CLASS_COLUMN=re.compile(r"(?i)\b(?:класс|клас|тип|вид)\s+([а-яёіїєґ-]{5,})|\b([a-z-]{4,})\s+(?:class|type)\b")
+_UNCERTAIN=re.compile(r"(?i)^(?:не подтвержден[оаы]?|не підтверджено|не установлен[оаы]?|не вказано|не указан[оаы]?|"
+                      r"нет (?:проверенных |подтвержденных )?данных|данных нет|немає даних|not (?:confirmed|specified|verified)|unknown|no data)"
+                      r"(?: (?:в (?:прочитанных |доступных )?источниках|у прочитаних джерелах|by the reviewed sources))?[.]?$")
+_UNCONFIRMED=dict(ru="Не подтверждено в прочитанных источниках",
+                  uk="Не підтверджено у прочитаних джерелах",en="Not confirmed by the reviewed sources")
+
+
+def _column_terms(text):
+    words=re.findall(r"[a-zа-яёіїєґ0-9]{2,}",text.casefold().replace("ё","е"))
+    return {w[:6] for w in words if w not in {
+        "для","или","это","the","and","for","на","из","по","год","году","стадия","этап","статус","status","stage"}}
+
+
+def table_evidence(body,refs,lang,task):
+    """Validate class membership before accepting named rows. Never create items
+    to reach a requested minimum. Only replace unverifiable metadata cells."""
+    if "|" not in body or not refs:return body,"",0
+    evidence={}
+    for i,r in enumerate(refs,1):
+        if (not r.get("excerpt") or r.get("verified") is False or r.get("source_kind")=="snippet"
+                or r.get("status") in {"unverified","unavailable"}):continue
+        evidence[i]=(r.get("title","")+" "+r["excerpt"]).replace("ё","е")
+    acronyms=set(re.findall(r"\b[A-ZА-ЯІЇЄҐ]{3,8}\b",task or ""))-{"TXT","DOCX","API","URL","PDF"}
+    changed=0
+    issue=""
+    headers=[]
+    result=body.split("\n")
+    code=False
+    def ids(s):return {int(x) for x in re.findall(r"(?i)\[s?(\d{1,4})\]",s)}
+    for i,line in enumerate(result):
+        item=line.strip()
+        if item.startswith(chr(96)*3):code=not code
+        if code or not (item.startswith("|") and item.endswith("|")):
+            headers=[]
+            continue
+        cells=[c.strip() for c in re.split(r"(?<!\\)\|",item[1:-1])]
+        if not headers:
+            headers=cells
+            continue
+        if len(cells)!=len(headers) or all(re.fullmatch(r":?-{2,}:?",c) for c in cells):continue
+        row_ids=ids(line)
+        if not row_ids.issubset(evidence):continue  # invalid citations must still fail validation
+        label=reader_body(cells[0]).strip(" *")
+        # A place or a status in the same paper about a different entity
+        # is not support. Look inside a single sentence on the named entity.
+        subject=_column_terms(re.sub(r"\([^)]*\)","",label))
+        if not subject:continue
+        dirty=False
+        for col,header in enumerate(headers[1:],1):
+            value=reader_body(cells[col]).strip("* ").replace("ё","е")
+            belongs=_CLASS_COLUMN.search(header)
+            if belongs and belongs[0].casefold() in (task or "").casefold():
+                requested=(belongs[1] or belongs[2]).casefold()[:5]
+                classification=label+" "+value
+                # The requested type must be visible in the classification,
+                # either spelled out or as an abbreviation from the brief.
+                if (requested not in classification.casefold()
+                        and not acronyms.intersection(re.findall(r"\b[A-ZА-ЯІЇЄҐ]{3,8}\b",classification))):
+                    issue=issue or {"ru":f"Строка {i+1}. Во всех строках сравнивай именно объекты указанного в заголовке класса или их операторов. В назначении назови класс явно. Не подменяй объект местом, инфраструктурой или смежным продуктом. Бери примеры из выдержек.",
+                                    "uk":f"Рядок {i+1}. Порівняй об’єкти потрібного класу, назви клас прямо та звір приклади з джерелами.",
+                                    "en":f"Line {i+1}. Name the requested class explicitly. Compare only members or their operators, using evidence."}[lang]
+            status=_STATUS_COLUMN.search(header)
+            if not (status or _REGION_COLUMN.search(header)) or _UNCERTAIN.fullmatch(value):continue
+            years=set(re.findall(r"\b(?:19|20)\d{2}\b",header)) if status else set()
+            needed=_column_terms(value)|years
+            backed=False
+            for idx in (ids(cells[col]) or row_ids or evidence):
+                src=evidence[idx]
+                for sentence in re.split(r"(?<=[.!?;])\s+|\n+",src):
+                    words=_column_terms(sentence)
+                    if (subject.intersection(words) and needed and needed<=words
+                            and not re.search(r"(?i)\b(?:не|ни|no|not|never|without|планиру\w*|очіку\w*|planned|expected|proposed)\b",sentence)):
+                        backed=True
+                        break
+                if backed:break
+            if not backed:
+                # Do not keep a citation attached to a value it never established.
+                cells[col]=_UNCONFIRMED[lang]
+                changed+=1
+                dirty=True
+        if dirty:result[i]="| "+" | ".join(cells)+" |"
+    if changed and not issue:
+        issue={"ru":"Уточни статус на требуемый год и географию каждой строки по выдержкам о том же объекте. При нехватке данных напиши «Не подтверждено в прочитанных источниках».",
+               "uk":"Звір статус за вказаний рік і регіон для кожного об’єкта. Непідтверджені дані познач явно.",
+               "en":"Verify each status in the requested year and each location against evidence for the same item. Mark any unsupported cells explicitly."}[lang]
+    return "\n".join(result),issue,changed
+
+
 def evidence_issue(body,refs,language,task):
     """Return one actionable correction. No model calls, no source text in feedback."""
     sources={}
@@ -623,6 +885,8 @@ def evidence_issue(body,refs,language,task):
     mcp=is_mcp((task or "")+"\n"+body) or bool(re.search(r"(?i)\bmcp\b",body))
     examples=_EXAMPLE.search((task or "").casefold()) or (not refs and re.search(r"(?i)пример|приклад|example|гипотетич|задач[ауі]|вымышлен|вигадан",task or ""))
     if issue:=contradictions(body):return issue
+    if issue:=table_evidence(body,refs,language,task)[1]:return issue
+    if issue:=_scope_issue(body,refs,task,language):return issue
     prose="\n".join(value for _,k,_,value,_ in _facts(body) if not k)
     for line,key,label,value,raw in _facts(body):
         def error(ru,uk,en):

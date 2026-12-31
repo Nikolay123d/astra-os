@@ -1,4 +1,4 @@
-"""Stateless BYOK image adapters. No retries, redirects, file I/O or credential logs.
+"""BYOK image adapters. No job retries, redirects, file I/O or credential logs.
 
 Free allowances are account-level, not a guarantee of zero cost on a paid account.
 https://developers.cloudflare.com/workers-ai/platform/pricing/
@@ -18,29 +18,52 @@ import json
 import math
 import re
 import secrets
+import socket
 import ssl
 import threading
 import time
 
 
 PROVIDERS={
+    "horde_anon_image":dict(name="AI Horde без регистрации",model="stable_diffusion",
+        url="https://aihorde.net/terms/",account=False,anonymous=True,
+        quota="Бесплатно без ключа. Низкий приоритет, срок не гарантирован. Задания публичные. Описание и результат могут увидеть другие люди. Не добавляй личные данные."),
     "cf_image":dict(name="Cloudflare Workers AI",model="@cf/black-forest-labs/flux-1-schnell",
         url="https://dash.cloudflare.com/profile/api-tokens",account=True,
         quota="Workers Free · 10 000 Neurons в сутки на аккаунт. Нужны Account ID и токен Workers AI."),
     "hf_image":dict(name="Hugging Face · fal.ai",model="black-forest-labs/FLUX.1-schnell",
-        url="https://huggingface.co/settings/tokens",account=False,
-        quota="Free · $0,10 в месяц на Inference Providers. Нужен доступ Make calls to Inference Providers."),
+        url="https://huggingface.co/settings/tokens/new?tokenType=fineGrained&ownUserPermissions=inference.serverless.write",account=False,
+        quota="Нужен токен hf_ с правом Make calls to Inference Providers. На Free нет ежемесячных кредитов. Проверь баланс и тариф перед генерацией."),
     "stability_image":dict(name="Stability AI",model="Stable Image Core",
         url="https://platform.stability.ai/account/keys",account=False,
         quota="25 стартовых кредитов для нового аккаунта. Ежедневного пополнения нет."),
     "horde_image":dict(name="AI Horde",model="stable_diffusion",
         url="https://aihorde.net/register",account=False,
-        quota="Бесплатная очередь без гарантии срока. Описание получит доброволец. Не включай личные данные."),
+        quota="Вставь личный API-ключ после регистрации, без имени пользователя. Бесплатная очередь без гарантии срока. Описание получит доброволец. Не включай личные данные."),
 }
 
 
 class TryNext(ValueError):
     """Only for failures where the generation was definitely not performed."""
+
+
+_HF="huggingface.co"
+_SCOPE="Make calls to Inference Providers"
+
+class CheckMessage(str):
+    """Preserve the two-value check() interface. Only local diagnostic codes."""
+    def __new__(cls,message,reason,code=0,retry_after=None):
+        obj=super().__new__(cls,message)
+        obj.reason=reason
+        obj.http=code
+        obj.retry_after=retry_after
+        return obj
+
+def _failure(reason,message,code=0):
+    err=TryNext(("HTTP %d · "%code if code else "")+message)
+    err.reason=reason
+    err.http=code
+    return err
 
 
 _LIMIT=12*1024*1024
@@ -52,17 +75,58 @@ _HORDE="aihorde.net"
 _SUBMIT="/api/v2/generate/async"
 _STATUS="/api/v2/generate/status/"
 _FIND="/api/v2/find_user"
-_QUEUE_LIMIT=75
+_HEARTBEAT="/api/v2/status/heartbeat"
+_ANON_SLOT="horde_anon_image"
+_QUEUE_LIMIT=300
+_QUEUE_MAX=1800
 _POLL=3
 
+def _queue_window(start,end,now,estimate):
+    """Reuse the accepted job. Never extend beyond 30 min or trust bad ETAs."""
+    if type(estimate) is not int or estimate<=0:return end,_POLL
+    expiry=min(start+_QUEUE_MAX,now+estimate+90)
+    return max(end,expiry),max(_POLL,min(15,estimate//25))
+_PROBE_BUDGET=40
+_PROBE_FIRST=26
+_TLS_LOCK=threading.Lock()
+_TLS_CONTEXT=None
+_TLS_FACTORY=None
 
-def _credentials(slot,key,account):
+def _probe_tls(end):
+    """Share one default, verified SSLContext across credential probes.
+    Importing Windows roots can dominate first startup on a loaded machine."""
+    global _TLS_CONTEXT,_TLS_FACTORY
+    with _TLS_LOCK:
+        if time.monotonic()>=end:raise TimeoutError()
+        if _TLS_CONTEXT is None or _TLS_FACTORY is not ssl.create_default_context:
+            factory=ssl.create_default_context
+            _TLS_CONTEXT=factory()
+            _TLS_FACTORY=factory
+        return _TLS_CONTEXT
+
+
+def _credentials(slot,key,account,volunteer_consent=False):
     if not isinstance(slot,str) or slot not in PROVIDERS:
         raise ValueError("Неизвестный сервис изображений.")
+    if slot==_ANON_SLOT:
+        if volunteer_consent is not True:raise _failure("consent","Подтверди передачу публичных заданий AI Horde добровольцам.")
+        if key!="" or account!="":raise _failure("format","Для AI Horde без регистрации оставь ключ и аккаунт пустыми.")
+        return
+    if not isinstance(key,str) or not key.strip():
+        raise _failure("missing","Вставь API-ключ в поле выбранного сервиса.")
+    if slot in ("hf_image","horde_image") and key.lower().startswith(("bearer ","authorization:","apikey:","api-key:")):
+        raise _failure("format","Вставь только значение ключа, без Bearer, названия заголовка или кавычек.")
     if slot=="horde_image":
-        if (not isinstance(key,str) or not re.fullmatch(r"[a-zA-Z0-9_-]{10,100}",key)
-                or not key.strip("0") or key.startswith(("sk-","hf_","gsk_","AIza","nvapi-"))):
-            raise TryNext("Нужен личный ключ зарегистрированного пользователя AI Horde.")
+        if not key.strip("0"):
+            raise _failure("anonymous","Анонимный ключ AI Horde не подходит. Нужен личный API-ключ зарегистрированного аккаунта.")
+        if key.startswith(("sk-","hf_","gsk_","AIza","nvapi-","tvly-","github_pat_","ghp_","csk-")):
+            raise _failure("format","Этот ключ относится к другому сервису. Вставь личный API-ключ AI Horde.")
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{10,100}",key):
+            raise _failure("format","AI Horde · проверь формат. Вставь личный API-ключ без пробелов, имени и номера пользователя.")
+        return
+    if slot=="hf_image":
+        if not re.fullmatch(r"hf_[a-zA-Z0-9_-]{9,509}",key):
+            raise _failure("format","Hugging Face · вставь целый токен с префиксом hf_ без пробелов и кавычек. Ключ fal.ai сюда не подходит.")
         return
     if not isinstance(key,str) or not re.fullmatch(r"[a-zA-Z0-9._~+/=-]{12,512}",key):
         raise TryNext("Проверь формат ключа.")
@@ -93,6 +157,43 @@ def _auth_only(host,raw):
     return False
 
 
+def _probe_http(host,code):
+    # Identity probes are GET only. A 404 from find_user may mean an unknown
+    # user, while 403 does not by itself prove an invalid key or missing scope.
+    horde=host==_HORDE
+    if code==401:
+        return _failure("invalid_key",("AI Horde не принял ключ. Вставь действующий личный API-ключ." if horde else
+                        "Hugging Face не принял токен. Проверь, что токен hf_ скопирован полностью и не отозван."),code)
+    if code==403:
+        return _failure("forbidden",("Доступ к проверке AI Horde запрещён. Проверь доступ к аккаунту и сети." if horde else
+                        "Доступ к проверке Hugging Face запрещён. Проверь доступ к аккаунту и право "+_SCOPE+". По этому ответу права токена определить нельзя."),code)
+    if code==404 and horde:
+        return _failure("not_found","AI Horde не нашёл пользователя или адрес проверки. Сверь личный ключ в кабинете.",code)
+    if code in (404,410):return _failure("not_found","Адрес проверки токена недоступен. Ключ не проверен.",code)
+    if code==402:return _failure("quota_exhausted","Сервис запросил оплату. Проверь тариф и остаток кредитов.",code)
+    if code==429:return _failure("rate_limited","Слишком много запросов. Повтори проверку позже.",code)
+    if code==407:return _failure("proxy","Прокси требует входа. Проверь сетевые настройки Windows.",code)
+    if code in (408,504):return _failure("timeout","Истекло время проверки. Повтори позже.",code)
+    if 300<=code<400:return _failure("redirect","Перенаправление заблокировано. Ключ по другому адресу не отправлялся.",code)
+    if 500<=code<600:return _failure("service","Сервис временно недоступен. Проверь соединение и повтори позже.",code)
+    return _failure("http","Сервис отклонил проверку. Проверь формат API-ключа и доступ к сети.",code)
+
+
+def _network_error(reason,phase):
+    # A Python HTTPSConnection does not enforce browser CORS. Never treat a
+    # VPN, proxy or filtering as diagnosed solely from a transport exception.
+    detail={
+        "dns":"DNS не нашёл адрес сервиса.",
+        "tls":"Не удалось установить защищённое соединение TLS.",
+        "certificate":"Не удалось проверить сертификат TLS. Проверь дату и время Windows.",
+        "timeout":"Истекло время ожидания ответа.",
+        "refused":"Сервис отклонил соединение.",
+        "interrupted":"Соединение прервано.",
+        "response":"Сервис вернул неполный ответ."
+    }.get(reason,"Не удалось связаться с сервисом.")
+    return _failure(reason,detail+" Этап — "+phase+". HTTP-код не получен. Проверь доступ к сети, прокси и VPN. Проверка идёт напрямую из приложения, CORS браузера не применяется.")
+
+
 def _http_error(code,checking):
     if code==401 or (code==403 and checking):
         return TryNext("HTTP %s · нет доступа. Проверь ключ и права."%code)
@@ -108,10 +209,57 @@ def _http_error(code,checking):
 
 def _request(host,path,key,cancel=None,body=None,content_type="application/json",accept="application/json",
              *,delete=False,timeout=None):
+    # One extra attempt only for the read-only identity and health endpoints. Never
+    # resubmit a job, retry an HTTP refusal or interfere with status polling.
+    if not delete and body is None and (host,path) in ((_HF,"/api/whoami-v2"),(_HORDE,_FIND),(_HORDE,_HEARTBEAT)):
+        end=time.monotonic()+(_PROBE_BUDGET if timeout is None else min(timeout,_PROBE_BUDGET))
+        for attempt in range(2):
+            budget=min(_PROBE_BUDGET-_PROBE_FIRST if attempt else _PROBE_FIRST,max(.01,end-time.monotonic()))
+            try:
+                return _request_once(host,path,key,cancel,timeout=budget,alternate=bool(attempt))
+            except TryNext as exc:
+                reason=getattr(exc,"reason","")
+                if (attempt or time.monotonic()>=end or (cancel and cancel.is_set())
+                        or getattr(exc,"http",0) or not (reason=="timeout" or (
+                        getattr(exc,"before_send",False) and reason in ("dns","network","refused","interrupted")))):
+                    raise
+    return _request_once(host,path,key,cancel,body,content_type,accept,delete=delete,timeout=timeout)
+
+
+def _probe_socket(address,end,cancelled,stage,alternate):
+    """Keep normal DNS order but don't spend the whole probe budget on a dead IP.
+
+    Only the TCP dialer is replaced. HTTPSConnection still negotiates TLS,
+    sends SNI and validates the certificate for the original hostname.
+    """
+    stage("DNS")
+    addresses=list(dict.fromkeys(socket.getaddrinfo(*address,type=socket.SOCK_STREAM)))
+    if not addresses:raise socket.gaierror()
+    if alternate:addresses=addresses[1:]+addresses[:1]
+    for i,(family,kind,proto,_,addr) in enumerate(addresses):
+        stage("TCP")
+        remaining=end-time.monotonic()
+        if cancelled() or remaining<=0:raise TimeoutError()
+        sock=socket.socket(family,kind,proto)
+        try:
+            sock.settimeout(min(3.,remaining) if i+1<len(addresses) else remaining)
+            sock.connect(addr)
+            stage("согласование TLS")
+            remaining=end-time.monotonic()
+            if cancelled() or remaining<=0:raise TimeoutError()
+            sock.settimeout(remaining)
+            return sock
+        except OSError:
+            sock.close()
+            if i+1==len(addresses):raise
+
+
+def _request_once(host,path,key,cancel=None,body=None,content_type="application/json",accept="application/json",
+                  *,delete=False,timeout=None,alternate=False):
     """No proxies, URL parameters containing prompts, or cross-host redirects."""
     horde=host==_HORDE
     submit=horde and path==_SUBMIT
-    checking=body is None and (not horde or path==_FIND)
+    checking=body is None and (not horde or path in (_FIND,_HEARTBEAT))
     if delete and not (horde and path.startswith(_STATUS)):raise ValueError(_INVALID)
     small=checking or (horde and not path.startswith(_STATUS))
     limit=1024**2 if small else _LIMIT*4//3+65536
@@ -121,22 +269,37 @@ def _request(host,path,key,cancel=None,body=None,content_type="application/json"
     done=threading.Event()
     aborted=threading.Event()
     sent=False
+    probe=checking and host in (_HF,_HORDE)
+    failure="network"
+    phase="подготовка TLS"
+    status=0
     result=[]
 
     def cancelled():
         return aborted.is_set() or (cancel is not None and cancel.is_set())
 
+    def stage(label):
+        nonlocal phase
+        phase=label
+
     def run():
-        nonlocal sent
+        nonlocal sent,failure,status,phase
         conn=None
         try:
             if cancelled():return
-            conn=http.client.HTTPSConnection(host,timeout=min(8,timeout),context=ssl.create_default_context())
+            ctx=_probe_tls(end) if probe else ssl.create_default_context()
+            if cancelled() or time.monotonic()>=end:return
+            phase="соединение"
+            budget=max(.1,end-time.monotonic()) if probe else min(8,timeout)
+            conn=http.client.HTTPSConnection(host,timeout=budget,context=ctx)
+            if probe and getattr(conn,"_create_connection",None) is socket.create_connection:
+                conn._create_connection=lambda address,*_: _probe_socket(address,end,cancelled,stage,alternate)
             conn.connect()
-            headers={"Accept":accept,"Accept-Encoding":"identity"}
+            headers={"Accept":accept,"Accept-Encoding":"identity","User-Agent":"AstraOS/1.1.1"}
+            if checking:headers["Cache-Control"]="no-store"
             if horde:
                 headers["Client-Agent"]="AstraOS:1.1.1:github.com/Nikolay123d/astra-os"
-                if submit or checking:headers["apikey"]=key
+                if submit or path==_FIND:headers["apikey"]=key
             else:headers["Authorization"]="Bearer "+key
             if body is not None:headers["Content-Type"]=content_type
             with ticket:
@@ -145,14 +308,21 @@ def _request(host,path,key,cancel=None,body=None,content_type="application/json"
                 if cancelled() or time.monotonic()>=end:return
                 conn.sock.settimeout(max(.1,end-time.monotonic()))
                 sent=True
+                phase="ожидание HTTP-ответа"
             conn.request("DELETE" if delete else "GET" if body is None else "POST",path,body=body,headers=headers)
             response=conn.getresponse()
+            status=response.status
             if response.getheader("finish-reason","").upper() in {"CONTENT_FILTERED","FILTERED","SAFETY"}:
                 result.append(ValueError(_BLOCKED))
                 return
             if response.status!=200 and not (submit and response.status==202):
-                auth=not checking and response.status==403 and _auth_only(host,response.read(8193))
-                error=_http_error(response.status,checking or auth)
+                denied=response.read(8193) if not checking and response.status==403 else b""
+                auth=bool(denied) and _auth_only(host,denied)
+                error=_probe_http(host,response.status) if probe else _http_error(response.status,checking or auth)
+                if horde and path==_HEARTBEAT and response.status in (401,402,403,404):
+                    error=_failure("service","Публичный статус AI Horde недоступен. Проверь доступ к сервису.",response.status)
+                if auth and host=="router.huggingface.co" and b"does not have sufficient permissions" in denied.lower():
+                    error=_failure("scope_missing","Hugging Face · проверь право "+_SCOPE+".",403)
                 if response.status in (402,429):
                     seconds=response.getheader("Retry-After","")
                     if isinstance(seconds,str) and seconds.isdigit() and len(seconds)<8:error.retry_after=int(seconds)
@@ -160,11 +330,12 @@ def _request(host,path,key,cancel=None,body=None,content_type="application/json"
                         payload=response.read(4096)
                         if re.search(rb"insufficient_quota|quota_exceeded|out of credits|insufficient credits|exceeded your monthly",payload,re.I):
                             error.reason="quota_exhausted"
+                            if probe:error.args=("HTTP 429 · исчерпана квота. Проверь баланс и дату обновления кредитов.",)
                 result.append(error)
                 return
             n=response.getheader("Content-Length")
             if n is not None and (not n.isdecimal() or int(n)>limit):
-                result.append(ValueError(_INVALID))
+                result.append(_failure("response","Некорректный размер ответа при проверке ключа.",status) if probe else ValueError(_INVALID))
                 return
             data=bytearray()
             # Once submitted, collect the job UUID even if Stop was pressed so
@@ -176,8 +347,22 @@ def _request(host,path,key,cancel=None,body=None,content_type="application/json"
                     return
                 data.extend(chunk)
                 if len(data)>limit:
-                    result.append(ValueError(_INVALID))
+                    result.append(_failure("response","Слишком большой ответ при проверке ключа.",status) if probe else ValueError(_INVALID))
                     return
+        except socket.gaierror:
+            failure="dns"
+        except ssl.SSLCertVerificationError:
+            failure="certificate"
+        except ssl.SSLError:
+            failure="tls"
+        except TimeoutError:
+            failure="timeout"
+        except ConnectionRefusedError:
+            failure="refused"
+        except (ConnectionResetError,ConnectionAbortedError,http.client.RemoteDisconnected):
+            failure="interrupted"
+        except http.client.HTTPException:
+            failure="response"
         except Exception:
             # Never include an HTTP body, token, SSL error or request URL in a reply.
             pass
@@ -197,6 +382,13 @@ def _request(host,path,key,cancel=None,body=None,content_type="application/json"
         aborted.set()
         issued=sent
     if stopped and not (submit and result and isinstance(result[0],bytes)):raise ValueError(_STOP)
+    if probe and not result:
+        if status:
+            if status!=200:raise _probe_http(host,status)
+            raise _failure("response","Проверка прервалась до получения полного ответа. Повтори позже.",status)
+        err=_network_error("timeout" if time.monotonic()>=end else failure,phase)
+        err.before_send=not issued
+        raise err
     if not issued:raise TryNext("Соединение с сервисом не установлено. Запрос не отправлен.")
     if not result:raise ValueError("Сервис не подтвердил проверку ключа." if checking else _UNKNOWN)
     if isinstance(result[0],ValueError):raise result[0]
@@ -208,11 +400,55 @@ def _horde_user(key,cancel=None):
     raw=_request(_HORDE,_FIND,key,cancel)
     try:
         user=json.loads(raw)
-        if (type(user["id"]) is int and user["id"]>0 and
-                user["username"].endswith("#"+str(user["id"])) and not user.get("anonymous")):
+        name,uid=user["username"],str(user["id"])
+        if not isinstance(name,str):raise ValueError()
+        if user.get("anonymous") or uid=="0":
+            raise _failure("anonymous","AI Horde сообщил об анонимном аккаунте. Нужен личный ключ.",200)
+        if re.search(r" \(Shared Key(?:: |[)])",name):
+            raise _failure("shared","AI Horde распознал общий ключ. Для этого режима нужен личный ключ аккаунта.",200)
+        if re.fullmatch(r"[1-9][0-9]{0,18}",uid) and name.endswith("#"+uid) and name.rsplit("#",1)[0].strip():
             return
-    except Exception:pass
-    raise TryNext("AI Horde не подтвердил зарегистрированный аккаунт. Задание не отправлено.")
+    except TryNext:raise
+    except (ValueError,TypeError,KeyError):pass
+    raise _failure("response","AI Horde не подтвердил данные личного аккаунта. Задание не отправлено.",200)
+
+
+def _hf_user(key):
+    """Verify identity only. Fine-grained user permissions are distinct from
+    permissions for an organization or a repo. This client bills no org."""
+    raw=_request(_HF,"/api/whoami-v2",key)
+    try:
+        user=json.loads(raw)
+        if not (isinstance(user,dict) and isinstance(user.get("name"),str) and user["name"].strip()
+                and type(user.get("id")) in (str,int) and user["id"]):raise ValueError()
+    except (ValueError,TypeError):
+        raise _failure("response","Ответ Hugging Face не подтвердил аккаунт. Ключ не сохранён.",200) from None
+    auth=user.get("auth")
+    token=auth.get("accessToken") if isinstance(auth,dict) else None
+    rights=token.get("fineGrained") if isinstance(token,dict) else None
+    if isinstance(rights,dict):
+        scoped=rights.get("scoped")
+        known=isinstance(scoped,list) or isinstance(rights.get("global"),list)
+        permissions=[]
+        for field in ("global","ownUserPermissions"):
+            group=rights.get(field)
+            if isinstance(group,list):
+                permissions.extend(group)
+                known=known or field=="ownUserPermissions"
+        for row in scoped if isinstance(scoped,list) else []:
+            if not isinstance(row,dict):continue
+            owner=row.get("entity")
+            if not isinstance(owner,dict) or owner.get("type")!="user":continue
+            if owner.get("id") and owner["id"]!=user["id"]:continue
+            if owner.get("name") and owner["name"]!=user["name"]:continue
+            if isinstance(row.get("permissions"),list):permissions.extend(row["permissions"])
+        if "inference.serverless.write" in permissions:
+            return CheckMessage("HTTP 200 · Hugging Face подтвердил токен и право "+_SCOPE+". Генерацию и баланс не проверяла.","scope_ok",200)
+        if known:
+            raise _failure("scope_missing","Токен действителен, но для личного аккаунта нет права "+_SCOPE+". Создай fine-grained токен с этим правом.",200)
+    # Older tokens and incomplete scope metadata cannot establish inference
+    # availability. Do not start a billable generation just to test a token.
+    return CheckMessage("HTTP 200 · Токен Hugging Face действителен. Право "+_SCOPE+" не подтверждено. Проверь его в кабинете. Генерацию и баланс не проверяла.","scope_unknown",200)
 
 
 def _horde_picture(response):
@@ -229,13 +465,20 @@ def _horde_picture(response):
     except Exception:raise ValueError(_INVALID) from None
 
 
-def _horde(key,prompt,cancel):
-    end=time.monotonic()+_QUEUE_LIMIT
-    _horde_user(key,cancel)
+class QueueExpired(ValueError):
+    """An accepted job must not be sent to a different provider."""
+
+def _horde(key,prompt,cancel,anonymous=False,on_queue=None):
+    start=time.monotonic()
+    end=start+_QUEUE_LIMIT
+    interval=_POLL
+    if not anonymous:_horde_user(key,cancel)
     payload=dict(prompt=prompt,models=[PROVIDERS["horde_image"]["model"]],
                  params=dict(n=1,width=512,height=512,steps=20),trusted_workers=True,
-                 nsfw=False,censor_nsfw=True,replacement_filter=True,shared=False,r2=False)
-    raw=_request(_HORDE,_SUBMIT,key,cancel,json.dumps(payload,ensure_ascii=False).encode("utf8"))
+                 nsfw=False,censor_nsfw=True,replacement_filter=True,shared=anonymous,r2=False)
+    # Public anonymous identifier documented by AI Horde. Send only to the
+    # fixed submission endpoint, never persist or expose as a personal key.
+    raw=_request(_HORDE,_SUBMIT,"0000000000" if anonymous else key,cancel,json.dumps(payload,ensure_ascii=False).encode("utf8"))
     try:
         job=json.loads(raw)["id"]
         if not re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",job):raise ValueError()
@@ -244,7 +487,7 @@ def _horde(key,prompt,cancel):
     def remaining():
         if cancel is not None and cancel.is_set():raise ValueError(_STOP)
         left=end-time.monotonic()
-        if left<=0:raise ValueError("AI Horde не успел завершить задание. Повтор отключён.")
+        if left<=0:raise QueueExpired("AI Horde не успел завершить задание. Повтор отключён.")
         return left
 
     def poll(path):
@@ -252,7 +495,13 @@ def _horde(key,prompt,cancel):
             data=_request(_HORDE,path+job,key,cancel,timeout=min(12,remaining()))
         except TryNext:
             # An accepted job must never be resubmitted or cascaded, even on 429.
+            remaining()
             raise ValueError(_UNKNOWN) from None
+        except ValueError as exc:
+            # A status GET can hit the remaining deadline mid-flight. Distinguish
+            # that timeout from an unconfirmed POST without resubmitting the job.
+            if str(exc)==_UNKNOWN:remaining()
+            raise
         try:
             obj=json.loads(data)
             if type(obj["done"]) is not bool:raise ValueError()
@@ -262,7 +511,7 @@ def _horde(key,prompt,cancel):
     complete=False
     try:
         while True:
-            next_check=time.monotonic()+_POLL
+            next_check=time.monotonic()+interval
             while True:
                 left=remaining()
                 delay=next_check-time.monotonic()
@@ -272,6 +521,12 @@ def _horde(key,prompt,cancel):
             if status.get("faulted"):
                 raise ValueError("AI Horde сообщил о сбое задания. Повтор отключён.")
             if status["done"]:break
+            end,interval=_queue_window(start,end,time.monotonic(),status.get("wait_time"))
+            if on_queue:
+                # The payload is untrusted. Send only bounded integers to the UI.
+                values={k:v for k in ("queue_position","wait_time")
+                        if type(v:=status.get(k)) is int and 0<=v<=1000000}
+                if values:on_queue(values)
         complete=True
         return _horde_picture(poll(_STATUS))
     finally:
@@ -281,13 +536,20 @@ def _horde(key,prompt,cancel):
             except Exception:pass
 
 
-def check(slot,key,account=""):
+def check(slot,key,account="",*,volunteer_consent=False):
     """Check identity/catalog/balance without starting a generation."""
     try:
-        _credentials(slot,key,account)
+        _credentials(slot,key,account,volunteer_consent)
+        if slot==_ANON_SLOT:
+            raw=_request(_HORDE,_HEARTBEAT,"")
+            try:state=json.loads(raw)
+            except ValueError:state=None
+            if not isinstance(state,dict) or state.get("message")!="OK":
+                raise _failure("service","AI Horde не подтвердил готовность сервиса. Попробуй позже.",200)
+            return True,CheckMessage("HTTP 200 · AI Horde отвечает. Генерация не запускалась, место в очереди не гарантировано.","heartbeat_ok",200)
         if slot=="horde_image":
             _horde_user(key)
-            return True,"Личный ключ AI Horde подтверждён. Генерация не запускалась."
+            return True,CheckMessage("HTTP 200 · Личный ключ AI Horde подтверждён. Генерация не запускалась.","identity_ok",200)
         if slot=="cf_image":
             raw=_request("api.cloudflare.com","/client/v4/accounts/"+account+"/ai/models/search?search=flux-1-schnell",key)
             data=json.loads(raw)
@@ -296,14 +558,16 @@ def check(slot,key,account=""):
                     return True,"Каталог и модель доступны. Генерация не проверялась."
                 return False,"Доступ к каталогу есть, но модель не найдена."
         elif slot=="hf_image":
-            data=json.loads(_request("huggingface.co","/api/whoami-v2",key))
-            if data.get("id") and data.get("name"):
-                return True,"Токен действителен. Право на генерацию и остаток квоты не проверялись."
+            return True,_hf_user(key)
         else:
             credits=json.loads(_request("api.stability.ai","/v1/user/balance",key))["credits"]
             if type(credits) in (float,int) and math.isfinite(credits) and credits>=0:
                 return True,("Баланс доступен. Генерация не проверялась." if credits else "Ключ действителен, кредитов нет.")
-    except TryNext as exc:return False,str(exc)
+    except TryNext as exc:
+        if slot in ("hf_image","horde_image",_ANON_SLOT):
+            if not hasattr(exc,"http"):return False,CheckMessage("Проверка ключа прервалась. Проверь доступ к сети.","network")
+            return False,CheckMessage(str(exc),exc.reason,exc.http,getattr(exc,"retry_after",None))
+        return False,str(exc)
     except Exception:pass
     return False,"Проверить ключ не удалось. Генерация не запускалась."
 
@@ -329,17 +593,17 @@ def _pixels(data):
     return data
 
 
-def generate(slot,key,prompt,cancel,account=""):
+def generate(slot,key,prompt,cancel,account="",*,volunteer_consent=False,on_queue=None):
     """Submit exactly one prompt. Only TryNext permits automatic fallback."""
-    _credentials(slot,key,account)
+    _credentials(slot,key,account,volunteer_consent)
     if not isinstance(prompt,str) or not 1<=len(prompt.strip())<=2048 or len(prompt)>2048 or re.search(r"[\x00\ud800-\udfff]",prompt):
         raise ValueError("Введи описание изображения до 2048 символов.")
     from documents117 import secret_rule
-    if secret_rule(prompt) or key in prompt or (isinstance(account,str) and account and account in prompt):
+    if secret_rule(prompt) or (key and key in prompt) or (isinstance(account,str) and account and account in prompt):
         raise ValueError("Убери конфиденциальные данные из описания.")
     if cancel is not None and cancel.is_set():raise ValueError(_STOP)
-    if slot=="horde_image":
-        data=_horde(key,prompt,cancel)
+    if slot in ("horde_image",_ANON_SLOT):
+        data=_horde(key,prompt,cancel,slot==_ANON_SLOT,on_queue)
     elif slot=="stability_image":
         payload,mime=_multipart(prompt)
         data=_request("api.stability.ai","/v2beta/stable-image/generate/core",key,cancel,payload,mime,"image/*")

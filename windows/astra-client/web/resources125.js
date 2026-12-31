@@ -17,6 +17,16 @@ window.Resources125=(()=>{
     unavailable:t("Сервис недоступен","Сервіс недоступний","Unavailable"),
     success:t("Готово","Готово","Success"),failed:t("Ошибка","Помилка","Failed"),
     ok:"OK",network:t("Нет ответа","Немає відповіді","No response"),blocked:t("Заблокировано","Заблоковано","Blocked"),
+    format:t("Проверь формат ключа","Перевір формат ключа","Check key format"),
+    missing:t("Ключ не задан","Ключ не вказано","No key"),scope_missing:t("Нет права","Немає права","Missing permission")+" Make calls to Inference Providers",
+    dns:t("Ошибка DNS","Помилка DNS","DNS error"),tls:t("Ошибка TLS","Помилка TLS","TLS error"),
+    certificate:t("Ошибка сертификата","Помилка сертифіката","Certificate error"),proxy:t("Проверь прокси","Перевір проксі","Check proxy"),
+    refused:t("Соединение отклонено","З’єднання відхилено","Connection refused"),interrupted:t("Соединение прервано","З’єднання перервано","Connection interrupted"),
+    response:t("Ответ не подтверждён","Відповідь не підтверджено","Unverified response"),
+    service:t("Сервис недоступен","Сервіс недоступний","Service unavailable"),forbidden:t("Нет доступа","Немає доступу","Access denied"),
+    not_found:t("Данные не найдены","Дані не знайдено","Not found"),anonymous:t("Нужен личный ключ","Потрібен особистий ключ","Personal key required"),
+    shared:t("Общий ключ","Спільний ключ","Shared key"),redirect:t("Перенаправление запрещено","Переспрямування заборонене","Redirect blocked"),
+    http:t("Ошибка HTTP","Помилка HTTP","HTTP error"),
     rejected:t("Результат отклонён","Результат відхилено","Rejected"),empty:t("Пустой ответ","Порожня відповідь","Empty response"),
     cancelled:t("Отменено","Скасовано","Cancelled"),cooldown:t("Пауза","Пауза","Cooldown"),
     no_safe_results:t("Нет подходящих результатов","Немає відповідних результатів","No suitable results"),
@@ -58,7 +68,10 @@ window.Resources125=(()=>{
     t("Выбери один или несколько сервисов. После успешной проверки хотя бы одного ключа я продолжу запрос в этом чате.",
       "Вибери один або кілька сервісів. Після успішної перевірки хоча б одного ключа я продовжу запит у цьому чаті.",
       "Choose one or more services. Once at least one key is verified, I’ll resume this request in this chat.");
-   card.append(node("div",note));
+   card.append(node("div",images&&!done?
+     t("Можно выбрать AI Horde без регистрации или сервис со своим ключом. После подтверждения я продолжу запрос в этом чате.",
+       "Можна вибрати AI Horde без реєстрації або сервіс із власним ключем. Після підтвердження я продовжу запит у цьому чаті.",
+       "Choose AI Horde without registration or use your own service key. Once confirmed, I’ll resume in this chat."):note));
    const links=node("div",""),panel=node("div",""),feedback=node("div","");
    panel.hidden=true;links.className="resourceLinks125";feedback.setAttribute("role","status");
    card.append(links,panel,feedback);el.append(card);
@@ -113,26 +126,27 @@ window.Resources125=(()=>{
      return message;
    };
    function provider(slot,meta){
+     const anonymous=slot==="horde_anon_image";
      const row=node("div",""),head=node("div",""),label=node("label",""),tick=node("input","");
      row.className="resourceSlot125";row.dataset.slot=slot;tick.type="checkbox";
      label.append(tick,node("span",meta.name||slot));
-     const open=button("open",t("Получить ключ","Отримати ключ","Get key")+" ↗",async()=>{
+     const open=button("open",(anonymous?t("Условия сервиса","Умови сервісу","Terms"):t("Получить ключ","Отримати ключ","Get key"))+" ↗",async()=>{
        const r=await rpc("resource125",{action:"open",layer,slot});
        if(current())feedback.textContent=clean(r);
      });
      head.append(label,open);row.append(head);
-     const state=stateText(meta.status,t)||(meta.connected?stateText("active",t):"");
+     const state=anonymous&&!meta.connected?"":stateText(meta.reason||(!meta.connected&&meta.status==="disabled"?"missing":meta.status),t)||(meta.connected?stateText("active",t):"");
      const note=[state,meta.model,meta.quota].filter(Boolean).join(" · ");
      if(note)row.append(node("div",note));
      const inputs=node("div",""),key=secret(t("API-ключ","API-ключ","API key")+" · "+meta.name,llm?500:1024),account=meta.account?secret("Account ID · "+meta.name,96):null;
      inputs.className="serviceFields125";inputs.hidden=true;
      if(account)inputs.append(account);inputs.append(key);
      const result=node("div","");result.setAttribute("role","status");
-     row.append(inputs,result);
+     if(!anonymous)row.append(inputs);row.append(result);
      tick.onchange=e=>{
        if(!e.isTrusted||busy||!current()){tick.checked=selected.has(slot);return}
        inputs.hidden=!tick.checked;
-       if(tick.checked){selected.set(slot,{meta,key,account,result});(account||key).focus()}
+       if(tick.checked){selected.set(slot,{meta,key,account,result,anonymous});if(!anonymous)(account||key).focus()}
        else{selected.delete(slot);key.value="";if(account)account.value=""}
        updateRank();
      };
@@ -143,15 +157,21 @@ window.Resources125=(()=>{
      const warning=t("AI Horde передаёт описание изображения компьютеру добровольца, в том числе при переключении сервисов. Не добавляй личные данные. Разрешить передачу?",
       "AI Horde передає опис зображення комп’ютеру добровольця, зокрема під час зміни сервісів. Не додавай особистих даних. Дозволити передачу?",
       "AI Horde shares the prompt with a volunteer computer, including on fallback. Don’t include personal data. Allow this?");
-     for(const {meta,key,account} of selected.values()){
+     for(const {meta,key,account,anonymous} of selected.values()){
+       if(anonymous)continue;
        if(!key.value.trim()||account&&!account.value.trim()){feedback.textContent=t("Заполни поля","Заповни поля","Complete the fields")+" · "+meta.name;return}
      }
+     if(selected.has("horde_anon_image")&&!confirm(t(
+       "AI Horde без регистрации передаст описание добровольцу, в том числе при переключении сервисов. Задания публичные. Описание и картинку могут увидеть другие люди. Низкий приоритет. Не добавляй личные данные. Разрешить передачу?",
+       "AI Horde без реєстрації передасть опис добровольцю, зокрема під час зміни сервісів. Завдання публічні. Опис і зображення можуть побачити інші люди. Низький пріоритет. Не додавай особистих даних. Дозволити передачу?",
+       "AI Horde without registration shares your prompt with a volunteer, including on fallback. Anonymous jobs are public and have low priority. Other people may see the prompt and result. Don’t include personal data. Allow this?")))return;
      if(selected.has("horde_image")&&!confirm(warning))return;
      const ok=[];
-     for(const [slot,{meta,key,account,result}] of selected){
+     for(const [slot,{meta,key,account,result,anonymous}] of selected){
        if(!ready()){clear();return}
        feedback.textContent=t("Проверяю","Перевіряю","Checking")+" · "+meta.name+"…";
-       const payload={action:"check",layer,slot,key:key.value.trim(),account:account?.value.trim()||"",volunteerConsent:slot==="horde_image"};
+       if(anonymous||slot==="hf_image"||slot==="horde_image")feedback.textContent+=t(" До 40 с с учётом повторного соединения."," До 40 с з урахуванням повторного з’єднання."," Up to 40 s including a retry.");
+       const payload=anonymous?{action:"check",layer,slot,volunteerConsent:true}:{action:"check",layer,slot,key:key.value.trim(),account:account?.value.trim()||"",volunteerConsent:slot==="horde_image"};
        key.value="";if(account)account.value="";
        let r;
        try{r=await rpc("resource125",payload)}catch{r={ok:false}}
@@ -159,7 +179,10 @@ window.Resources125=(()=>{
        result.textContent=clean(r,[payload.key,payload.account]);
        if(r.ok===true){ok.push(slot);if(llm)profile(r.profile,ok)}
      }
-     if(!ok.length){feedback.textContent=t("Нет проверенных ключей. Проверь данные.","Немає перевірених ключів. Перевір дані.","No keys verified. Check your entries.");return}
+     if(!ok.length){
+       feedback.textContent=selected.has("horde_anon_image")?t("Нет доступных сервисов. См. причину выше.","Немає доступних сервісів. Причина вище.","No service available. See the error above."):t("Нет проверенных ключей. См. причину рядом с сервисом.","Немає перевірених ключів. Дивись причину біля сервісу.","No keys verified. Check the message next to the service.");
+       selected.values().next().value.result.scrollIntoView({block:"nearest"});return;
+     }
      if(done){
        panel.hidden=true;choose.hidden=true;
        feedback.textContent=t("Подключено для следующих запросов","Підключено для наступних запитів","Connected for future requests")+" · "+ok.map(k=>selected.get(k).meta.name).join(" → ");
@@ -180,11 +203,14 @@ window.Resources125=(()=>{
        "Пріоритет задається порядком вибору. Перевірка й запити можуть витрачати квоту. Перевір умови тарифів. Запит може передаватися підключеним сервісам по черзі.",
        "Selection order sets priority. Checks and requests can use your quota. Check pricing. Connected services may receive your request in turn.")));
      const groups=[
+       [["free"],t("Бесплатная очередь","Безкоштовна черга","Free queue")],
        [["regular"],t("Регулярные квоты","Регулярні квоти","Recurring quotas")],
        [["starter","trial"],t("Стартовые и пробные","Стартові й пробні","Starter and trial")],
        [[],t("Другие условия","Інші умови","Other terms")]
      ];
      const rest=new Set(slots);
+     if(images&&slots.length===5&&slots.includes("horde_anon_image")&&slots.includes("horde_image"))
+       panel.prepend(node("small",t("4 поставщика · 5 способов подключения","4 постачальники · 5 способів підключення","4 providers · 5 connection options")));
      for(const [types,title] of groups){
        const group=Array.from(rest).filter(s=>providers[s]&&(!types.length||types.includes(providers[s].quotaType)));
        if(!group.length)continue;
@@ -204,5 +230,5 @@ window.Resources125=(()=>{
      search?t("Продолжить с открытым поиском","Продовжити з відкритим пошуком","Continue with open search"):
      t("Пропустить","Пропустити","Skip"),()=>resume("skip")));
  }
- return {render,take};
+ return {render,take,status:code=>stateText(code,ru=>ru)};
 })();

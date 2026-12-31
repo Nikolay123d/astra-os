@@ -437,7 +437,8 @@ window.Aurora113=(()=>{
      if(next&&typeof next==="string"&&next!==phase){phase=next;part=""}
      const info=msg.document||msg.progress||msg;
      const valid=(a,b)=>Number.isSafeInteger(a)&&Number.isSafeInteger(b)&&b>0&&a>=0&&a<=b;
-     if(valid(info.done,info.planned))completed=[info.done,info.planned];
+     if(phase==="image125"){completed=null;part=""}
+     else if(valid(info.done,info.planned))completed=[info.done,info.planned];
      if(valid(msg.part,msg.parts)&&msg.part>0)part=msg.part+"/"+msg.parts;
      const n=completed?completed.join("/"):"";
      const label=phase==="image125"?t("Генерация изображения","Створення зображення","Image generation"):kind==="photo"?t("Поиск фотографий","Пошук фотографій","Photo search"):
@@ -447,7 +448,15 @@ window.Aurora113=(()=>{
      paper.hidden=kind==="photo";photo.hidden=kind==="document";
      count.hidden=!completed;set(count,n);progress.hidden=!completed;
      if(completed){progress.max=completed[1];progress.value=completed[0];progress.setAttribute("aria-label",label)}
-     const current=phase==="image125"?(t("Создаю изображение","Створюю зображення","Generating image")+(msg.generator?" · "+msg.generator:"")):phase==="photos"||phase==="photo"||(phase==="sources"&&kind==="photo")?
+     const queue=msg.queue;
+     const seconds=queue?.wait_time;
+     const eta=Number.isSafeInteger(seconds)&&seconds>0?
+       seconds>=60?"≈ "+Math.ceil(seconds/60)+t(" мин"," хв"," min"):"≈ "+seconds+t(" с"," с"," s"):"";
+     const waiting=queue&&phase==="image125"?[
+       Number.isSafeInteger(queue.queue_position)?t("Место в очереди","Місце в черзі","Queue position")+" "+queue.queue_position:"",
+       eta
+     ].filter(Boolean).join(" · "):"";
+     const current=waiting?"AI Horde · "+waiting:phase==="image125"?(t("Создаю изображение","Створюю зображення","Generating image")+(msg.generator?" · "+msg.generator:"")):phase==="photos"||phase==="photo"||(phase==="sources"&&kind==="photo")?
        t("Ищу фотографии…","Шукаю фотографії…","Looking for photos…"):stage122(lang,phase);
      const action=hint|| (pending?(paused?t("Возобновляю…","Відновлюю…","Resuming…"):t("Запрашиваю паузу…","Запитую паузу…","Requesting a pause…")):
        paused?t("На паузе","Призупинено","Paused"):current+(part?" · "+part:""));
@@ -637,7 +646,14 @@ window.Aurora113=(()=>{
       : m.toolStatus?.search==="unverified"?t("Ссылки повторно не открывались.","Посилання повторно не відкривалися.","Links were not reopened."):
         m.toolStatus?.search==="unavailable"?t("Материалы получить не удалось.","Не вдалося отримати матеріали.","Could not retrieve sources."):
         t("Нет ссылок для показа.","Немає посилань для показу.","No links to display.");
-    list.append(node("small",info));
+    const coverage=m.evidenceCoverage;
+    if(coverage?.pages>0 && Number.isSafeInteger(coverage.domains) && Number.isSafeInteger(coverage.requiredDomains)){
+      const counts=node("small", t("Прочитано страниц","Прочитано сторінок","Pages read")+" · "+
+        coverage.pages+" · "+t("Разных доменов","Різних доменів","Distinct domains")+" · "+
+        coverage.domains+" ("+t("цель","ціль","target")+" ≥ "+coverage.requiredDomains+")"+(reused?" · "+t("Из кэша","Із кешу","Cached")+" "+reused:""));
+      if(m.sourceShortfall)counts.className="uncertain120";
+      list.append(counts);
+    }else list.append(node("small",info));
   }else if(cards.length)tools.append(node("strong",t("Источники","Джерела","Sources")));
   for(const r of cards){
     const entry=entries.find(e=>sameEntry(e,r)),id=String(entry?.id??"").replace(/^S(?=\d)/i,"");

@@ -261,7 +261,7 @@ class Images(unittest.TestCase):
     def test_horde_timeout_after_submission(self):
         self.queue(Reply(200,dict(done=False),{}))
         with patch.object(api,"_QUEUE_LIMIT",.05),patch.object(api,"_POLL",1):
-            self.blocked(HO)
+            self.blocked(HO,expected=api.QueueExpired)
         self.assertEqual(self.methods(),["GET","POST","DELETE"])
 
     def test_horde_never_uses_untrusted_job_id_in_path(self):

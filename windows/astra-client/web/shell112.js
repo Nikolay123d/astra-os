@@ -231,6 +231,7 @@ window.Shell112=(()=>{
      input.placeholder=label;input.setAttribute("aria-label",label);return input;
    }
    function build(slot,meta){
+     const anonymous=slot==="horde_anon_image";
      const row=node("div",""),head=node("div",""),status=node("span","");
      row.className="serviceCard125";row.dataset.service=slot;
      head.className="serviceHead125";
@@ -241,7 +242,7 @@ window.Shell112=(()=>{
      const form=node("div",""),key=field("API-ключ · "+meta.name,1024);
      form.className="serviceFields125";
      const account=meta.account?field("Account ID · "+meta.name,96):null;
-     if(account)form.append(account);form.append(key);row.append(form);
+     if(account)form.append(account);form.append(key);if(!anonymous)row.append(form);
      const bar=node("div",""),result=node("div","");
      result.className="serviceResult125";result.setAttribute("role","status");
      bar.className="serviceActions125";
@@ -250,28 +251,46 @@ window.Shell112=(()=>{
          if(!event.isTrusted||serviceBusy||button.disabled||!current())return;
          if(action!=="open"&&(working||connecting))return;
          const payload={action,slot};
-         if(action==="check"){
+         if(action==="check"&&anonymous){
+           if(!confirm("AI Horde без регистрации передаст запрос добровольцу, в том числе при автоматическом переключении сервисов. Задания публичные. Описание и результат могут увидеть другие люди. Приоритет низкий. Не добавляй личные данные. Разрешить передачу и включить этот режим?")){
+             result.textContent="Подключение отменено. Запрос не отправляла.";return;
+           }
+           payload.volunteerConsent=true;
+         }else if(action==="check"){
            payload.key=key.value.trim();payload.account=account?.value.trim()||"";
            if(!payload.key||account&&!payload.account){
              result.textContent=!payload.key?"Введи API-ключ.":"Введи идентификатор аккаунта.";
              (!payload.key?key:account).focus();return;
            }
            if(slot==="horde_image"){
-             if(!confirm("AI Horde передаёт описание изображения компьютеру добровольца, в том числе при автоматическом переключении сервисов. Не добавляй личные данные. Разрешить такую передачу и подключить AI Horde?"))return;
+             if(!confirm("AI Horde передаёт описание изображения компьютеру добровольца, в том числе при автоматическом переключении сервисов. Не добавляй личные данные. Разрешить такую передачу и подключить AI Horde?")){
+               result.textContent="Подключение отменено. Ключ не отправляла.";return;
+             }
              payload.volunteerConsent=true;
            }
            key.value="";if(account)account.value="";
          }
-         if(action==="remove"&&!confirm("Удалить ключ "+meta.name+" с этого компьютера?"))return;
+         if(action==="remove"&&!confirm(anonymous?"Отключить AI Horde без регистрации?":"Удалить ключ "+meta.name+" с этого компьютера?"))return;
          serviceBusy=true;lockServices125();
-         result.textContent=action==="check"?"Проверяю ключ…":"Выполняю…";
+         result.textContent=action==="check"?(anonymous?"Проверяю доступность AI Horde… До 40 с.":["hf_image","horde_image"].includes(slot)?"Проверяю ключ… До 40 с с учётом повторного соединения.":"Проверяю ключ…"):"Выполняю…";
          try{
            const reply=await rpc("keys125",payload);
            if(!current())return;
            let text=reply.message||reply.error||(reply.ok?"Готово.":"Не удалось выполнить действие.");
            for(const secret of [payload.key,payload.account])if(secret)text=text.replaceAll(secret,"•••");
            result.textContent=text;
-           if(!reply.ok||action==="open")return;
+           if(!reply.ok){
+             if(action==="check"&&["horde_image","hf_image","horde_anon_image"].includes(slot)){
+               await refresh();
+               if(!current())return;
+               const failure=window.Resources125?.status(reply.reason)||"Проверка не завершена";
+               status.textContent=(remove.hidden||anonymous?"":"Проверка замены · ")+failure+(reply.http?" · HTTP "+reply.http:"");
+               if(!remove.hidden&&!anonymous)result.textContent+=" Сохранённый ключ не заменён.";
+               result.scrollIntoView({block:"nearest"});
+             }
+             return;
+           }
+           if(action==="open")return;
            if(action==="check"&&kind==="image")result.textContent+=" Попробуй в чате «Сгенерируй картинку северного сияния над озером».";
            if(action==="remove"){key.value="";if(account)account.value=""}
            await refresh();
@@ -280,9 +299,9 @@ window.Shell112=(()=>{
        });
        button.type="button";button.dataset.op=action;bar.append(button);return button;
      }
-     operation("check","Проверить и подключить");
-     const openKey=operation("open","Получить ключ ↗");openKey.title=meta.url||meta.name;
-     const prefer=operation("prefer","Сделать первым"),remove=operation("remove","Удалить");
+     operation("check",anonymous?"Включить без регистрации":"Проверить и подключить");
+     const openKey=operation("open",anonymous?"Условия сервиса ↗":"Получить ключ ↗");openKey.title=meta.url||meta.name;
+     const prefer=operation("prefer","Сделать первым"),remove=operation("remove",anonymous?"Отключить":"Удалить");
      row.append(bar,result);
      return {row,status,prefer,remove};
    }
@@ -291,16 +310,23 @@ window.Shell112=(()=>{
      if(!current())return;
      if(!reply.providers){feedback.textContent="Не удалось прочитать состояние сервисов.";return}
      const names=Object.keys(reply.providers).filter(s=>reply.providers[s]?.kind===kind);
+     if(kind==="image"){
+       const tier=s=>s==="horde_anon_image"?0:s==="horde_image"?1:s==="hf_image"?3:2;
+       names.sort((a,b)=>tier(a)-tier(b));
+     }
      const rank=((kind==="search"?reply.searchOrder:reply.order)||[]).filter(s=>names.includes(s)&&reply.providers[s].connected);
      const ordered=Array.from(new Set([...rank,...names]));
      feedback.textContent=ordered.length?"":"Для этой версии нет доступных сервисов.";
+     if(kind==="image"&&names.length===5&&names.includes("horde_anon_image")&&names.includes("horde_image"))
+       feedback.textContent="4 поставщика · 5 способов подключения. AI Horde доступен с ключом или без регистрации.";
      for(const slot of ordered){
        const meta=reply.providers[slot],n=rank.indexOf(slot);
        if(!cards.has(slot))cards.set(slot,build(slot,meta));
        const {row,status,prefer,remove}=cards.get(slot);
        row.classList.toggle("connected125",!!meta.connected&&(!meta.status||meta.status==="active"));
        const state=({active:"Подключён",quota_exhausted:"Квота исчерпана",invalid_key:"Ключ не принят",rate_limited:"Лимит запросов",disabled:"Отключён"})[meta.status];
-       status.textContent=(state||(meta.connected?"Подключён":"Не подключён"))+(n>=0?" · №"+(n+1):"");
+       const reason=meta.reason&&window.Resources125?.status(meta.reason);
+       status.textContent=(reason||(!meta.connected&&meta.status==="disabled"?(slot==="horde_anon_image"?"По выбору":"Ключ не задан"):state)||(meta.connected?"Подключён":"Не подключён"))+(n>=0?" · №"+(n+1):"");
        remove.hidden=!meta.connected;prefer.hidden=n<=0;
        list.append(row);
      }

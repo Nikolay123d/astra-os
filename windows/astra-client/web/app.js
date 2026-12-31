@@ -44,6 +44,10 @@ function turn122(text="",owner){
  function update(msg){
   if(ended)return;
   if(["ru","uk","en"].includes(msg.documentLanguage))lang=msg.documentLanguage;
+  if(typeof msg.documentTitle==="string" && msg.documentTitle){
+    const header=$("title112");
+    if(header)header.textContent=msg.documentTitle;
+  }
   if(!skeleton&&["document","both","photo"].includes(msg.kind)&&window.Aurora113?.skeleton124){
     skeleton=window.Aurora113.skeleton124({text,kind:msg.kind,language:lang,
       onPause:paused=>rpc("generation-pause124",{owner,paused})});

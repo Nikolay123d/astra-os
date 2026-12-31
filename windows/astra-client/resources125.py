@@ -13,15 +13,23 @@ _ACTIVE=ContextVar("resource125",default=None)
 _LOCK=threading.RLock()
 LAYERS=("llm","search","images")
 STATES=("active","quota_exhausted","rate_limited","invalid_key","disabled")
-REASONS=(*STATES,"timeout","network","rejected","ok","empty","blocked","cooldown","no_safe_results","cancelled")
+REASONS=(*STATES,"timeout","network","rejected","ok","empty","blocked","cooldown","no_safe_results","cancelled",
+         "scope_missing","dns","tls","certificate","refused","interrupted","response","format","forbidden","not_found",
+         "service","proxy","anonymous","shared","redirect","http","missing")
 NAMES=dict(groq="Groq",groq_light="Groq 20B",gemini="Gemini",nvidia="NVIDIA",openrouter="OpenRouter",
            openrouter_free="OpenRouter Free",cohere="Cohere",zai="Z.AI",cerebras="Cerebras",local="Локальная модель",
-           cf_image="Cloudflare",stability_image="Stability AI",hf_image="Hugging Face",horde_image="AI Horde",
+           cf_image="Cloudflare",stability_image="Stability AI",hf_image="Hugging Face",horde_image="AI Horde",horde_anon_image="AI Horde без регистрации",
            tavily="Tavily",brave="Brave Search",bing="Bing",duckduckgo="DuckDuckGo",mwmbl="Mwmbl",wikipedia="Wikipedia",
            openalex="OpenAlex",crossref="Crossref",local_cache="Локальный кэш",openalex_record="OpenAlex",crossref_record="Crossref")
 LABELS={"llm":"Модели","search":"Поиск","images":"Картинки"}
 FAIL={"quota_exhausted":"квота исчерпана","rate_limited":"ограничение частоты","invalid_key":"ключ не принят",
-      "disabled":"отключён","timeout":"таймаут","network":"нет ответа","rejected":"результат не принят"}
+      "disabled":"отключён","timeout":"таймаут","network":"нет ответа","rejected":"результат не принят",
+      "scope_missing":"нет права Make calls to Inference Providers","dns":"ошибка DNS","tls":"ошибка TLS",
+      "certificate":"сертификат TLS не подтверждён","refused":"соединение отклонено","interrupted":"связь прервана",
+      "response":"ответ не подтверждён","format":"формат ключа","forbidden":"отказано в доступе",
+      "not_found":"данные не найдены","service":"сервис недоступен","proxy":"прокси требует входа",
+      "anonymous":"анонимный ключ","shared":"общий ключ","redirect":"перенаправление запрещено",
+      "http":"ошибка HTTP","missing":"ключ не задан"}
 
 def current():return _ACTIVE.get()
 
@@ -69,6 +77,11 @@ class ResourceCascadeManager:
             if row.get("until") and row["until"]<=self.clock():return "active"
             return row.get("status","active")
     def available(self,layer,slot):return self.status(layer,slot)=="active"
+    def image_reason(self,slot):
+        with _LOCK:
+            row=self._load().get("images",{}).get(slot,{})
+            reason=row.get("reason")
+            return reason if row.get("status")=="disabled" and reason in REASONS else ""
     def exhausted(self,layer):
         slots=self.orders[layer]
         return bool(slots and all(not self.available(layer,s) for s in slots))
@@ -80,12 +93,14 @@ class ResourceCascadeManager:
         if slot not in NAMES or layer not in LAYERS:return "disabled"
         code=int(code) if str(code).isdigit() and len(str(code))<=3 else 0
         reason=reason if reason in REASONS else ""
-        if reason in STATES[1:]:state=reason
+        if layer=="images" and reason in ("scope_missing","format","anonymous","shared","missing"):state="disabled"
+        elif layer=="images" and reason=="forbidden":state="active"
+        elif reason in STATES[1:]:state=reason
         elif code==402:state="quota_exhausted"
         elif code==429:state="rate_limited"
         elif code in (401,403) and slot in ("tavily","brave","cf_image","stability_image","hf_image","horde_image") or code==401 and layer=="llm":state="invalid_key"
         else:state="active"
-        why=state if state!="active" else reason or ("ok" if 200<=code<300 else "network")
+        why=reason if state=="disabled" and reason else state if state!="active" else reason or ("ok" if 200<=code<300 else "network")
         with self.lock,_LOCK:
             if self.closed:return state
             if state!="active":
@@ -95,6 +110,7 @@ class ResourceCascadeManager:
                     except (ValueError,TypeError,OverflowError):pass
                 data=self._load()
                 data.setdefault(layer,{})[slot]=dict(status=state,until=int(self.clock()+period) if period else 0)
+                if layer=="images" and state=="disabled":data[layer][slot]["reason"]=why
                 self._write(data)
             elif why=="ok":self.reset(layer,slot)
             event=dict(layer=layer,slot=slot,name=NAMES[slot],status=state,reason=why,code=code)
