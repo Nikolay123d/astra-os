@@ -266,6 +266,55 @@ window.Aurora113=(()=>{
    }
    if(count)el.append(panel);
  }
+ function searchDiagnostics1224(el,providers,t){
+   if(!Array.isArray(providers))return;
+   const present=v=>typeof v==="string"?!!v.trim():Number.isFinite(v);
+   const rows=providers.filter(p=>p&&(present(p.provider)||present(p.request_url)));
+   if(!rows.length)return;
+   const details=node("details","");
+   details.className="searchDiagnostics1224";
+   details.append(node("summary",t("Диагностика поиска","Діагностика пошуку","Search diagnostics")+" · "+rows.length));
+   const ms=t(" мс"," мс"," ms");
+   // Provider data never goes through the Markdown or navigation handlers.
+   function result(box,r){
+     const metrics=[];
+     const add=(name,value,suffix="")=>{if(present(value))metrics.push(name+" "+value+suffix)};
+     if(Object.hasOwn(r,"http_status"))add("HTTP",present(r.http_status)?r.http_status:"—");
+     add(t("Ожидание","Ліміт часу","Timeout"),r.timeout_ms,ms);
+     add(t("Время ответа","Час відповіді","Latency"),r.latency_ms,ms);
+     add(t("Получено","Отримано","Raw results"),r.raw_count);
+     add(t("Отобрано","Відібрано","Selected"),r.count);
+     if(metrics.length)box.append(node("div",metrics.join(" · ")));
+     if(present(r.reason))box.append(node("div",t("Причина","Причина","Reason")+" · "+r.reason));
+     if(present(r.error)){
+       const error=node("div",t("Ошибка","Помилка","Error")+" · "+r.error);
+       error.className="uncertain120";box.append(error);
+     }
+   }
+   for(const p of rows){
+     const group=node("div",""),title=present(p.provider)?p.provider:t("Поиск","Пошук","Search");
+     const level=present(p.level)?" · "+t("Уровень","Рівень","Level")+" "+p.level:"";
+     group.append(node("strong",title+level));
+     if(present(p.request_url))group.append(node("code",p.request_url));
+     result(group,p);
+     if(p.rejected&&typeof p.rejected==="object"&&!Array.isArray(p.rejected)){
+       const reasons=Object.entries(p.rejected).filter(([,n])=>Number.isSafeInteger(n)&&n>=0).map(([k,n])=>k+" × "+n);
+       if(reasons.length)group.append(node("div",t("Отсеяно","Відсіяно","Rejected")+" · "+reasons.join(", ")));
+     }
+     if(Array.isArray(p.requests)){
+       const steps=node("ol","");
+       for(const entry of p.requests){
+         if(!entry||typeof entry!=="object")continue;
+         const item=node("li","");
+         result(item,entry);
+         if(item.childElementCount)steps.append(item);
+       }
+       if(steps.childElementCount)group.append(node("div",t("Запросы","Запити","Requests")),steps);
+     }
+     details.append(group);
+   }
+   el.append(details);
+ }
  function format(el,m){
   if(m.role!=="assistant"){el.textContent=m.text;return}
   const lang=m.documentLanguage||m.language||"ru",t=language122(lang);
@@ -307,6 +356,7 @@ window.Aurora113=(()=>{
   copy.split("\x60\x60\x60").forEach((part,i)=>{if(i%2)view.append(node("pre",part));else markdown(view,part,lang)});
   if(file&&copy.trim())el.append(view);
   toolInfo120(el,m,t);
+  searchDiagnostics1224(el,receipt?.providers,t);
   const tools=node("div","");tools.className="tools113";
   const user=$("messages").lastElementChild?.textContent||"";
   if(m.file&&(file||(!modern&&!m.toolStatus?.export))){

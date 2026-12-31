@@ -8,6 +8,17 @@ window.Shell112=(()=>{
  const art={chat:6,browser:2,planner:7,models:8,memory:3,tools:5,settings:4};
  const root=$("chat"),pane=$("pane112"),portrait=$("portrait112");
  let view="chat",testing=false,startingTest=false,awake=null,entries=[],onlyNotes=false,scan=0,timer;
+ // When a status row appears, keep the last line in view only if the
+ // reader was already at the bottom. Never pull someone out of history.
+ if(window.ResizeObserver){
+  const log=$("messages");
+  let height=0;
+  new ResizeObserver(()=>{
+   const next=log.clientHeight;
+   if(next&&next<height&&log.scrollHeight-log.scrollTop<=height+1)log.scrollTop=log.scrollHeight;
+   height=next;
+  }).observe(log);
+ }
  const choose=(ids,id)=>ids.forEach(x=>$(x).setAttribute("aria-pressed",x===id));
  for(const [k,id] of Object.entries(tabs)){
   paintButton(id,k==="tools"?"more":k,25);
@@ -68,6 +79,10 @@ window.Shell112=(()=>{
    if(view==="browser"&&k!=="browser")window.Browser112.close();
    if(view==="planner"&&k!=="planner")window.AstraPlanner.close();
    if(view==="settings"&&k!=="settings")endTest();
+   // Keep the live regions in the conversation layout while chat is visible.
+   // Other views (including the planner) use their own notification placement.
+   if(k==="chat")$("messages").before($("notice"),$("reminder"));
+   else if(view==="chat")pane.append($("reminder"),$("notice"));
    view=k;root.dataset.view=k;window.Aurora113?.scene(k);if(k==="settings")$("settingsView").scrollTop=0;
    for(const id of Object.keys(tabs)){
     $(id==="chat"?"conversation112":id+"View").hidden=k!==id;

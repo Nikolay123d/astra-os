@@ -14,7 +14,7 @@ import threading
 import time
 from html.parser import HTMLParser
 from concurrent.futures import FIRST_COMPLETED,ThreadPoolExecutor,wait
-from urllib.parse import quote,unquote,urlencode,urlsplit,parse_qsl
+from urllib.parse import quote,unquote,urlencode,urlsplit,parse_qsl,urljoin
 import research
 import knowledge as web
 
@@ -388,7 +388,143 @@ _PAGES={
     "www.usgs.gov":r"/(?:faqs|special-topics|centers|programs|news)/",
 }
 
+# Search engines can discover new publishers. Only transport-issued URLs
+# may use the wider article path, never free text, model output or a redirect.
+class _DiscoveryPage(str):
+    pass
+
+def _public_path(url):
+    if not _url(url) or len(url)>400:return "unsafe_url"
+    p=urlsplit(url)
+    if p.netloc!=p.hostname or p.query or p.fragment or "%" in url:return "non_canonical"
+    if not re.fullmatch(r"(?:[a-z0-9][a-z0-9-]{0,62}\.)+[a-z]{2,24}",p.hostname):return "invalid_host"
+    if re.search(r"(?:^|\.)(?:example\.(?:com|org|net)|localhost|local|intranet|internal|onion|example|invalid|test|home|localdomain|lan|nip\.io|sslip\.io|ngrok(?:-free)?\.[a-z]+|duckduckgo\.com|bing\.com|mwmbl\.org|wikipedia\.org|google\.com|raw\.githubusercontent\.com|api\.openalex\.org)$",p.hostname):return "reserved_host"
+    if not re.fullmatch(r"(?:/[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}){1,10}(?:\.html?)?/?",p.path):return "path_policy"
+    if re.search(r"(?:^|[/_-])(?:tag|tags|category|search|api|auth|oauth|delete|download|login|log-?out|admin|user|account|reset|verify|confirm|subscribe|unsubscribe|password|token|key|checkout|pay|cart|redirect|share|session|invite|callback|action|captcha|track|wp-admin)(?:[/_-]|$)|[a-z0-9]{32,}|\d{12}",p.path,re.I):return "sensitive_path"
+    return ""
+
+_MWMBL="https://api.mwmbl.org/api/v2/search/?q="
+_MW_LOCK=threading.Lock()
+_MW_NEXT=0.0
+
+def _mw_slot(cancel,deadline):
+    global _MW_NEXT
+    with _MW_LOCK:
+        slot=max(time.monotonic(),_MW_NEXT)
+        if slot>=deadline-.1:return False
+        _MW_NEXT=slot+1.05
+    return not cancel.wait(max(0,slot-time.monotonic()))
+
+def _mw_allowed(url):
+    if not url.startswith(_MWMBL):return False
+    term=unquote(url[len(_MWMBL):])
+    return bool(term and _public(term)==term and not no_search(term)
+                and url==_MWMBL+quote(term,safe=""))
+
+class _SearchHit(str):
+    """Use a result title to prioritize reads. Never feed this hint to the LLM."""
+    def __new__(cls,url,title):
+        obj=super().__new__(cls,url if isinstance(url,str) else "")
+        obj.hint=title[:250] if isinstance(title,str) else ""
+        return obj
+
+def _mw_results(raw):
+    rows=json.loads(raw)["results"]
+    if not isinstance(rows,list):raise ValueError("Invalid response")
+    return [_SearchHit(x.get("url"),x.get("title")) if isinstance(x,dict) else None for x in rows]
+
+def _discover_pages(links,subject,seen,limit=3):
+    """Rank readable paths before opening pages. A URL is never proof."""
+    from collections import Counter
+    rejects=Counter()
+    ranked=[]
+    keys=_terms(subject)
+    used=set(seen)
+    for link in links:
+        if not isinstance(link,str) or not _url(link):
+            rejects["unsafe_url"]+=1
+            continue
+        url=link.partition("#")[0]
+        if url in used:
+            rejects["duplicate"]+=1
+            continue
+        used.add(url)
+        known=bool(_article(url))
+        score=len(keys&_terms(re.sub(r"[-_/]+"," ",urlsplit(url).path)))
+        title_score=len(keys&_terms(getattr(link,"hint","")))
+        if not known:
+            reason=_public_path(url)
+            if reason:
+                rejects[reason]+=1
+                continue
+            if not score and (not keys or title_score<min(2,len(keys))):
+                rejects["no_topic_match"]+=1
+                continue
+            url=_DiscoveryPage(url)
+        ranked.append((int(known)*4+score+title_score,url))
+    pages=[]
+    hosts=set()
+    for _,url in sorted(ranked,key=lambda pair:-pair[0]):
+        host=urlsplit(url).hostname
+        if host in hosts:rejects["duplicate_host"]+=1
+        elif len(pages)==limit:rejects["read_budget"]+=1
+        else:
+            hosts.add(host)
+            pages.append(url)
+    return pages,dict(rejects)
+
+class _DocumentQuery(str):
+    """Bound cache identity to the full task subject, not a shorter search phrase."""
+    def __new__(cls,query,original):
+        obj=super().__new__(cls,query)
+        obj.cache_id=hashlib.sha256(original.encode()).hexdigest()
+        return obj
+
+def document_query(subject):
+    full=subject.strip()
+    topic=re.split(r"[\n;]|(?:^|\s)[1-9][.)]\s",full,maxsplit=1)[0].strip()
+    if len(topic)>165:topic=topic[:166].rsplit(" ",1)[0][:165].strip(" ,;:")
+    return _DocumentQuery(topic,full)
+
+class _ProviderEvent(dict):
+    # Plain metrics omit query text. The encrypted local manifest and an
+    # explicitly requested diagnostic export can include public GET URLs.
+    def __init__(self,url="",**fields):
+        super().__init__(**fields)
+        self.request_url=str(url) if url and _url(url) else ""
+
+    def diagnostic(self):
+        return dict(self,request_url=self.request_url)
+
+def _raw_count(provider,text,items):
+    if not text:return 0
+    if provider in ("bing","duckduckgo","mwmbl","mcp_catalog"):return len(items)
+    if provider in ("wikipedia","openalex"):
+        payload=json.loads(text)
+        if provider=="wikipedia":return len(payload.get("query",{}).get("pages",{}))
+        return len(payload.get("results",[]))
+    return 1
+
+def _filter_reason(provider):
+    if provider=="wikipedia":return "missing_extract_or_topic_mismatch"
+    if provider=="openalex":return "abstract_missing_unsafe_or_irrelevant"
+    if provider=="openalex_record":return "record_id_abstract_or_retraction"
+    return "no_safe_relevant_passage"
+
+def _error_detail(status,reason):
+    if reason=="redirect_blocked":return "Redirect refused; only direct HTTPS reads are allowed"
+    if reason=="blocked" and status==202:return "HTTP 202: search challenge, no search response"
+    if reason=="blocked" and status==200:return "HTTP 200: challenge page or unsupported content type"
+    if reason=="blocked" and not status:return "Local transport policy rejected URL"
+    if reason=="cooldown":return "Provider in backoff after an earlier response"
+    if reason=="timeout":return "Request deadline exceeded"
+    if reason=="cancelled":return "Cancelled by user"
+    if reason in ("ok","empty","cache_miss","cache_hit"):return ""
+    if status:return "HTTP %d: %s"%(status,http.client.responses.get(status,reason))
+    return reason
+
 def _article(url):
+    if isinstance(url,_DiscoveryPage) and not _public_path(url):return url
     if not _url(url):return ""
     p=urlsplit(url)
     if p.hostname not in _PAGES or p.netloc!=p.hostname or p.query or p.fragment:return ""
@@ -433,7 +569,7 @@ def _tier(url,kind,title):
     if kind=="page":
         if url in _FIXED_DOCS:return "tier_1_official"
         if _article(url)==url:
-            return "tier_2_web" if p.hostname in _SECONDARY else "tier_1_official"
+            return "tier_2_web" if isinstance(url,_DiscoveryPage) or p.hostname in _SECONDARY else "tier_1_official"
     if kind=="api":
         if url=="https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml":return "tier_1_official"
         if _official_query(p):return "tier_1_official"
@@ -551,7 +687,7 @@ def _read_article(q,row,fetch=None):
     if not raw or "\ufffd" in raw[:500]:return []
     doc=_Paragraphs()
     doc.feed(raw)
-    if any(link.rstrip("/")!=url.rstrip("/") for link in doc.canonical):return []
+    if any(urljoin(url,link).rstrip("/")!=url.rstrip("/") for link in doc.canonical):return []
     # A search result is a discovery hint, not publisher evidence. Neither
     # a search engine's title nor snippet can fill a missing article title.
     title=" ".join("".join(doc.title).split()) or ("" if row.get("source_kind")=="snippet" else row.get("title",""))
@@ -1045,17 +1181,63 @@ def _extra_tasks1223(subject):
         tasks.append(_paper_task1223(q))
     return tasks
 
+_SEEDS1222+=(
+    (r"\bgvisor\b","https://gvisor.dev/docs/",r"gvisor|application kernel|isolation|sandbox","gVisor"),
+    (r"\b(?:seccomp|secure computing mode)\b","https://docs.docker.com/engine/security/seccomp/",r"seccomp|system call","seccomp"),
+    (r"\b(?:micro[- ]?vms?|firecracker)\b|микро-?вм\b","https://raw.githubusercontent.com/firecracker-microvm/firecracker/main/README.md",r"microvm|isolation|virtualization","Firecracker"),
+)
 _FIXED_DOCS.update(url for _,url,_,_ in _SEEDS1222)
 _SEARCH1222=("https://www.bing.com/search?format=rss&q=","https://lite.duckduckgo.com/lite/?kl=ru-ru&q=")
 _BACKOFF1222={}
 _TTL1222=86400
 
+_HTTP_TRACE=threading.local()
+
 def _http1222(url,cancel,deadline):
+    """Retry a transient GET once within the original time budget."""
+    import socket
+    host=urlsplit(url).hostname if _url(url) else None
+    for attempt in range(2):
+        before=time.monotonic()
+        left=deadline-before
+        end=deadline if attempt or left<1.6 else before+left*.67
+        status=None
+        text=detail=""
+        if not host:reason="blocked"
+        elif cancel.is_set():reason="cancelled"
+        elif left<=0:reason="timeout"
+        elif host=="api.mwmbl.org" and not _mw_slot(cancel,end):reason="cancelled" if cancel.is_set() else "cooldown"
+        else:
+            try:
+                status,text,reason=_get1224(url,cancel,end)
+            except ssl.SSLCertVerificationError as exc:
+                reason="tls_error"
+                detail="TLS certificate verification failed (%s)"%getattr(exc,"verify_code","unknown")
+            except ssl.SSLError as exc:
+                reason="tls_error"
+                detail="TLS "+str(getattr(exc,"reason","negotiation failed"))[:65]
+            except socket.gaierror as exc:
+                reason="dns_error"
+                detail="DNS resolution failed (%s)"%exc.errno
+            except TimeoutError:reason="timeout"
+            except (OSError,http.client.HTTPException) as exc:
+                reason="blocked" if exc.args==("Non-public address refused",) else "network_error"
+                detail="Non-public address refused" if reason=="blocked" else "%s (%s)"%(type(exc).__name__,getattr(exc,"errno",None))
+        log=getattr(_HTTP_TRACE,"rows",None)
+        if log is not None:
+            log.append(dict(http_status=status,latency_ms=round(1000*(time.monotonic()-before)),
+                            reason=reason,error=detail or _error_detail(status,reason)))
+        if attempt or cancel.is_set() or deadline-time.monotonic()<.45:break
+        if status not in (408,500,502,504) and reason not in ("timeout","network_error","dns_error"):break
+        if cancel.wait(.15):return status,"","cancelled"
+    return status,text,reason
+
+def _get1224(url,cancel,deadline):
     """Only GET fixed endpoints without cookies, proxies, redirects or user credentials."""
     if not _url(url):return None,"","blocked"
     p=urlsplit(url)
     if not (url in _FIXED_DOCS or url==_CATALOG or _article(url)==url or
-            url.startswith(_SEARCH1222) or _paper_allowed1223(url) or
+            url.startswith(_SEARCH1222) or _mw_allowed(url) or _paper_allowed1223(url) or
             re.fullmatch(r"https://api\.openalex\.org/works/W[0-9]{1,14}",url) or (p.netloc in _WIKI_HOSTS and p.path=="/w/api.php")):
         return None,"","blocked"
     host=p.hostname
@@ -1067,7 +1249,7 @@ def _http1222(url,cancel,deadline):
     conn._create_connection=web._connect
     try:
         conn.request("GET",p.path+("?"+p.query if p.query else ""),
-                     headers={"User-Agent":"AstraOS/1.1 (public document search)","Accept-Language":"en,ru;q=0.8"})
+                     headers={"User-Agent":"AstraOS/1.1 (research; +https://github.com/Nikolay123d/astra-os)","Accept-Language":"en,ru;q=0.8"})
         with conn.getresponse() as res:
             status=res.status
             if status==202 and host=="lite.duckduckgo.com":
@@ -1076,6 +1258,7 @@ def _http1222(url,cancel,deadline):
             if status in (429,503):
                 delay=res.getheader("Retry-After","")
                 _BACKOFF1222[host]=time.monotonic()+min(86400,int(delay) if delay.isdecimal() and len(delay)<7 else 60)
+            if status in (301,302,303,307,308):return status,"","redirect_blocked"
             if status!=200:
                 return status,"",("rate_limit" if status==429 else "blocked" if status in (401,403,407,451) else "http_error")
             if res.getheader("Content-Type","").split(";")[0].strip().lower() not in {
@@ -1104,6 +1287,8 @@ def _seed_text1222(url,pattern,raw):
         raw=re.sub(r"\A---\r?\n.*?\r?\n---\r?\n","",raw,flags=re.S)
         raw=re.sub(r"(?ms)^ *(?:\x60\x60\x60|~~~).*?^ *(?:\x60\x60\x60|~~~)[^\n]*","",raw)
         title=re.search(r"(?m)^# ([^\r\n]{3,150})",raw)
+        if not title and url.startswith("https://raw.githubusercontent.com/"):
+            title=re.search(r"(?m)^## ([^\r\n]{3,150})",raw)
         if not title:return []
         raw=raw[title.end():]
         title=web.plain(title[1])
@@ -1112,7 +1297,7 @@ def _seed_text1222(url,pattern,raw):
     else:
         doc=_Paragraphs()
         doc.feed(raw)
-        if any(link.rstrip("/")!=url.rstrip("/") for link in doc.canonical):return []
+        if any(urljoin(url,link).rstrip("/")!=url.rstrip("/") for link in doc.canonical):return []
         title=" ".join("".join(doc.title).split())
         if title=="LLM Prompt Injection Prevention - OWASP Cheat Sheet Series" and url.startswith("https://cheatsheetseries.owasp.org/"):
             title=title.partition(" - ")[2]+" · предотвращение инъекций в запросы к LLM"
@@ -1136,7 +1321,7 @@ def _discovery1222(raw,primary):
     if primary:
         if "<!DOCTYPE" in raw.upper() or "<!ENTITY" in raw.upper():return []
         from xml.etree import ElementTree as etree
-        try:return [it.findtext("link") for it in etree.fromstring(raw).findall(".//item")[:15]]
+        try:return [_SearchHit(it.findtext("link"),it.findtext("title")) for it in etree.fromstring(raw).findall(".//item")]
         except etree.ParseError:return []
     from urllib.parse import parse_qs
     from html import unescape
@@ -1148,7 +1333,6 @@ def _discovery1222(raw,primary):
         if urlsplit(link).hostname in ("duckduckgo.com","lite.duckduckgo.com"):
             link=parse_qs(urlsplit(link).query,max_num_fields=16).get("uddg",[""])[0]
         out.append(link)
-        if len(out)>=15:break
     return out
 
 def _cache1222(home,query,records=None):
@@ -1157,7 +1341,7 @@ def _cache1222(home,query,records=None):
     try:
         from expert_api import protect
         folder=Path(home).resolve()
-        key=hashlib.sha256((str(folder)+"\0"+query).encode()).hexdigest()
+        key=hashlib.sha256((str(folder)+"\0"+getattr(query,"cache_id",query)).encode()).hexdigest()
         root=folder/"Search1222"
         if root.resolve().parent!=folder or root.is_symlink():return []
         path=root/(key+".dpapi")
@@ -1182,6 +1366,10 @@ def _cache1222(home,query,records=None):
         if snapshot.get("key")!=key:return []
         restored=[]
         for r in snapshot["entries"][:9]:
+            # Restore the public discovery marker only from this authenticated,
+            # exact-subject DPAPI snapshot, never from chat or model input.
+            if r.get("tier")=="tier_2_web" and r.get("source_kind")=="page" and not _article(r["url"]) and not _public_path(r["url"]):
+                r["url"]=_DiscoveryPage(r["url"])
             age=time.time()-dt.datetime.strptime(r["fetched_at"],"%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc).timestamp()
             if not 0<=age<_TTL1222 or r["verified"] is not True or r["status"]!="verified":return []
             if not (_url(r["url"]) and _safe_content(r["title"]) and _safe_content(r["excerpt"])
@@ -1192,30 +1380,79 @@ def _cache1222(home,query,records=None):
     except (OSError,ValueError,TypeError,KeyError,AttributeError,ImportError,OverflowError):
         return []
 
-def _batch1222(tasks,cancel,budget):
+def _scope_rejection(subject,item):
+    # A shorter discovery query must not silently drop a named place or
+    # celestial body, e.g. match a terrestrial forecast for another planet.
+    if not isinstance(item,dict) or not item.get("excerpt"):return ""
+    body=item["excerpt"]
+    targets=re.findall(r"\b(?:на|в|у|біля|около|над|on|in|near)\s+([А-ЯЁІЇЄ][а-яёіїєґ]{3,}|[A-Z][a-z]{3,})\b",subject)
+    if _terms(" ".join(targets)) and not _terms(" ".join(targets))&_terms(item.get("title","")+" "+body):
+        return "missing_named_subject"
+    if isinstance(item.get("url"),_DiscoveryPage) and re.search(r"(?i)\[(image|photo|video)\]",item.get("title","")):
+        return "media_caption_not_article"
+    return ""
+
+def _batch1222(tasks,cancel,budget,subject=""):
     deadline=time.monotonic()+budget
     def run(provider,level,url,parse):
         start=time.monotonic()
         status=None
         items=[]
+        rejects={}
+        error=""
+        raw_count=0
+        attempts=[]
+        _HTTP_TRACE.rows=attempts
         try:
             status,text,reason=_http1222(url,cancel,deadline)
             if reason=="ok":
                 items=parse(text)
+                raw_count=_raw_count(provider,text,items)
                 reason="ok" if items else "empty"
+                if len(items)<raw_count:rejects[_filter_reason(provider)]=raw_count-len(items)
+                if subject and items:
+                    accepted=[]
+                    for item in items:
+                        issue=_scope_rejection(subject,item)
+                        if issue:rejects[issue]=rejects.get(issue,0)+1
+                        else:accepted.append(item)
+                    items=accepted
+                    if not items:reason="empty"
+                if provider in ("bing","duckduckgo","mwmbl") and not items:
+                    error="No result links parsed"
+                if provider in ("wikipedia","openalex") and not items:
+                    response=json.loads(text)
+                    if "error" in response:
+                        reason="api_error"
+                        value=response["error"]
+                        code=value.get("code","unknown") if isinstance(value,dict) else "unknown"
+                        error="Provider API error "+(str(code) if re.fullmatch(r"[a-z_-]{1,32}",str(code)) else "unknown")
                 for item in items:
                     if isinstance(item,dict):item["body_sha256"]=hashlib.sha256(text.encode()).hexdigest()
         except TimeoutError:reason="timeout"
-        except (OSError,http.client.HTTPException):reason="network_error"
-        except (ValueError,KeyError,IndexError,TypeError,AttributeError):reason="invalid_response"
-        return items,dict(provider=provider,level=level,http_status=status,latency_ms=round((time.monotonic()-start)*1000),reason=reason,count=len(items))
-    done=dict(_bounded([(run,t) for t in tasks],cancel,budget))
+        except (OSError,http.client.HTTPException) as exc:
+            reason="network_error"
+            error=type(exc).__name__
+        except (ValueError,KeyError,IndexError,TypeError,AttributeError) as exc:
+            items=[]
+            reason="invalid_response"
+            error=type(exc).__name__
+        finally:
+            del _HTTP_TRACE.rows
+        if not error and attempts:error=attempts[-1]["error"]
+        event=_ProviderEvent(url,provider=provider,level=level,http_status=status,latency_ms=round((time.monotonic()-start)*1000),
+                             timeout_ms=round(budget*1000),reason=reason,count=len(items),raw_count=raw_count,
+                             rejected=rejects,error=error or _error_detail(status,reason),requests=attempts)
+        return items,event
+    done=dict(_bounded([(run,t) for t in tasks],cancel,budget+.08))
     results=[]
     attempts=[]
-    for i,(provider,level,*_) in enumerate(tasks):
+    for i,(provider,level,url,_) in enumerate(tasks):
         if i not in done:
-            attempts.append(dict(provider=provider,level=level,http_status=None,latency_ms=round(budget*1000),
-                                 reason="cancelled" if cancel.is_set() else "timeout",count=0))
+            reason="cancelled" if cancel.is_set() else "timeout"
+            attempts.append(_ProviderEvent(url,provider=provider,level=level,http_status=None,latency_ms=round(budget*1000),
+                         timeout_ms=round(budget*1000),reason=reason,count=0,raw_count=0,rejected={},requests=[],
+                         error=_error_detail(None,reason)))
             continue
         items,a=done[i]
         attempts.append(a)
@@ -1271,7 +1508,7 @@ def cascade1222(query,cancel,*,home=None):
     records=[]
     seen=set()
     def stage(tasks,budget):
-        items,events=_batch1222(tasks,cancel,budget)
+        items,events=_batch1222(tasks,cancel,budget,subject=q)
         attempts.extend(events)
         return items
     def merge(rows):
@@ -1280,18 +1517,38 @@ def cascade1222(query,cancel,*,home=None):
                 records.append(row)
                 seen.add(row["url"])
     seeds=[_page_task1222(url,q,3,section,pattern) for trigger,url,pattern,section in _SEEDS1222 if re.search(trigger,q,re.I)]
+    def lookup_engine(provider,level,origin,topic,parse,budget):
+        while len(origin+quote(topic,safe=""))>790:
+            topic=topic.rsplit(" ",1)[0] if " " in topic else topic[:-1]
+        if not topic or not _public(topic) or no_search(topic):return
+        links=stage([(provider,level,origin+quote(topic,safe=""),parse)],budget)
+        if cancel.is_set() or not links:return
+        pages,rejects=_discover_pages(links,topic,seen)
+        attempts[-1].update(rejected=rejects,count=len(pages))
+        if not pages:
+            attempts[-1].update(reason="no_safe_results",error="No safe topic-matched page after URL selection")
+            return
+        merge(stage([_page_task1222(u,topic,level) for u in pages],3.7))
+    routes=_routes(q)
     for level,origin in enumerate(_SEARCH1222,1):
         if cancel.is_set():return [],attempts
         provider=("bing","duckduckgo")[level-1]
-        links=stage([(provider,level,origin+quote(_alternate1223(q) if level==2 and len(q.split())>=7 else q,safe=""),lambda raw:_discovery1222(raw,level==1))],1.85)
-        if cancel.is_set():return [],attempts
-        candidates=list(dict.fromkeys(u for u in links if u and _article(u)==u and u not in seen))[:3]
-        if candidates:merge(stage([_page_task1222(u,q,level) for u in candidates],1.8))
-        elif links:attempts[-1].update(reason="no_safe_results",count=0)
-        if len(records)>=3 and not seeds and not _MCP.search(q):break
+        topic=_alternate1223(q) if level==2 and len(q.split())>=7 else q
+        lookup_engine(provider,level,origin,topic,lambda raw,primary=level==1:_discovery1222(raw,primary),2.8)
+        if len(records)>=3:break
     if cancel.is_set():return [],attempts
-    if len(records)<3 or seeds or _MCP.search(q):
-        routes=_routes(q)
+    if len(records)<3:
+        # Keep identifiers supplied by the user for mixed-language technical
+        # subjects; never use a generated URL, a filename or the entire brief.
+        topic=_alternate1223(q) if len(q.split())>7 else q
+        identifiers=re.findall(r"(?<!\w)[a-zA-Z][a-zA-Z0-9-]{2,}\b",q)
+        if re.search("[а-яёіїєґ]",q,re.I) and len(identifiers)>=2:
+            terms=list(dict.fromkeys(identifiers[:6]))
+            focused=[t for t in terms if t.lower() not in ("api","llm","http","https")]
+            topic=" ".join((focused or terms)[:3])
+        lookup_engine("mwmbl",2,_MWMBL,topic,_mw_results,4.2)
+    if cancel.is_set():return [],attempts
+    if len(records)<3 or routes or seeds or _MCP.search(q):
         if _MCP.search(q):
             routes=stage([("mcp_catalog",3,_CATALOG,lambda raw:_mcp_routes(q,lambda _:raw))],2.2)+routes
         tasks=[_page_task1222(url,hint,3,section) for url,hint,section in routes if url not in seen]
@@ -1313,8 +1570,9 @@ def cascade1222(query,cancel,*,home=None):
         return records,attempts
     if home is not None:
         start=time.monotonic()
-        records=_cache1222(home,query)
-        attempts.append(dict(provider="local_cache",level=4,http_status=None,latency_ms=round((time.monotonic()-start)*1000),
+        records=[item for item in _cache1222(home,query) if not _scope_rejection(q,item)]
+        attempts.append(_ProviderEvent(provider="local_cache",level=4,http_status=None,latency_ms=round((time.monotonic()-start)*1000),
+                             cache_hit=bool(records),timeout_ms=0,raw_count=len(records),error="",requests=[],rejected={},
                              reason="cache_hit" if records else "cache_miss",count=len(records)))
     return ([] if cancel.is_set() else records),attempts
 
@@ -1339,7 +1597,9 @@ def retry_public123(q,events,cancel,home,rephrase):
             return [],[]
         if cancel.is_set():return [],[]
         # Resolve translated keywords using our own fixed providers only.
-        return cascade1222(phrase,cancel,home=home)
+        rows,attempts=cascade1222(phrase,cancel,home=None)
+        if rows and home is not None and not cancel.is_set():_cache1222(home,q,rows)
+        return rows,attempts
     except (TimeoutError,OSError,RuntimeError,ValueError,TypeError,KeyError):
         return [],[]
 

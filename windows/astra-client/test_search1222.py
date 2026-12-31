@@ -53,13 +53,14 @@ def isolated():
             refs,events=r.cascade1222("CSS Grid",event,home=first)
             assert len(refs)==1 and refs[0]["excerpt"]==sample
             assert refs[0]["sha256"]==hashlib.sha256(sample.encode()).hexdigest()
-            assert [x["level"] for x in events]==[1,2,3,3] and events[0]["http_status"]==429
+            assert [x["level"] for x in events]==[1,2,2,3,3] and events[0]["http_status"]==429
+            assert events[2]["provider"]=="mwmbl"
             assert "do not log" not in json.dumps(events) and "CSS" not in json.dumps(events)
         path,=list(first.rglob("*.dpapi"))
         assert b"CSS" not in path.read_bytes() and css.encode() not in path.read_bytes()
         with patch.object(r,"_http1222",side_effect=offline):
             rows,stats=r.cascade1222("CSS Grid",event,home=first)
-            assert [s["reason"] for s in stats]==["rate_limit","timeout","blocked","empty","cache_hit"],stats
+            assert [s["reason"] for s in stats]==["rate_limit","timeout","empty","blocked","empty","cache_hit"],stats
             assert rows==[dict(refs[0],cache_hit=True,status="cached")]
             assert not r.source_records(rows)
             trace=[]

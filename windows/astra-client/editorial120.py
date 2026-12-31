@@ -60,8 +60,12 @@ class Manifest:
     def trace(self,attempts):
         for raw in attempts:
             row={k:raw.get(k) for k in ("provider","http_status","latency_ms","reason","level","count")}
-            self.providers.append(row)
+            # The protected local transcript may include the URL of a public
+            # request. Metrics must never include subjects, URLs or response text.
             audit(self.client,event="search_provider",manifest=self.id,**row)
+            import research113
+            if isinstance(raw,research113._ProviderEvent):row=raw.diagnostic()
+            self.providers.append(row)
 
     def fallback(self):
         self.search="unavailable"

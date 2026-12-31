@@ -21,6 +21,7 @@ import zipfile
 
 _LOCK = threading.RLock()
 _LIMIT = 2_000_000
+TITLE_LIMIT = 1024
 _DRAFT_LIMIT = 12_000_000
 _SECRETS = (
     ("provider_key",re.compile(r"(?<!\w)(?:gsk_|nvapi-|sk-(?:or-|proj-)?|AIza|gh[pousr]_|github_pat_)[a-z0-9_-]{8,}",re.I)),
@@ -187,6 +188,59 @@ def _document_control(phrase):
     return ""
 
 
+_TOPIC_FIELD=r"(?:тема|topic|subject)"
+_TITLE_FIELD=r"(?:(?:заголовок|название|назва|title)(?:[ \t]+(?:документа|документу|статьи|статті|отч[её]та|звіту|работы|роботи))?)"
+_FIELD_BREAK=re.compile(
+    r"(?i)^(?:[-*•#>|]\s|\d{1,3}[.)]\s|(?:раздел|глава|розділ|chapter|section)\s+\d|"
+    r"(?:\*\*)?(?:заголовок|название|назва|тема|формат|файл|об[ъь]?[её]м|обсяг|структура|план|язык|мова|"
+    r"требования|вимоги|задача|задание|завдання|условия|стиль|источники|джерела|содержание|title|topic|"
+    r"format|filename|structure|requirements|language|sources|length|output)\b[^:\n]{0,20}:|"
+    r"(?:сохрани|сделай|подготовь|создай|добавь|укажи|напиши|включи|выдай|используй|не|"
+    r"збережи|підготуй|вкажи|створи|використай|додай|save|write|include|use|до\s+\d+)\b)")
+
+
+def _named_heading(text,*,title=False):
+    """Read the fields from the original brief, before stripping lengths and format names."""
+    field=_TITLE_FIELD if title else _TOPIC_FIELD
+    label=re.search(r"(?im)(?:^|[ \t])(?:\*\*)?"+field+r"(?:\*\*)?[ \t]*:[ \t]*(?:\*\*)?[ \t]*",text)
+    if not label:
+        lead=r"(?:с заголовком|под названием|під назвою|із заголовком|titled)" if title else r"(?:на тему|по теме|за темою|про|о|об|about|on)"
+        label=re.search(r'(?i)\b'+lead+r'\s*:?\s*(?=[«“"\x60])',text)
+    if not label:return ""
+    tail=text[label.end():].lstrip()
+    if not tail:return ""
+    if tail[0] in '«“"\x60':
+        close={"«":"»","“":"”"}.get(tail[0],tail[0])
+        depth=1
+        for end,ch in enumerate(tail[1:],1):
+            if ch==close:depth-=1
+            elif ch==tail[0]:depth+=1
+            if not depth:return " ".join(tail[1:end].split())
+    lines=[]
+    for raw in tail.splitlines():
+        s=raw.strip()
+        if not s or lines and (_FIELD_BREAK.match(s) or lines[-1].endswith((".","?","!"))):break
+        lines.append(s)
+    value=" ".join(lines).strip()
+    # Keep punctuation in names such as "v2.1", "API/квот: ...", "X — Y".
+    value=re.split(r"(?i)(?<=[.;!?])\s+(?=(?:сохрани|добавь|включи|напиши|выдай|збережи|додай|"
+                   r"include|save|до \d+)\b|\d+[.)]\s|формат:|объём:|структура:)",value,maxsplit=1)[0]
+    return re.sub(r"^#\s+","",value.strip(" *"))
+
+
+def document_heading(text,topic):
+    """A search subject and a heading may differ. Never apply query limits to the H1."""
+    brief=single_request(text)
+    explicit=_named_heading(brief,title=True) or _named_heading(brief)
+    if explicit:return explicit
+    # Do not let formatting instructions form part of an inferred title.
+    extras=r"(?:выводами|таблиц[ео]й|примерами|источниками|висновками|джерелами|таблицею)"
+    topic=re.sub(r"(?i)\s+(?:с|со|з|із)\s+"+extras+r"(?:(?:,\s*|\s+(?:и|та|і)\s+)"+extras+r")*[,. ]*$","",topic)
+    topic=re.split(r"(?i)[.!?;]\s+(?=(?:проверь|используй|сопоставь|сравни|укажи|опиши|составь|"
+                   r"укажіть|порівняй|вкажи|використай|check|compare|describe)\b)",topic,maxsplit=1)[0]
+    return " ".join(topic.split())
+
+
 def parse_request(text):
     """Return a structured intent or None. A missing size is 0, not an estimate."""
     if not isinstance(text,str) or not text.strip() or len(text)>32000:
@@ -254,13 +308,13 @@ def parse_request(text):
     topic=re.sub(r"(?i)\s+(?:на|объ[её]мом|обсягом)\s*[.?!]?\s*$","",topic)
     quote=next((m for m in re.finditer(r'[«“"]([^»”"]+)[»”"]',topic)
                 if not re.fullmatch(r"(?i)(?:источники|джерела|ссылки|sources|источники и проверка|резюме|введение|выводы?|безопасность|что нужно проверить вручную|нет данных|требует проверки)",m[1].strip())),None)
-    declared=re.search(r'(?im)^\s*(?:\*\*)?(?:тема|topic|subject)\s*:[ \t]*(?:\*\*)?[ \t]*(?:\n[ \t]*)?([^\n]+)',text)
-    if declared:
-        quote=re.search(r'^[«“"\x60]([^»”"\x60]+)[»”"\x60]',declared[1]) or declared
+    declared=_named_heading(single_request(text)) if action=="create" else ""
     instructions=re.findall(r"(?im)^[ \t]*(?:[-*•][ \t]+)?(?:раздел|глава|розділ|chapter|section)\s+([1-9]\d?)\s*[.)—:–-]\s+([^\n]+)",text)
     if len(instructions)>=2 and all(int(n)==i for i,(n,_) in enumerate(instructions,1)):
         counts.update(chapters=len(instructions),chapter_inputs=[s.strip() for n,s in instructions])
-    if quote:
+    if declared:
+        topic=declared
+    elif quote:
         topic=quote[1].strip(" «»“”.")
     else:
         topic=re.sub(r"\b(?:(?:в|у|как|як|у вигляді|в формате|у форматі|формат)\s+)?(?:"+_FORMAT+r")\b"," ",topic,flags=re.I)
@@ -278,10 +332,10 @@ def parse_request(text):
         topic=re.sub(r"(?i)\b(?:без (?:интернета|ссылок|пошуку|пошука|поиска|источников|джерел)|по (?:главам|источникам)|"
                      r"(?:не ищи|не добавляй|не шукай|не додавай) (?:ссылки|источники|джерела|посилання))\b"," ",topic)
         topic=" ".join(topic.split()).strip(" .,:;!?–—-")
-    if not quote:
+    if not quote and not declared:
         topic=re.split(r"(?i)[.;]\s+(?:[1-9][.)]|таблиц|включ|порівн|потріб|додай|добавь|збережи|сохрани|раздел|розділ|structure|include|save\b)|\s+(?:на английском|англійською|in English|with sources)\b",topic)[0].strip(" .")
     if control:topic=""
-    if action=="create" and not quote:
+    if action=="create" and not quote and not declared:
         focus=re.search(r'(?i)\b(?:что такое|що таке|как работает|тема\s*:)\s*([^?!;:\n]{2,130}?)(?=\s+(?:и чем|та чим|[2-9][.)])|[.?!;:]|$)',phrase)
         if focus:topic=focus[1].strip(" «»")
     return dict(action=action,topic=topic,format=kind,language=language(text),**counts)
@@ -463,6 +517,22 @@ def _docx(lines,language):
     return out.getvalue()
 
 
+def _without_duplicate_h1(text,title):
+    """Drop only a complete repeated title, even when a model wrapped it across lines."""
+    header=re.match(r"^#\s+",text)
+    if not header:return text
+    lead=[]
+    rest=text[header.end():]
+    while rest:
+        line,_,rest=rest.partition("\n")
+        if not line.strip():break
+        lead.extend(line.split())
+        prefix=" ".join(lead)
+        if title==prefix:return rest.lstrip("\n")
+        if not title.startswith(prefix+" "):break
+    return text
+
+
 def _lines(title,parts,language,planned):
     sources,chapter,draft,done=_TXT[language]
     yield "Title",title,None,False
@@ -475,7 +545,7 @@ def _lines(title,parts,language,planned):
                 name=f"{chapter} {i}. {name}"
             yield "Heading1",name,None,i>1
         code=False
-        for line in part["text"].splitlines():
+        for line in _without_duplicate_h1(part["text"],title).splitlines():
             if line.lstrip().startswith(chr(96)*3):
                 code=not code
                 continue
@@ -536,7 +606,7 @@ def _markdown(lines):
 def _export(home,title,parts,fmt,language,planned=0,filename="",*,clean=False):
     _require(language in _TXT and parts,"Добавь текст документа.")
     fmt=_format(fmt)
-    title=_text(title,240,True)
+    title=_text(title,TITLE_LIMIT,True)
     _require(sum(len(p["text"]) for p in parts)<=_LIMIT,"Раздели работу на несколько документов.")
     # Keep evidence in the protected chat and draft. A separate export view
     # prevents technical verification labels leaking into a reader's copy.
@@ -631,7 +701,7 @@ def start_draft(home,title,chapters,fmt="docx",language="ru",*,research=False,of
     if type(chapters) is int and 1<=chapters<=200:
         chapters=[f"{_TXT[language][1]} {i+1}" for i in range(chapters)]
     _require(isinstance(chapters,(list,tuple)) and 1<=len(chapters)<=200,"Нужен план от 1 до 200 глав.")
-    state=dict(schema=1,id=secrets.token_hex(16),title=_text(title,240,True),language=language,
+    state=dict(schema=1,id=secrets.token_hex(16),title=_text(title,TITLE_LIMIT,True),language=language,
                chapters=[_text(ch,240,True) for ch in chapters],format=_format(fmt),parts=[],words=0,
                research=bool(research),offline=bool(offline))
     with _LOCK:
@@ -701,4 +771,17 @@ def add_chapter(home,draft_id,title,text,sources=()):
 def export_draft(home,draft_id,fmt=None,*,clean=False,filename=""):
     with _LOCK:
         state=_load(home,draft_id)
-    return _export(home,state["title"],state["parts"],fmt or state["format"],state["language"],len(state["chapters"]),clean=clean,filename=filename)
+    title=state["title"]
+    # Older builds shortened the H1 before writing the draft. Repair a re-export
+    # only when the original explicit field reproduces that exact legacy prefix.
+    # Do not mutate the encrypted draft or guess the title from generated prose.
+    task=(state.get("run") or {}).get("task")
+    if isinstance(task,str) and task:
+        full=document_heading(task,"")
+        former=re.split(r"[.;!?\n]|(?:\s+[-—]\s+)",full,maxsplit=1)[0].strip()[:150].strip()
+        line_end=any(line.strip().rstrip('»”"').endswith(title) for line in task.splitlines()[:-1])
+        if (len(title)<len(full)<=TITLE_LIMIT and full.startswith(title)
+                and (len(full)>165 and title==former or len(title)>=16 and line_end)):
+            from research113 import privacy_rule
+            if not privacy_rule(full):title=full
+    return _export(home,title,state["parts"],fmt or state["format"],state["language"],len(state["chapters"]),clean=clean,filename=filename)

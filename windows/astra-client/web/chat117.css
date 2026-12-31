@@ -69,6 +69,14 @@
 #chat #messages .source120 .unofficial122{color:#ffdaa4}
 #chat #messages .explain1221{margin:.5em 0;line-height:1.55;white-space:normal;overflow-wrap:anywhere;color:#ddf4fe}
 #chat #messages .explain1221>div+div{margin-top:.22em}
+#messages .searchDiagnostics1224{max-width:100%;margin:5px 0;color:#c9ddef;font-size:13px;line-height:1.45;white-space:normal;overflow-wrap:anywhere}
+#messages .searchDiagnostics1224 summary{width:fit-content;max-width:100%;padding:4px 0;color:#9be7e2;cursor:pointer}
+#messages .searchDiagnostics1224 summary:focus-visible{outline:2px solid #68f2e6;outline-offset:2px;border-radius:4px}
+#messages .searchDiagnostics1224>div{padding:9px 11px;background:#061930bb;border:1px solid #67bad644;border-radius:9px;margin:5px 0}
+#messages .searchDiagnostics1224 strong{display:block;color:#ecfeff}
+#messages .searchDiagnostics1224 code{display:block;max-width:100%;padding:3px 0 5px;color:#b1ddef;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;font:12px/1.45 Consolas,monospace}
+#messages .searchDiagnostics1224 ol{margin:2px 0;padding-inline-start:24px}
+#messages .searchDiagnostics1224 li+li{margin-top:5px}
 .research121 details,.document121 {max-width:100%;min-width:0;overflow-wrap:anywhere;padding:6px 0}
 .research121 details {font-size:.87em;color:var(--secondary,#c6deef)}
 .research121 summary,.document121 summary {cursor:pointer;color:#79f4e3}

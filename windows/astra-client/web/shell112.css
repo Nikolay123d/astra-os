@@ -85,6 +85,23 @@ body:has(#chat[data-view=browser]) #portrait112{visibility:visible}
 #submit svg{width:23px;height:23px}
 #notice:not(:empty),#reminder{position:absolute;left:5%;bottom:98px;width:90%;z-index:3;box-shadow:0 7px 30px #0008;padding:12px 18px;font-size:15px;border-radius:15px;background:#082435;border:1px solid #4bbfa6;cursor:pointer}
 #reminder{bottom:auto;top:15px}
+#conversation112>#notice:empty{display:none}
+#chat #conversation112>:is(#notice:not(:empty),#reminder:not([hidden]),#job122:not([hidden]),#startup119:not([hidden])){
+ position:static;inset:auto;z-index:auto;flex:none;min-width:0;width:auto;max-width:100%;
+ max-height:clamp(34px,10vh,76px);overflow:auto;overflow-wrap:anywhere;white-space:normal;
+ overscroll-behavior:contain;scrollbar-width:thin;margin:0 4px;box-shadow:none;
+}
+#chat #conversation112>#notice:not(:empty){padding:6px 11px;font-size:14px;line-height:1.35;color:#dcfffd;background:#082a39;border-radius:10px}
+#chat #conversation112>:is(#job122,#startup119):not([hidden]){align-items:safe center}
+#chat #conversation112>#reminder:not([hidden]){max-height:clamp(54px,13vh,106px);align-items:safe center;padding:5px 9px;cursor:default}
+#conversation112 #reminder>div{min-width:0;flex:1}
+#conversation112 #reminderText{max-height:none;overflow:visible}
+#conversation112 #reminderOk{flex:none;padding:6px 10px}
+@media(max-height:520px){
+ #chat #conversation112{gap:4px;padding-block:2px}
+ #chat #conversation112>:is(#notice:not(:empty),#startup119:not([hidden]),#job122:not([hidden])){font-size:13px;padding-block:4px;max-height:34px}
+ #chat #conversation112>#reminder:not([hidden]){max-height:47px;padding-block:3px}
+}
 #conversation112:has(#empty) #head112{border:0}
 #conversation112:has(#empty),#modelsView{background:radial-gradient(ellipse 130% 85% at 29% 111%,transparent 23%,#12d5df29 25%,transparent 28%),radial-gradient(ellipse 125% 80% at 101% -22%,transparent 45%,#7932ff33 47%,transparent 52%),radial-gradient(ellipse at 49% 35%,#123b4f60,transparent 45%)}
 #conversation112:has(#empty):before,#modelsView:before{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(1.5px 1.5px at 12% 21%,white,transparent) 0 0/157px 153px,radial-gradient(1.5px 1.5px at 57% 26%,#86fffc,transparent) 0 0/113px 125px,radial-gradient(1px 1px,#7eb7fa,transparent) 0 0/52px 83px;opacity:.5;z-index:-1}

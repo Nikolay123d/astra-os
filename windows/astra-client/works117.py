@@ -1168,11 +1168,13 @@ def _produce120(client, request, turns, mode, manifest):
             r"(?i)источник\w*|джерел\w*|исследу\w*|найди в интернет\w*|проверь факты|проверь ссылки",text):
         required=False;skip=True
     if fallback or skip:required=False;skip=True
+    subject=title
+    if action=="create" and not spec.get("chat"):
+        title=docs.document_heading(text,title)
     if not title:return report(_phrase(lang,"О чём должен быть документ?","На яку тему підготувати документ?","What should the document cover?"))
-    if len(title)>165:
-        title=re.split(r"[.;!?\n]|(?:\s+[-—]\s+)",title,maxsplit=1)[0].strip()[:150] or "Документ"
+    if len(title)>docs.TITLE_LIMIT:
+        return report(_phrase(lang,"Укажи название документа отдельной строкой до 1024 символов.","Укажи назву документа окремим рядком до 1024 символів.","Specify a document title of up to 1024 characters on its own line."),failedDocument=True)
     if lookup.privacy_rule(title):return report("Убери конфиденциальные данные из названия документа.")
-    title=re.split(r"(?i)\s+(?:с|со|з|із)\s+(?:выводами|таблиц[ео]й|примерами|источниками|висновками|джерелами|таблицею)(?:[,. ]|$)",title,maxsplit=1)[0].strip()
     thesis=bool(re.search(r'дис[с]?ертац|дипломн',text,re.I))
     requested=spec.get("filename","")
     ceiling=spec.get("word_max",0)
@@ -1204,7 +1206,7 @@ def _produce120(client, request, turns, mode, manifest):
     if required and not online:
         if mode=="commands":return report(permission,failedDocument=True)
         return report(permission+" Можно сделать черновик без источников.",failedDocument=True,draftOffer=True,draftMode=mode)
-    query=(spec["topic"] if multiple and spec["topic"] else title)
+    query=(spec["topic"] if multiple and spec["topic"] else subject)
     if technical and not _technical(query):query="Model Context Protocol"
     if technical:
         # Select primary documents by subject. Never pass the brief as a search query.
@@ -1213,8 +1215,8 @@ def _produce120(client, request, turns, mode, manifest):
         if re.search(r"(?i)\b(?:GGUF|локальн\w*|квантован\w*|local)",text):query+=" GGUF"
         if re.search(r"(?i)безопасност|безпек|ризик|риск|защит|инъекци|injection|security",text):query+=" безопасность"
     if action=="append" and section and spec["topic"]:query+=" "+section
-    query=re.split(r"[\n;]|(?:^|\s)[1-9][.)]\s",query,maxsplit=1)[0].strip()[:165]
     if lookup.privacy_rule(query):return report("Убери личные данные из темы главы.",failedDocument=True)
+    query=lookup.document_query(query)
     refs=[]
     if online and not skip and (required or thesis or lookup._weather_intent(query)):
         if lookup._public(query):
