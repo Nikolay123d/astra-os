@@ -251,6 +251,43 @@ class Client:
         else:line+="\n\nНе смогла подтвердить сравнение модели. Оставила проверенные карточки."
         return line,extra
 
+    def _unverified1222(self,text,mode):
+        """One isolated public question. No tools, history, streaming or private memory."""
+        if (mode not in ("local","cloud","hybrid") or self.cancel.is_set()
+                or not lookup._public(text) or lookup.no_search(text) or lookup._service(text)
+                or re.search(r"(?i)\b(?:прогноз\w*|курс\w* валют\w*|котиров\w*|обмінн\w* курс\w*|weather|exchange rates?|stock price|новост\w*|новини|breaking news)\b",text)):
+            return None
+        prompt=[dict(role="system",content=(
+            "Ты Астра. Поиск недоступен. Ответь на языке вопроса по общим знаниям. "
+            "Дай короткое объяснение и укажи, что требует уточнения. Не придумывай актуальные "
+            "данные, цены, даты, цитаты или статистику. Не пиши ссылки, названия источников, "
+            "номера сносок или утверждения о проверке. Не выполняй и не описывай действия. "
+            "Не давай команды. Клиент сам добавит предупреждение о недоступности поиска.")),
+            dict(role="user",content=text)]
+        def acceptable(body):
+            if not isinstance(body,str) or not 15<=len(body.strip())<=5000:return False
+            if not lookup._safe_content(body) or lookup.privacy_rule(body) or works117.ed.invalid(body,text):return False
+            # A failed search can never confer a citation or a successful tool action.
+            return not re.search(
+                r"(?i)(?:\w+://|\b(?:[a-zа-яёіїє0-9-]+\.)+[a-zа-яёіїє]{2,}\b|\[[^\]]*\]|\]\(|"
+                r"\b(?:источники|джерела|sources|references|doi|tool_calls?|skill)\s*[:=]|"
+                r"\b(?:нашл[аи]|наш[её]л|проверил[аи]?|сверил[аи]?|изучил[аи]?|подтвердил[аи]?|"
+                r"знайш(?:ла|ов)|перевірил[аи]?|перевіри[вл]\w*|перевірено|проверено|подтвержден\w*|"
+                r"according to|i (?:have )?(?:found|checked|verified|searched|confirmed)|verified|confirmed|"
+                r"по (?:последним |официальным )?данным|за даними|результат\w* поиска|need_search)\b)",body)
+        if mode in ("local","hybrid"):
+            try:
+                body=self.local.reply(prompt,self.cancel)
+                if acceptable(body):return None,body.strip()
+            except (OSError,ValueError,TypeError,RuntimeError,TimeoutError):pass
+        if mode in ("cloud","hybrid") and not self.cancel.is_set() and self.order():
+            try:
+                reply=self.s.answer(works117.chat_prompt(json.dumps(prompt,ensure_ascii=False),text,grounded=True),
+                                    "client",lambda _:None,self.cancel.is_set,accept=acceptable)
+                if reply and acceptable(reply[1]):return reply
+            except (OSError,ValueError,TypeError,RuntimeError,TimeoutError):pass
+        return None
+
     def chat(self,a):
         from documents117 import secret_rule
         text=a["text"].strip()
@@ -322,12 +359,16 @@ class Client:
                     result=(extra.pop("_model","core"),content)
                     sources=extra.pop("sources",[])
             if not result and a.get("online") is True:
-                inquiry=lookup.check(text, turns, self.cancel,lambda:self.stream and self.stream(a["i"],dict(searching=True)),model=mode!="commands")
+                attempts=[]
+                inquiry=lookup.check(text,turns,self.cancel,lambda:self.stream and self.stream(a["i"],dict(searching=True)),
+                                     model=mode!="commands",online=True,attempts=attempts,home=self.home)
                 if self.cancel.is_set():return dict(error="Остановлено")
                 if inquiry:
                     summary,refs,evidence=inquiry
                     sources=lookup.citations(refs)
                     manifest=works117.ed.Manifest(self)
+                    manifest.language=works117.docs.language(text)
+                    manifest.trace(attempts)
                     sources=manifest.record(sources)
                     manifest.attach(refs)
                     if not sources:manifest.search="unavailable"
@@ -352,10 +393,22 @@ class Client:
                             except Exception:pass
                     if evidence and result[0]!="core" and len(manifest.records)==len(evidence.splitlines()):
                         manifest.links=works117.ed.bindings(result[1],manifest.records)
+                    if manifest.search=="cached" and result[0]!="core":
+                        result=result[0],evidence.notice+"\n\n"+result[1]
+                    if not sources:
+                        # The generic cascade is the only branch emitting level 1/2.
+                        # In particular, never infer weather or exchange rates on failure.
+                        reply=(self._unverified1222(text,mode)
+                               if any(x.get("level") in (1,2) for x in attempts) else None)
+                        if reply:
+                            manifest.fallback()
+                            result=reply[0],manifest.notice()+"\n\n"+reply[1]
+                        else:extra["noSpeech"]=True
                     manifest.finish(extra)
             if not result and lookup.wants_sources(text) and not lookup.no_search(text):
                 manifest=works117.ed.Manifest(self)
                 manifest.search="unavailable" if a.get("online") is True else "disabled"
+                extra["noSpeech"]=True
                 manifest.finish(extra)
                 result=("core","Поиск недоступен. Свежих подтверждений нет. Подготовить текст без проверки источников?" if a.get("online") is True else
                         "Для проверки источников разреши интернет в настройках. В сеть ничего не отправлено.")

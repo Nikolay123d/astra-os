@@ -4,8 +4,8 @@ import tempfile,sys,unittest,hashlib,threading,json
 from unittest.mock import patch
 ROOT=Path(__file__).resolve().parent
 STAGE="--stage" in sys.argv
-BASE=ROOT/"out/win1221/release" if STAGE else ROOT
-sys.path[:0]=[str(BASE),str(ROOT/"shared"),str(ROOT/"out/win122/release")]
+BASE=ROOT/"out/win1222/release" if STAGE else ROOT
+sys.path[:0]=[str(BASE),str(ROOT/"shared")]
 import client,works117 as w,documents117 as d,editorial120 as ed
 assert all(Path(x.__file__).parent==BASE for x in (client,w,d,ed))
 
@@ -26,7 +26,7 @@ class Flow(unittest.TestCase):
     self.sid="";self.calls=[];self.crash=0;self.sources=[REF];self.progress=[]
     self.a.stream=lambda i,item:self.progress.append(item)
     self.a.s.answer=self.answer
-    self.get=patch.object(w,"_materials",side_effect=lambda *a,**kw:[dict(r) for r in self.sources]).start()
+    self.get=patch.object(w.lookup,"cascade1222",side_effect=lambda *a,**kw:([dict(r) for r in self.sources],[])).start()
     tier=w.lookup._tier
     patch.object(w.lookup,"_tier",lambda url,kind,title:"tier_2_web" if url.startswith("https://example.org/") else tier(url,kind,title)).start()
     self.addCleanup(patch.stopall)
@@ -37,8 +37,8 @@ class Flow(unittest.TestCase):
     if pos==self.crash:raise TimeoutError()
     v=PARTS[pos-1]+(" [1]" if data.get("матеріали") or data.get("материалы") else "")
     if accept(v):return "groq",v
- def send(self,q,**extra):
-    result=self.a.dispatch118(dict(i=1,op="chat",sid=self.sid,online=True,text=q,**extra))
+ def send(self,q,online=True,**extra):
+    result=self.a.dispatch118(dict(i=1,op="chat",sid=self.sid,online=online,text=q,**extra))
     self.assertIn("session",result,result.get("error"))
     self.sid=result["session"]["id"]
     return result["session"]["messages"][-1]
@@ -93,7 +93,8 @@ class Flow(unittest.TestCase):
     self.assertEqual(self.calls,[1,2,3])
     self.assertEqual(self.get.call_count,1)
     self.assertEqual(len(self.a.settings["sessions"][0]["messages"]),2)
-    self.assertEqual(m["sourceManifest"]["cache_hit"],0)
+    self.assertIs(m["sourceManifest"]["cache_hit"],False)
+    self.assertEqual(m["sourceManifest"]["cache_hits"],0)
     self.assertEqual(len(m["sources"]),1)
     self.assertEqual(len(m["sourceManifest"]["sections"]),3)
     self.assertEqual(m["sources"][0]["url"],REF["url"])
@@ -111,20 +112,25 @@ class Flow(unittest.TestCase):
     self.completed(n)
     self.assertEqual(n["doc_id"],m["doc_id"])
     self.assertEqual(n["manifest_id"],m["manifest_id"])
-    self.assertEqual(n["sourceManifest"]["cache_hit"],1)
+    self.assertIs(n["sourceManifest"]["cache_hit"],True)
+    self.assertEqual(n["sourceManifest"]["cache_hits"],1)
     self.assertEqual(n["sourceManifest"]["checkedAt"],before["checkedAt"])
     self.assertEqual(self.get.call_count,1);self.assertEqual(self.calls,[1,2,2,3])
     self.assertNotIn("file",self.send("Наступний розділ"));self.assertEqual(len(self.calls),4)
  def test_draft_offer(self):
+    # Missing consent still requires an explicit draft action. An authorized
+    # but exhausted search is now covered by test_pipeline1222.
     self.sources=[]
-    m=self.send(COMMAND)
+    m=self.send(COMMAND,online=False)
     self.assertTrue(m["draftOffer"])
-    n=self.send("Створити чернетку без джерел",manifest_id=m["sourceManifest"]["id"])
+    self.assertTrue(m["noSpeech"])
+    self.assertFalse(self.calls)
+    n=self.send("Створити чернетку без джерел",online=False,manifest_id=m["sourceManifest"]["id"])
     self.completed(n)
     self.assertEqual(n["verification"],"unverified")
     self.assertTrue(n["no_external_sources"])
     self.assertEqual(n["manifest_id"],m["sourceManifest"]["id"])
-    self.assertEqual(self.get.call_count,1);self.assertFalse(n["sources"])
+    self.get.assert_not_called();self.assertFalse(n["sources"])
  def test_stale(self):
     self.crash=2
     a=self.send(COMMAND)

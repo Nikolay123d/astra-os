@@ -3,11 +3,11 @@ import hashlib, json, sys, tempfile, time, types, unittest, zipfile
 from pathlib import Path
 from unittest.mock import patch
 ROOT=Path(__file__).resolve().parent
-OUT=ROOT/"out/win1221"
+OUT=ROOT/"out/win1222"
 STAGED="--stage" in sys.argv
 LIVE="--live" in sys.argv
 SRC=OUT/"release" if STAGED else ROOT
-sys.path[:0]=[str(SRC),str(ROOT),str(ROOT/"shared"),str(ROOT/"out/win1221/release"),str(ROOT.parent)]
+sys.path[:0]=[str(SRC),str(ROOT),str(ROOT/"shared"),str(OUT/"release"),str(ROOT.parent)]
 import documents117 as docs, research113 as lookup, works117 as works, images117 as images
 implementation=(SRC/"client.py").read_text("utf8")
 preview="self.s=works117.ClientStore(" not in implementation
@@ -63,8 +63,9 @@ class Routing(unittest.TestCase):
             if body and "проверка результата" in body and '"материалы":[' in line:body+=" [1]"
             if body and accept(body):return "groq",body
         self.c.s.answer=cloud
-        self.q=patch.object(lookup,"materials",return_value=[REF]).start()
-        self.q.side_effect=lambda *a,**kw:lookup.source_records(self.q.return_value)
+        self.q=patch.object(lookup,"cascade1222",return_value=[REF]).start()
+        self.q.side_effect=lambda *a,**kw:(lookup.source_records(self.q.return_value),[])
+        self.legacy=patch.object(lookup,"materials",side_effect=AssertionError("unexpected legacy search")).start()
         self.a=patch.object(lookup,"_sources",return_value=[]).start()
         self.addCleanup(patch.stopall)
     def ask(self,text,online=True):
@@ -175,14 +176,23 @@ class Routing(unittest.TestCase):
             self.assertEqual(docs._load(self.home,item.stem)["parts"],[])
     def test_permission(self):
         m=self.ask("Сделай доклад о Праге с источниками",False)
-        self.assertIn("разреши интернет",m["text"])
+        self.assertIn("разреши интернет",m["text"].lower())
         self.assertNotIn("file",m);self.q.assert_not_called()
     def test_default_search_and_offer(self):
         self.q.return_value=[]
         m=self.ask("Напиши статью о робототехнике в формате TXT")
-        self.assertTrue(m["draftOffer"]); self.assertNotIn("file",m); self.assertFalse(self.arr)
+        self.assertFalse(m.get("draftOffer"));self.assertTrue(self.arr)
+        self.assertEqual(m["sourceManifest"]["mode"],"search_unavailable_llm_fallback")
+        self.assertFalse(m["sourceManifest"]["search_used"])
+        self.assertTrue(m["no_external_sources"])
+        self.assertIn("робототехнике",self.arr[0][1])
+        self.assertIn("без внешней проверки",m["text"])
+        self.assertIn("операции",self.read(m))
         self.q.assert_called_once(); self.q.reset_mock()
-        m=self.ask("Да, сделай черновик без источников")
+        self.sid=""
+        m=self.ask("Напиши статью о робототехнике в формате TXT",False)
+        self.assertTrue(m["draftOffer"]); self.assertNotIn("file",m); self.assertFalse(self.arr)
+        m=self.ask("Да, сделай черновик без источников",False)
         self.assertNotIn("без подтверждения источниками",self.read(m))
         self.assertIn("робототехнике",self.arr[0][1])
         self.assertIn("без подтверждения источниками",m["text"])

@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parent
-OUT=ROOT/"out/win122"
+OUT=ROOT/"out/win1222"
 SRC=OUT/"release" if "--stage" in sys.argv else ROOT
 sys.path[:0]=[str(SRC),str(ROOT/"shared"),str(OUT/"release"),str(ROOT.parent)]
 import works117 as w
@@ -55,9 +55,9 @@ class Documents(unittest.TestCase):
             return ("groq",body) if accept(body) else None
         self.c=SimpleNamespace(home=Path(tmp.name),stream=lambda i,d:self.phases.append(d),order=lambda:["groq"],
                                cancel=threading.Event(),s=SimpleNamespace(answer=generate))
-        stub=patch.object(w,"_materials",return_value=[dict(title="Тестовый обзор MCP",
+        stub=patch.object(w.lookup,"cascade1222",return_value=([dict(title="Тестовый обзор MCP",
                    url="https://example.org/ref",excerpt="Тестовый источник по MCP и архитектуре для проверки тестового клиента.",
-                   verified=True,source_kind="page")])
+                   verified=True,source_kind="page")],[]))
         self.refs=stub.start()
         self.addCleanup(stub.stop)
 
@@ -101,7 +101,9 @@ class Documents(unittest.TestCase):
         self.assertEqual(m["file"]["suggested"],"report_mcp_2026.md")
         self.assertLessEqual(docs._words(self.verify_file(m)),500)
         self.assertEqual(m["file"]["sources"],1)
-        self.assertTrue(self.refs.call_args.args[-1])
+        self.assertIs(self.refs.call_args.args[-1],self.c.cancel)
+        self.assertEqual(self.refs.call_args.kwargs["home"],self.c.home)
+        self.assertTrue(m["sourceManifest"]["search_used"])
 
     def test_one_retry(self):
         self.responses=[synthetic(635),"Дополнение "+"пример "*114+"[1]."]
@@ -149,8 +151,8 @@ class Documents(unittest.TestCase):
                 self.assertEqual(send.call_args.kwargs["max_output_tokens"],tokens)
 
     def test_solar(self):
-        t="Создай файл solar_energy.md и дай его на скачивание. Напиши статью о солнечной энергии на 180–320 слов с проверенными источниками и выводом."
-        self.refs.return_value[0].update(title="Солнечная энергия",excerpt="Солнечная энергия и её преобразование для нагрева воды.")
+        t="Создай файл solar_energy.md и дай его на скачивание. Напиши обзор о солнечной энергии на 180–320 слов с проверенными источниками и выводом."
+        self.refs.return_value[0][0].update(title="Солнечная энергия",excerpt="Солнечная энергия и её преобразование для нагрева воды.")
         self.responses=["Солнечная энергия [1]. "+"Проверка "*221+"выводы."]
         _,m=self.ask(t)
         self.assertEqual(self.refs.call_args.args[0],"солнечной энергии")
@@ -172,38 +174,83 @@ class Documents(unittest.TestCase):
             self.assertTrue(spec,text)
             self.assertEqual(w._size_plan(text,spec)["aim"],expected,text)
 
+    def test_solar_article_chapters(self):
+        # RC12.2 routes explicit articles through the chapter writer. Keep the
+        # original brief as well as the single-response overview above.
+        t="Создай файл solar_energy.md и дай его на скачивание. Напиши статью о солнечной энергии на 180–320 слов с проверенными источниками и выводом."
+        self.refs.return_value[0][0].update(title="Солнечная энергия",excerpt="Солнечная энергия и её преобразование для нагрева воды.")
+        self.responses=["## "+h+"\nСолнечная энергия даёт возможность нагревать воду [1]. "+(h+" ")*32+
+                        "Результат."+("\n### Выводы\nВыбор системы зависит от потребностей здания." if i==2 else "")
+                        for i,h in enumerate(["Энергия Солнца","Обогрев воды","Сезонные изменения"])]
+        _,m=self.ask(t)
+        self.assertEqual(self.refs.call_count,1)
+        self.assertEqual(self.refs.call_args.args[0],"солнечной энергии")
+        self.assertEqual(m["file"]["suggested"],"solar_energy.md")
+        self.assertEqual([task["номер"] for task in self.data],[1,2,3])
+        self.assertEqual(m["document"],dict(done=3,planned=3))
+        self.assertTrue(180<=m["file"]["words"]<=320)
+        self.assertIn("Выводы",self.verify_file(m))
+        self.assertFalse(m["partialDocument"])
+
+    def test_complex_generic_article_partial(self):
+        self.responses=["## Обзор\nПриложение на основе протокола MCP выбирает доступные инструменты для решения конкретной задачи и сверяет параметры каждого действия [1]. "+"Проверка "*198+"Результат."]
+        _,m=self.ask("Напиши подробную статью о технологиях MCP с источниками в Markdown.")
+        self.assertEqual([task["номер"] for task in self.data],[1,2])
+        self.assertEqual(m["document"],dict(done=1,planned=3))
+        self.assertTrue(m["partialDocument"])
+        self.assertTrue(m["resumable"])
+        self.assertNotIn("минимум 700",self.verify_file(m))
+
+    def test_interrupted_article_before_first_section(self):
+        self.responses=["Запись первой части"]
+        response,m=self.ask("Напиши статью про «Науку» с источниками. "+"Контекст. "*2000)
+        self.assertTrue(m["noSpeech"])
+        self.assertTrue(m["resumable"])
+        self.assertEqual(m["document"],dict(done=0,planned=3))
+        self.assertNotIn("file",m)
+        self.assertNotIn("save",[p.get("document119") for p in self.phases])
+
     def test_complex_generic_partial(self):
         self.responses=[synthetic(625)]
-        _,m=self.ask("Напиши подробную статью о технологиях MCP с источниками в Markdown.")
+        _,m=self.ask("Напиши подробный обзор о технологиях MCP с источниками в Markdown.")
         self.assertEqual(self.data[0]["target_words"],1050)
         self.assertTrue(m["partialDocument"])
         self.assertNotIn("минимум 700",self.verify_file(m))
         self.assertIn("минимум 700",_)
 
     def test_no_unverified(self):
-        original=self.refs.return_value[0]
+        original=self.refs.return_value[0][0]
         for flags in (dict(verified=False),dict(verified=None),dict(source_kind="snippet"),
                       dict(title="Поисковый фрагмент · MCP")):
             ref=dict(original,**flags)
             if ref.get("verified") is None:ref.pop("verified",None)
-            self.refs.return_value=[ref]
+            self.refs.return_value=([ref],[])
             _,m=self.ask("Напиши статью о технологиях с источниками.")
             self.assertNotIn("file",m)
-            self.assertTrue(m["draftOffer"])
+            self.assertFalse(m.get("draftOffer"))
+            self.assertFalse(m["sourceManifest"]["search_used"])
+            self.assertEqual(m["sourceManifest"]["mode"],"search_unavailable_llm_fallback")
+            self.assertTrue(m["noSpeech"])
+            self.assertFalse(m["sourceManifest"]["entries"])
             _,m=w.produce(self.c,dict(i=2,text="Сохрани ответ в TXT"),[
                 dict(role="assistant",text="Текст для выгрузки",sources=[ref])],"cloud")
             self.assertNotIn(ref["url"],self.verify_file(m))
-        self.assertFalse(self.data)
+        self.assertTrue(self.data)
+        for task in self.data:
+            self.assertFalse(task.get("материалы"))
+            self.assertNotIn(original["url"],json.dumps(task,ensure_ascii=False))
 
     def test_draft_keeps_instructions(self):
-        self.refs.return_value=[]
-        _,offer=self.ask(SHORT)
+        self.refs.return_value=([],[])
+        _,offer=self.ask(SHORT,online=False)
+        self.assertTrue(offer["draftOffer"])
+        self.assertFalse(self.data)
         turns=[dict(role="user",text=SHORT),dict(role="assistant",**offer)]
         self.responses=[synthetic(310).replace("[1]","")]
-        _,m=w.produce(self.c,dict(i=2,text="Да, сделай черновик без источников",online=True),turns,"cloud")
+        _,m=w.produce(self.c,dict(i=2,text="Да, сделай черновик без источников",online=False,manifest_id=offer["sourceManifest"]["id"]),turns,"cloud")
         self.assertEqual(self.data[0]["задание"],SHORT)
         self.assertEqual(m["file"]["sources"],0)
-        self.assertEqual(self.refs.call_count,1)
+        self.refs.assert_not_called()
 
     def test_all_segments(self):
         for local,threshold in ((True,1800),(False,12000)):
@@ -225,7 +272,7 @@ class Documents(unittest.TestCase):
             self.assertIn("Запись 1",self.data[-1]["предыдущая_запись"])
 
     def test_incomplete(self):
-        t="Напиши статью про «Науку» с источниками. "+"Контекст. "*2000
+        t="Напиши обзор про «Науку» с источниками в Markdown. "+"Контекст. "*2000
         self.responses=["Запись первой части"]
         response,m=self.ask(t)
         self.assertIn("часть 2",response)

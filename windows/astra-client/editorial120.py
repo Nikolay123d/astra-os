@@ -52,6 +52,26 @@ class Manifest:
         self.hit_keys=set()
         self.language="ru"
         self.progress=None
+        self.providers=[]
+        self.mode="standard"
+        self.reason=""
+        self.review=[]
+
+    def trace(self,attempts):
+        for raw in attempts:
+            row={k:raw.get(k) for k in ("provider","http_status","latency_ms","reason","level","count")}
+            self.providers.append(row)
+            audit(self.client,event="search_provider",manifest=self.id,**row)
+
+    def fallback(self):
+        self.search="unavailable"
+        self.mode="search_unavailable_llm_fallback"
+        self.reason="no_usable_results" if self.providers else "search_unavailable"
+
+    def notice(self):
+        return {"ru":"Поиск не дал пригодных материалов. Ответ модели без внешней проверки фактов.",
+                "uk":"Пошук не дав придатних матеріалів. Відповідь моделі без зовнішньої перевірки фактів.",
+                "en":"Search returned no usable material. This model response has no external fact check."}[self.language]
 
     def record(self,rows,*,fresh=True):
         keys=[]
@@ -60,19 +80,22 @@ class Manifest:
             import research113
             current=r if fresh and isinstance(r,getattr(research113,"_CurrentRead",())) else dict(r)
             verified=fresh and r.get("verified") is True and r.get("source_kind")!="snippet" and r.get("status") not in {"unverified","unavailable"}
-            current.update(verified=verified,status="verified" if verified else "unverified")
+            cached=verified and r.get("cache_hit") is True and r.get("status")=="cached"
+            current.update(verified=verified,status="cached" if cached else "verified" if verified else "unverified")
+            if cached:self.hit_keys.add(key)
             if not fresh or key in self.rows:
                 self.hit_keys.add(key)
             if key in self.rows:
                 self.hits+=1
                 if verified and not self.rows[key]["verified"]:self.rows[key]=current
             else:
-                if fresh:self.misses+=1
+                if fresh and not cached:self.misses+=1
                 else:self.hits+=1
                 self.rows[key]=current
             if key not in keys:keys.append(key)
         if keys:
             self.search="verified" if all(self.rows[k]["verified"] for k in keys) else "unverified"
+            if all(self.rows[k]["status"]=="cached" for k in keys):self.search="cached"
             if self.search=="verified":self.checked=datetime.now(timezone.utc).isoformat(timespec="seconds")
         return [self.rows[k] for k in keys]
 
@@ -81,11 +104,23 @@ class Manifest:
         import research113
         allowed={urldefrag(s["url"])[0] for s in self.rows.values() if s.get("verified")}
         rows=research113.source_records(materials,verified_only=True,limit=12)
+        import hashlib
+        from urllib.parse import urlsplit
+        if self.search=="cached":
+            rows=[]
+            for row in materials:
+                if not row.get("cache_hit") or row.get("status")!="cached" or not row.get("fetched_at"):continue
+                if urlsplit(row["url"]).scheme!="https" or not research113._safe_content(row.get("excerpt")):continue
+                if hashlib.sha256(row["excerpt"].encode()).hexdigest()!=row.get("sha256"):continue
+                rows.append(row)
         self.records=[{k:v for k,v in row.items() if k in
-                     ("id","url","title","tier","fetched_at","excerpt","status","verified","source_kind","section")}
+                     ("id","url","title","tier","fetched_at","excerpt","status","verified","source_kind","section","sha256","body_sha256")}
                      for row in rows if urldefrag(row["url"])[0] in allowed]
         for i,row in enumerate(self.records,1):
-            row.update(id="S"+str(i),excerpt=row["excerpt"][:600],cache_hit=urldefrag(row["url"])[0] in self.hit_keys)
+            key=urldefrag(row["url"])[0]
+            row.update(id="S"+str(i),cache_hit=key in self.hit_keys)
+            row["sha256"]=hashlib.sha256(row["excerpt"].encode()).hexdigest()
+            if self.rows[key].get("body_sha256"):row["body_sha256"]=self.rows[key]["body_sha256"]
         if self.search=="verified" and self.rows and not self.records:
             self.checked=None
             self.search="unverified"
@@ -96,7 +131,7 @@ class Manifest:
 
     def finish(self,meta):
         # This is the boundary between internal lookup flags and the versioned UI receipt.
-        by_url={urldefrag(r["url"])[0]:dict(r,status="fetched") for r in self.records}
+        by_url={urldefrag(r["url"])[0]:dict(r,status="cached" if r.get("cache_hit") else "fetched") for r in self.records}
         for ref in meta.get("sources",()):
             key=urldefrag(ref["url"])[0]
             if key not in by_url:
@@ -113,11 +148,15 @@ class Manifest:
             ref["cited"]=bool(linked)
         entries=list(by_url.values())
         if self.progress:meta["document"]=self.progress
+        if self.mode=="search_unavailable_llm_fallback":
+            meta.update(verification="unverified",no_external_sources=True,search_used=False)
+            if meta.get("failedDocument"):meta["noSpeech"]=True
         meta["documentLanguage"]=self.language
         audit(self.client,event="source_manifest",manifest=self.id,version=3,cache_hit=self.hits,
               cache_miss=self.misses,search=self.search,export=self.export)
         meta.update(toolStatus=self.tools(),sourceManifest=dict(version=3,id=self.id,checkedAt=self.checked,
-                   cache_hit=self.hits,cache_miss=self.misses,count=len(entries),no_sources=not self.records,
+                   cache_hit=bool(self.hits),cache_hits=self.hits,cache_miss=self.misses,
+                   mode=self.mode,reason=self.reason,search_used=bool(self.records),providers=self.providers,review=self.review,count=len(entries),no_sources=not self.records,
                    entries=entries,sections=self.links))
 
 def clean_body(text):
@@ -412,4 +451,219 @@ def final_issue(body,refs,language,plan,*,cited=True):
         if re.search(r"[,;:—–(]$|\[[^\]\n]*$|\([^)\n]*$",last):return "обрыв в конце раздела"
         if not re.match(r"^(?:[-*•]|\d+[.)])\s",last) and not last.rstrip("*_ )”»").endswith((".","!","?","…")):
             return "не закончено последнее предложение раздела"
+    return ""
+
+
+# Conservative, local review of a generated draft. External content can prove a
+# matching claim but must never become part of the repair instruction.
+_UNIT = {
+    "%": r"%|percent(?:age)?|процент\w*|відсот\w*",
+    "ms": r"ms|мс|мсек|millisecond\w*|миллисекунд\w*|мілісекунд\w*",
+    "s": r"s|sec(?:ond)?s?|с|сек|секунд\w*",
+    "gb": r"gb|гб|гигабайт\w*|гігабайт\w*|gigabytes?",
+    "mb": r"mb|мб|мегабайт\w*|megabytes?",
+    "usd": r"usd|доллар\w*|долар\w*|dollars?",
+    "eur": r"евро|євро|eur|euros?",
+    "kw": r"kw|квт", "mw":r"mw|мвт", "gw":r"gw|гвт",
+    "kwh":r"kwh|квт[⋅·-]?ч|квт[⋅·-]?год",
+    "w":r"ватт\w*|ват(?:и|ів)?|w|вт",
+    "tps":r"(?:tokens?|токен\w*)\s*(?:/|в |за |per )\s*(?:с|секунд\w*|s|sec(?:ond)?s?)",
+    "rps":r"rps|(?:requests?|запрос\w*|запит\w*)\s*(?:/|в |за |per )\s*(?:с|секунд\w*|s|sec(?:ond)?s?)",
+    "fps":r"fps|кадр\w*\s*(?:/|в |за )\s*(?:с|секунд\w*)",
+    "x":r"[xх×]|раз(?:а|ів)?|times",
+}
+_UNIT_TEXT="|".join(_UNIT.values())
+_NUMERIC=r"\d+(?:[.,]\d+)?(?:\s*[-–—‑]\s*\d+(?:[.,]\d+)?)?"
+_METRIC=re.compile(r"(?<![\w.,])(?:(?P<money>[$€])\s*(?P<value>"+_NUMERIC+r")|(?P<number>"+_NUMERIC+r")\s*(?P<unit>"+_UNIT_TEXT+r")(?!\w))")
+_HEADER_UNIT=re.compile(r"(?:[,(/]|\s)\s*("+_UNIT_TEXT+r")\s*\)?$")
+_PERCENT_RANGE=re.compile(r"(\d+(?:[.,]\d+)?)\s*%\s*([-–—‑])\s*(?=\d+(?:[.,]\d+)?\s*%)")
+_AXES={
+    "latency":r"задержк|затримк|время ответа|час відповіді|latency|response time",
+    "speed":r"скорост|швидкіст|быстрее|швидше|faster|speed|throughput|пропускн",
+    "cost":r"стоимост|вартіст|цен[аыу]|цін[аиу]|дешев|дорож|дорог|cost|price|cheaper|expensive",
+    "quality":r"точност|точніст|accuracy",
+    "scale":r"масштаб[иоу]|scalability",
+    "stability":r"стабил|стабіл|надежност|над[іе]йн|reliability|stability",
+    "privacy":r"приватн|конф[іи]денц|privacy",
+    "energy":r"мощност|потужніст|power",
+}
+_RATING=re.compile(r"(?:очень |дуже |very )?(?:высок\w*|висок\w*|низк\w*|низьк\w*|средн\w*|середн\w*|минимальн\w*|мінімальн\w*|ограниченн\w*|обмежен\w*|low|medium|high|limited)")
+_ABSOLUTE=re.compile(r"\b(?:всегда|завжди|гарантированно|гарантовано|always|guaranteed|сам[а-яіїє]*|найбільш|most|the most|наиболее)\s+(?:\w+\s+){0,2}(?:лучше|краще|над[іе]йн\w*|безопас\w*|безпеч\w*|дешев\w*|быстр\w*|стаб[иі]л\w*|дороже|швид\w*|выше|ниже|вищ\w*|нижч\w*|faster|more reliable|better|cheaper|reliable|secure)\b|\b(?:найшвидш\w*|надійніш\w* за всі|fastest|cheapest|the best)\b")
+_RELATIVE=re.compile(r"\b(?:быстрее|дешевле|дороже|выше|ниже|надежнее|стабильнее|швидше|дешевше|краще|вища|нижча|faster|cheaper|higher|lower|more reliable)\b")
+_CONDITIONAL=re.compile(r"\b(?:если|может|могут|зависит|зависят|при условии|как правило|часто|обычно|якщо|може|можуть|залеж\w*|зазвичай|might|may|can|depends|typically|often|if)\b")
+_EXAMPLE=re.compile(r"\b(?:условн\w* (?:пример|данн\w*)|припустимо|допустим|предположим|для примера|навчальн\w* приклад|умовн\w+ (?:приклад|дані)|hypothetical|assume|for illustration|illustrative example)\b")
+
+
+def _measurements(text,*headers):
+    """Match complete quantity + unit, including a table's inherited unit."""
+    text=_PERCENT_RANGE.sub(r"\1\2",text)
+    if re.fullmatch(_NUMERIC,text.strip()):
+        for header in headers:
+            if match:=_HEADER_UNIT.search(header):
+                text=text+" "+match[1]
+                break
+    for m in _METRIC.finditer(text):
+        value=re.sub(r"\s+","",m["value"] or m["number"]).replace(",",".")
+        unit={"$":"usd","€":"eur"}.get(m["money"])
+        if unit is None:
+            unit=next(k for k,pat in _UNIT.items() if re.fullmatch(pat,m["unit"]))
+        # A lone Cyrillic 'с' before another word is often a preposition.
+        if m["unit"]=="с" and re.match(r"\s+[\w]",text[m.end():]) and not re.search(r"время|ответ|затрим|задерж|час відповіді|тривал|занима|дли[лт]",text):
+            continue
+        if unit=="x" and not re.search(r"скорост|швид|быстр|дешев|выше|ниже|больше|меньше|ускор|faster|speed|slower|higher|lower",text+" "+" ".join(headers)):continue
+        yield re.sub("[–—‑]","-",value),unit
+
+
+def _wrong_direction(text):
+    """Reject explicit orderings that contradict disjoint ranges in the same unit."""
+    for relation in re.finditer(r"\b(превышает|перевищує|больше чем|выше чем|більше ніж|exceeds|higher than|less than|lower than|меньше чем|ниже чем|менше ніж)\b",text):
+        left=list(_measurements(text[:relation.start()]))
+        right=list(_measurements(text[relation.end():].split(", но ")[0]))
+        if len(left)!=1 or not right or re.search(r"\b(?:не|not)\s*$",text[:relation.start()]):continue
+        if len(right)>1 and not re.search(r"\)\s+(?:и|і|та|and)\s+",text[relation.end():]):continue
+        first=list(map(float,left[0][0].split("-")))
+        less=relation[1].startswith(("less","lower","меньше","ниже","менше"))
+        for n,unit in right:
+            if unit!=left[0][1]:continue
+            second=list(map(float,n.split("-")))
+            if (min(first)>=max(second) if less else max(first)<=min(second)):return True
+    return False
+
+
+def _facts(text):
+    """Yield source line, column header, row label, claim and citation markers."""
+    headers=[]
+    code=False
+    for index,line in enumerate(text.splitlines(),1):
+        line=line.strip().casefold().replace("ё","е").replace("*","").replace(chr(160)," ")
+        if line.startswith(chr(96)*3):code=not code;continue
+        if code:continue
+        if line.startswith("|") and line.endswith("|"):
+            cells=[s.strip() for s in re.split(r"(?<!\\)\|",line[1:-1])]
+            if not headers:headers=cells;continue
+            if all(re.fullmatch(r":?-{2,}:?",c) for c in cells):continue
+            for key,cell in zip(headers[1:],cells[1:]):
+                yield index,reader_body(key),reader_body(cells[0]),reader_body(cell),cell if "[" in cell else line
+            continue
+        headers=[]
+        if line.startswith("#"):continue
+        for claim in re.split(r"(?<=[.!?;])\s+(?!\[)",line):
+            if claim:yield index,"","",reader_body(claim),claim
+
+
+def _mcp_confusion(key,label,value):
+    local=r"\b(?:локальн\w*|прям\w*|звичайний|local|direct)\s+(?:вызов\w*|виклик\w*|функц\w*|(?:function )?call|function)\b|\bfunction calling\b"
+    inside=r"\b(?:внутри (?:самой )?модели|усередині моделі|всередині моделі|внутр[іи] llm|inside (?:the )?(?:model|llm)|within (?:the )?model)\b"
+    remote=r"\b(?:внешн\w*|удаленн\w*|віддален\w*|зовнішн\w*|remote|external)\s+(?:mcp[- ])?(?:сервер\w*|server)\b"
+    mcp=r"\b(?:mcp|model context protocol)\b"
+    axis=key+" "+label
+    if re.search(r"\b(?:не|нет|ні|not|never|without|ни|або|либо|или|or)\b",value):return False
+    if (re.search(local,axis+" "+value) and re.search(inside,value)):return True
+    if _CONDITIONAL.search(value):return False
+    if re.search(mcp,axis) and re.search(remote,value):
+        return not re.search(r"пример|приклад|example|вариант|варіант|сценар|конкретн",axis+" "+value)
+    return bool(re.search(mcp+r"\s+(?:[-–—:]\s*|(?:это|requires|требует|только|всегда|это всегда|це|потребує|завжди|is|only)\s+){1,3}"+remote,value))
+
+
+def _polarity(text):
+    """Collect only simple declarative claims with an explicit subject and object."""
+    for x in re.split(r"(?<=[.!?])\s+|\n+",text):
+        m=re.fullmatch(r"([\w -]{2,52}?)\s+(не |does not |do not )?(поддерживает|требует|підтримує|вимагає|requires?|supports?) ([\w -]{2,60})[.!]?",x.strip())
+        if m and not _CONDITIONAL.search(x):
+            yield (m[1],m[3].rstrip("s"),m[4]),bool(m[2])
+
+
+def _opposite_cell(key,label,value,parts):
+    # A short yes/no cell can contradict "A requires X" without repeating the
+    # verb. Use full label and column matches, never just a shared keyword.
+    if not key or not label:return False
+    labels={"да":True,"так":True,"yes":True,"нет":False,"ні":False,"no":False}
+    val=value.strip(". ")
+    if val not in labels:return False
+    found=set()
+    for text in parts:
+        for (subject,_,obj),neg in _polarity(text):
+            if (subject,obj) not in ((label,key),(key,label)):continue
+            found.add(not neg)
+    return len(found)==1 and labels[val] not in found
+
+
+def _axis_labels(s):
+    return {k for k,p in _AXES.items() if re.search(p,s)}
+
+
+def _matching_rank(value,key,label,axes,parts):
+    statement=value.strip(". ")
+    for part in parts:
+        if not statement or statement not in part:continue
+        if re.search(r"\b(?:не|not)\s+"+re.escape(statement),part):continue
+        if key and (not (label in part or key in part) or not axes.intersection(_axis_labels(part))):
+            continue
+        return True
+    return False
+
+
+def evidence_issue(body,refs,language,task):
+    """Return one actionable correction. No model calls, no source text in feedback."""
+    sources={}
+    for i,r in enumerate(refs or (),1):
+        if (r.get("verified") is False or r.get("status") in {"unverified","unavailable"}
+                or r.get("source_kind")=="snippet"):continue
+        excerpt=(r.get("excerpt") or "").casefold().replace("ё","е")
+        if excerpt:sources[i]=excerpt
+    mcp=is_mcp((task or "")+"\n"+body) or bool(re.search(r"(?i)\bmcp\b",body))
+    examples=_EXAMPLE.search((task or "").casefold()) or (not refs and re.search(r"(?i)пример|приклад|example|гипотетич|задач[ауі]|вымышлен|вигадан",task or ""))
+    if issue:=contradictions(body):return issue
+    prose="\n".join(value for _,k,_,value,_ in _facts(body) if not k)
+    for line,key,label,value,raw in _facts(body):
+        def error(ru,uk,en):
+            if language=="uk":return f"Рядок {line}. "+uk
+            if language=="en":return f"Line {line}. "+en
+            return f"Строка {line}. "+ru
+        if not value or value.endswith("?"):continue
+        claim=(label+" "+key+" "+value).strip()
+        if _wrong_direction(value):
+            return error("Проверь знак сравнения. Числа или диапазоны показывают обратное.",
+                         "Перевір знак порівняння. Діапазони показують протилежне.",
+                         "The order of these quantities contradicts the comparison.")
+        if mcp and _mcp_confusion(key,label,value):
+            return error("Не помещай исполнение функции внутрь модели. Модель предлагает вызов, код запускает приложение. MCP-сервер может быть локальным или удалённым.",
+                         "Не приписуй моделі виконання функції. Код запускає застосунок. MCP-сервер може бути локальним або віддаленим.",
+                         "The model proposes a call. Application code runs it. MCP servers may be local or remote.")
+        ids={int(i) for i in re.findall(r"\[s?(\d{1,4})\]",raw)}
+        selected=[sources[n] for n in ids if n in sources] if ids else list(sources.values())
+        if ids and len(selected)!=len(ids):
+            return error("Укажи реально полученную выдержку.","Вкажи отриманий уривок.","Use a retrieved excerpt.")
+        if _opposite_cell(key,label,value,[prose]) or _opposite_cell(key,label,value,selected):
+            return error("Ответ в ячейке противоречит тексту или выдержке. Проверь условие.",
+                         "Значення в таблиці суперечить тексту або джерелу.",
+                         "The table contradicts the prose or the cited evidence. Check the condition.")
+        if _EXAMPLE.search(claim):continue
+        axes=_axis_labels(claim)
+        parts=[s for text in selected for s in re.split(r"(?<=[.!?;])\s+|\n+",text)]
+        if not examples or refs:
+            for measure in _measurements(value,key,label):
+                valid=False
+                for part in parts:
+                    if measure not in _measurements(part):continue
+                    other=_axis_labels(part)
+                    if not axes or not other or axes & other:valid=True;break
+                if not valid:
+                    return error("Нет подтверждения измерения и единицы в указанном источнике. Удали цифру, опиши факторы.",
+                                 "Значення з одиницею виміру не підтверджено. Заміни його описом чинників.",
+                                 "The cited evidence does not support this measurement. Describe factors without the number.")
+        if examples and not refs:continue
+        for name,negated in _polarity(value):
+            support={neg for s in selected for pair,neg in _polarity(s) if pair==name}
+            if support and negated not in support:
+                return error("Утверждение противоположно выдержке. Проверь отрицание.","Твердження суперечить джерелу. Перевір заперечення.","The excerpt says the opposite. Check negation.")
+        if re.search(r"\b(?:не|ні|not|never|cannot|нельзя|неможливо)\s+(?:всегда|завжди|always|сам\w+|наиболее|most|быстрее|дешевле|faster|cheaper|гарант\w+|сказать|стверджувати)\b",value):continue
+        absolute=_ABSOLUTE.search(value)
+        rating=key and axes and _RATING.fullmatch(value.strip(". "))
+        relative=(_RELATIVE.search(value) and (axes or re.search(r"чем|ніж|than",value)) and not _CONDITIONAL.search(value))
+        if not (absolute or rating or relative):continue
+        if _matching_rank(value,key,label,axes,parts):continue
+        return error("Не ранжируй варианты без сопоставимых данных. Вместо категоричной оценки укажи условия и факторы.",
+                     "Не ранжуй варіанти без порівнянних даних. Опиши умови й чинники.",
+                     "Avoid rankings unsupported by comparable data. State the relevant conditions and factors.")
     return ""

@@ -137,10 +137,10 @@ function warmVoice118(startup=false){
  if((!active&&startup!==true)||warming121||!voice?.enabled||!voice.installed||["windows","unavailable"].includes(voice.speaker)||talking||performance.now()-warmed118<90000)return;
  warming121=true;
  warmed118=performance.now();
- loading119("voice","Подготовка голоса");
- rpc("warm-voice118").then(r=>{if(!r.warm)warmed118=performance.now()-75000}).finally(()=>{warming121=false;loading119("voice")});
+ // Background startup is independent of a user request. Announce playback only
+ // once the speech queue has a real utterance, never while editing a draft.
+ rpc("warm-voice118").then(r=>{if(!r.warm)warmed118=performance.now()-75000}).finally(()=>{warming121=false});
 }
-$("draft").addEventListener("input",warmVoice118);
 function silent(){
  AstraVoice.abort119?.();
  ++voiceEpoch;talking=false;
@@ -168,9 +168,11 @@ host.addEventListener("message",async e=>{
    if(msg.document119||msg.searching||typeof msg.delta==="string"){
      entry.renew?.();entry.progress?.update(msg);
    }
-   if(msg.document119)return;
-   if(msg.searching){if(!stopping&&!talking&&$("voice").checked)say(window.Aurora113?.stage122?.(msg.documentLanguage,"sources")||"Проверяю источники.");return}
-   if(typeof msg.delta==="string"){entry.onDelta?.(msg.delta,!!msg.restart);return}
+   // A document/search delta may still be rejected during review. Keep it
+   // visible, but only speak the accepted final response for this RPC.
+   if(msg.document119||msg.searching)entry.deferSpeech=true;
+   if(typeof msg.delta==="string"){entry.onDelta?.(msg.delta,!!msg.restart,entry.deferSpeech===true);return}
+   if(msg.document119||msg.searching)return;
    pending.delete(msg.i);entry.finish(msg);return;
  }
  if(tag==="model-picked"&&$("modelDialog").open){
@@ -697,14 +699,14 @@ $("send").onsubmit=async e=>{
   notice("Модель запускается. Оставила текст в поле ввода. Команды браузера уже работают.");return;
  }
  $("draft").value="";notice("");if(!information&&local(text))return;
- working=true;stopping=false;deferredMood="";silent();work(true);warmVoice118();
+ working=true;stopping=false;deferredMood="";silent();work(true);
  $("submit").hidden=true;$("stop").hidden=false;$("active").disabled=true;
  $("empty")?.remove();message({role:"user",text});
  const area=$("messages");
- const live=AstraVoice.live119?.();
- let partial=null;
- const r=await rpc("chat",{text,sid,online:window.astraInternetAllowed?.()===true,...recovery},(delta,restart)=>{
+ let live=null,partial=null;
+ const r=await rpc("chat",{text,sid,online:window.astraInternetAllowed?.()===true,...recovery},(delta,restart,deferSpeech)=>{
    if(stopping)return;
+   if(deferSpeech&&live){live.abort();live=null}
    if(restart){partial?.remove();partial=null}
    if(!delta){if(restart)live?.feed("",true);return}
    const follow=area.scrollHeight-area.scrollTop-area.clientHeight<48;
@@ -714,7 +716,10 @@ $("send").onsubmit=async e=>{
    }
    partial.textContent+=delta;
    if(follow)area.scrollTop=area.scrollHeight;
-   live?.feed(delta,restart);
+   if(!deferSpeech){
+     live??=AstraVoice.live119?.();
+     live?.feed(delta,restart);
+   }
  });
  partial?.remove();
  if(stopping||r.skill||r.error||!r.session?.messages?.length)live?.abort();
@@ -725,6 +730,9 @@ $("send").onsubmit=async e=>{
  sid=r.session.id;sessions=[r.session,...sessions.filter(s=>s.id!==sid)];render();notice("");
  deferredMood=["playful","surprised","happy"].includes(r.emotion)?r.emotion:/шутк|анекдот|рассмеши|joke/i.test(text)?"playful":"happy";
  const reply=r.session.messages.at(-1);
+ if(reply.noSpeech||(reply.failedDocument&&!reply.file)||(reply.role&&reply.role!=="assistant")||!reply.text?.trim()){
+   live?.abort();work(false);return;
+ }
  if(live?.finish(reply.speech||reply.text))return;
  if($("voice").checked)say(reply.speech||reply.text);else work(false);
 };

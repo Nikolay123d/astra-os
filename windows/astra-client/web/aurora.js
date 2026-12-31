@@ -180,7 +180,7 @@ window.Aurora113=(()=>{
      sources:t("Проверяю источники…","Перевіряю джерела…","Checking sources…"),
      outline:t("Составляю план…","Складаю план…","Preparing an outline…"),
      model:t("Пишу документ…","Пишу документ…","Writing the document…"),
-     review:t("Сверяю текст с материалами…","Звіряю текст із матеріалами…","Reviewing the draft against the sources…"),
+     review:t("Проверяю текст и структуру…","Звіряю текст і структуру…","Reviewing the text and structure…"),
      save:t("Проверяю файл…","Перевіряю файл…","Checking the file…"),
      stream:t("Пишу ответ…","Пишу відповідь…","Writing the reply…"),
      chapter:t("Пишу раздел…","Пишу розділ…","Writing a section…"),
@@ -194,8 +194,19 @@ window.Aurora113=(()=>{
    return Object.hasOwn(labels,step)?labels[step]:labels.preparing;
  }
  function sourceState122(r){
-   if(["fetched","unverified","unavailable","verified"].includes(r?.status))return r.status;
+   if(["unverified","unavailable"].includes(r?.status))return r.status;
+   if(r?.status==="cached"||r?.cache_hit===true)return "cached";
+   if(["fetched","verified"].includes(r?.status))return r.status;
    return r?.verified===true?"verified":"unverified";
+ }
+ function isCached1222(m){
+   const record=m.sourceManifest;
+   return m.toolStatus?.search==="cached"||record?.cache_hit===true||record?.cache_hit>0&&!record.cache_miss;
+ }
+ function cachedDate1222(date,t){
+   const stamp=typeof date==="string"?new Date(date):null;
+   return stamp&&Number.isFinite(stamp.getTime())?stamp.toLocaleString(t("ru","uk","en")):
+     t("Дата неизвестна","Дата невідома","Date unknown");
  }
  function sourceStatus120(r){
    return ["verified","fetched"].includes(sourceState122(r));
@@ -207,7 +218,7 @@ window.Aurora113=(()=>{
     const known=distinct.get(r.url);
     if(!known)distinct.set(r.url,{...r,status:sourceState122(r),notes:new Set(r.note?[r.note]:[])});
     else{
-     const states=["verified","fetched","unverified","unavailable"];
+     const states=["verified","fetched","cached","unverified","unavailable"];
      if(states.indexOf(sourceState122(r))>states.indexOf(known.status))known.status=sourceState122(r);
      if(r.note)known.notes.add(r.note);
     }
@@ -216,27 +227,37 @@ window.Aurora113=(()=>{
  }
  function verification120(r,t=language122("ru")){
    const labels={verified:t("Проверено","Перевірено","Verified"),fetched:t("Страница получена","Сторінку отримано","Page fetched"),
+     cached:t("Из кэша","Із кешу","From cache"),
      unverified:t("Не проверено","Не перевірено","Unverified"),unavailable:t("Недоступно","Недоступно","Unavailable")};
    const ok=sourceStatus120(r),mark=node("span",labels[sourceState122(r)]);
    mark.className=ok?"verified120":"uncertain120";return mark;
  }
  function toolInfo120(el,m,t){
    const status=m.toolStatus||{},record=m.sourceManifest;
+   const fallback=record?.mode==="search_unavailable_llm_fallback";
+   const cached=isCached1222(m);
+   const searchState=fallback?"unavailable":cached&&["verified","fetched","unused",undefined].includes(status.search)?"cached":status.search;
    const panel=node("div","");panel.className="toolInfo120";let count=0;
    const add=(line,style)=>{const entry=node("span",line);entry.className=style;panel.append(entry);count++};
    const search={
     verified:record?.version>=3?t("Поиск выполнен","Пошук виконано","Search completed"):t("Поиск · проверено","Пошук · перевірено","Search · verified"),
     fetched:t("Поиск · страницы получены","Пошук · сторінки отримано","Search · pages fetched"),
     disabled:t("Поиск отключён","Пошук вимкнено","Search disabled"),
-    unavailable:t("Поиск недоступен","Пошук недоступний","Search unavailable"),
+    unavailable:fallback?t("Поиск недоступен · Ответ модели без проверки по источникам","Пошук недоступний · Відповідь моделі без перевірки за джерелами","Search unavailable · Model answer not verified against sources"):
+      t("Поиск недоступен · Не удалось подтвердить по источникам","Пошук недоступний · Не вдалося підтвердити за джерелами","Search unavailable · Could not verify against sources"),
+    cached:t("Из кэша · Без повторной проверки","Із кешу · Без повторної перевірки","From cache · Not checked again"),
     unverified:t("Поиск · без подтверждения","Пошук · без підтвердження","Search · unverified"),
     unused:t("Поиск не использовался","Пошук не використовувався","Search not used")};
    const output={saved:t("Файл сохранён","Файл збережено","File saved"),unavailable:t("Экспорт недоступен","Експорт недоступний","Export unavailable"),
     partial:t("Частичный экспорт","Частковий експорт","Partial export"),unused:t("Экспорт не запрашивался","Експорт не запитувався","Export not requested")};
    const {done,planned}=m.document||m;
-   if(Number.isSafeInteger(done)&&Number.isSafeInteger(planned)&&planned>0&&done>=0&&done<=planned)
+   const rejected=m.noSpeech||m.failedDocument||fallback||["unavailable","disabled","unverified"].includes(searchState)||status.export==="unavailable";
+   if(Number.isSafeInteger(done)&&Number.isSafeInteger(planned)&&planned>0&&done>=0&&done<=planned&&(done>0||!rejected))
      add(t("Выполнено","Виконано","Completed")+" · "+done+"/"+planned,done===planned?"verified120":"uncertain120");
-   if(Object.hasOwn(search,status.search))add(search[status.search],["verified","fetched"].includes(status.search)?"verified120":status.search==="unused"?"idle120":"uncertain120");
+   if(Object.hasOwn(search,searchState)){
+     const suffix=searchState==="cached"?" · "+cachedDate1222(record?.checkedAt,t):"";
+     add(search[searchState]+suffix,["verified","fetched"].includes(searchState)?"verified120":searchState==="unused"?"idle120":"uncertain120");
+   }
    const state=status.export==="saved"&&!m.file?"unavailable":status.export;
    if(Object.hasOwn(output,state))add(output[state],state==="saved"?"verified120":state==="unused"?"idle120":"uncertain120");
    if(record?.id!=null){
@@ -249,6 +270,7 @@ window.Aurora113=(()=>{
   if(m.role!=="assistant"){el.textContent=m.text;return}
   const lang=m.documentLanguage||m.language||"ru",t=language122(lang);
   const receipt=m.sourceManifest,modern=Array.isArray(receipt?.entries);
+  const cached=isCached1222(m);
   const entries=modern?receipt.entries.filter(e=>e&&typeof e.url==="string"&&/^https?:\/\//i.test(e.url)):[];
   const raw=Array.isArray(m.sources)?m.sources.filter(r=>r?.url):[];
   // v3 keeps one receipt per page. Keep exact links (including the section
@@ -257,9 +279,12 @@ window.Aurora113=(()=>{
   const combined=raw.map(r=>{
     const row=entries.find(e=>sameEntry(e,r));
     if(!row?.status)return r;
-    return {...r,status:r.status==="unavailable"||r.status==="unverified"?r.status:row.status};
+    return {...r,status:r.status==="unavailable"||r.status==="unverified"?r.status:sourceState122(row)};
   });
   const refs=sourceRows120([...combined,...entries.filter(e=>!raw.some(r=>sameEntry(e,r)))]);
+  // A reused snapshot cannot establish a fresh read, even if an old row still
+  // carries the original fetched label. Keep negative statuses intact.
+  if(cached)for(const r of refs)if(sourceStatus120(r))r.status="cached";
   const visible=visibleAnswer120(m.text,raw.length?raw:refs);
   const file=(modern||m.documentLanguage)&&m.file&&["saved","partial"].includes(m.toolStatus?.export);
   const explanation=typeof m.explanation==="string"?m.explanation.trim():"";
@@ -356,11 +381,13 @@ window.Aurora113=(()=>{
     tier_1_wiki:t("Википедия · неофициальный источник","Вікіпедія · неофіційне джерело","Wikipedia · unofficial source"),
     tier_2_web:t("Неофициальный источник","Неофіційне джерело","Unofficial source")};
   let list=tools;
-  if(modern&&(cards.length||m.toolStatus?.search==="unavailable"||file)){
+  if(modern&&(cards.length||file)){
     list=node("div","");list.className="research121";tools.append(list);
-    list.append(node("strong",t("Как исследовала и откуда взяла","Як досліджувала і звідки взяла","Research and sources")));
     const fetched=refs.filter(sourceStatus120).length;
-    const info=refs.length?t("Получено страниц","Отримано сторінок","Pages fetched")+" · "+fetched+"/"+refs.length
+    list.append(node("strong",fetched?t("Как исследовала и откуда взяла","Як досліджувала і звідки взяла","Research and sources"):t("Источники","Джерела","Sources")));
+    const reused=refs.filter(r=>sourceState122(r)==="cached").length;
+    const info=reused&&!fetched?t("Сохранённые страницы","Збережені сторінки","Cached pages")+" · "+reused+"/"+refs.length
+      :refs.length?t("Получено страниц","Отримано сторінок","Pages fetched")+" · "+fetched+"/"+refs.length
       : m.toolStatus?.search==="unverified"?t("Ссылки повторно не открывались.","Посилання повторно не відкривалися.","Links were not reopened."):
         m.toolStatus?.search==="unavailable"?t("Материалы получить не удалось.","Не вдалося отримати матеріали.","Could not retrieve sources."):
         t("Нет ссылок для показа.","Немає посилань для показу.","No links to display.");
@@ -386,14 +413,16 @@ window.Aurora113=(()=>{
       if(sections.size)detail(node("small",[...sections].join(" · ")+" → ["+id+"]"));
     }
     if((entry||current)&&title!==r.url)detail(node("small",r.url));
-    if(sourceStatus120(r)&&entry?.fetched_at){
+    const fromCache=sourceState122(r)==="cached";
+    if(fromCache)detail(node("small",t("Сохранено","Збережено","Saved")+" · "+cachedDate1222(entry?.fetched_at||r.fetched_at||receipt?.checkedAt,t)));
+    else if(sourceStatus120(r)&&entry?.fetched_at){
       const at=new Date(entry.fetched_at);
       if(Number.isFinite(at.getTime()))detail(node("small",t("Получено","Отримано","Fetched")+" · "+at.toLocaleString(t("ru","uk","en"))));
     }
     for(const note of r.notes)if(clean(note)&&!missing(note)&&clean(note)!==title)detail(node("small",clean(note)));
     detail(verification120(r,t));
     b.title=r.url;list.append(b);
-    if(entry?.excerpt&&!missing(entry.excerpt)&&sourceStatus120(r)){
+    if(entry?.excerpt&&!missing(entry.excerpt)&&(sourceStatus120(r)||fromCache)){
       const fragment=node("details","");fragment.append(node("summary",t("Прочитанный фрагмент","Прочитаний фрагмент","Retrieved excerpt")),node("p",entry.excerpt));list.append(fragment)
     }
   }
@@ -401,8 +430,11 @@ window.Aurora113=(()=>{
    tools.append(node("button","Открыть карту",e=>go("https://www.openstreetmap.org/search?query="+encodeURIComponent("Praha "+(m.text.match(/Карлов мост/i)?.[0]||"")),e)),
      node("button","В план",()=>{Shell112.open("planner");AstraPlanner.compose(m.text.slice(0,150))}));
   }
-  tools.append(node("button",t("Копировать","Скопіювати","Copy"),async()=>{try{await navigator.clipboard.writeText(m.text);notice(t("Скопировала ответ.","Скопіювала відповідь.","Reply copied."))}catch{notice(t("Разреши копирование или выдели текст.","Дозволь копіювання або виділи текст.","Allow copying or select the text."))}}),
-    node("button",t("Озвучить","Озвучити","Read aloud"),()=>talking?silent():say(visible,true)));
+  tools.append(node("button",t("Копировать","Скопіювати","Copy"),async()=>{
+    try{await navigator.clipboard.writeText(m.text);notice(t("Скопировала ответ.","Скопіювала відповідь.","Reply copied."))}
+    catch{notice(t("Разреши копирование или выдели текст.","Дозволь копіювання або виділи текст.","Allow copying or select the text."))}
+  }));
+  if(!m.noSpeech&&(!m.failedDocument||m.file)&&visible.trim())tools.append(node("button",t("Озвучить","Озвучити","Read aloud"),()=>talking?silent():say(visible,true)));
   if(user)tools.append(node("button",t("Повторить","Повторити","Retry"),()=>{if(!working){$("draft").value=user;$("send").requestSubmit()}}));
   el.append(tools);
   if(file){const disclosure=node("small",warning);disclosure.className="docWarning122";el.append(disclosure)}

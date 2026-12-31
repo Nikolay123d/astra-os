@@ -111,6 +111,7 @@ def single_request(text):
 
 
 def language(text):
+    text=re.sub(r'(?i)[«“"\x60](?:наступний розділ|следующая глава|next chapter)[»”"\x60]',"",text)
     # Explicit output language overrides the language of the instructions.
     for pattern,code in [(r"англійською|английском|по-английски|in English|language\s*[:=]\s*English","en"),
                          (r"українською|украинском|по-украински|in Ukrainian|language\s*[:=]\s*Ukrainian","uk"),
@@ -201,8 +202,14 @@ def parse_request(text):
     topic=re.sub(r"(?i)\s+(?:на|объ[её]мом|обсягом)\s*[.?!]?\s*$","",topic)
     quote=next((m for m in re.finditer(r'[«“"]([^»”"]+)[»”"]',topic)
                 if not re.fullmatch(r"(?i)(?:источники|джерела|ссылки|sources|источники и проверка|резюме|введение|выводы?|безопасность|что нужно проверить вручную|нет данных|требует проверки)",m[1].strip())),None)
+    declared=re.search(r'(?im)^\s*(?:\*\*)?(?:тема|topic|subject)\s*:[ \t]*(?:\*\*)?[ \t]*(?:\n[ \t]*)?([^\n]+)',text)
+    if declared:
+        quote=re.search(r'^[«“"\x60]([^»”"\x60]+)[»”"\x60]',declared[1]) or declared
+    instructions=re.findall(r"(?im)^[ \t]*(?:[-*•][ \t]+)?(?:раздел|глава|розділ|chapter|section)\s+([1-9]\d?)\s*[.)—:–-]\s+([^\n]+)",text)
+    if len(instructions)>=2 and all(int(n)==i for i,(n,_) in enumerate(instructions,1)):
+        counts.update(chapters=len(instructions),chapter_inputs=[s.strip() for n,s in instructions])
     if quote:
-        topic=quote[1]
+        topic=quote[1].strip(" «»“”.")
     else:
         topic=re.sub(r"\b(?:(?:в|у|как|як|у вигляді|в формате|у форматі|формат)\s+)?(?:"+_FORMAT+r")\b"," ",topic,flags=re.I)
         topic=re.sub(r"\b(?:со? (?:ссылками на )?(?:перво)?источник(?:ами|и)|на основе источников|"

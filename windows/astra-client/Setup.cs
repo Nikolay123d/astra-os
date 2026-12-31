@@ -16,12 +16,12 @@ using Microsoft.Win32;
 
 [assembly:System.Reflection.AssemblyVersion("1.1.1.0")]
 [assembly:System.Reflection.AssemblyFileVersion("1.1.1.0")]
-[assembly:System.Reflection.AssemblyInformationalVersion("1.1.1-rc12.1")]
+[assembly:System.Reflection.AssemblyInformationalVersion("1.1.1-rc12.2")]
 [assembly:System.Reflection.AssemblyProduct("Astra OS")]
 [assembly:System.Reflection.AssemblyTitle("Astra OS • Установка и обновление")]
 
 partial class Setup:Form {
-    const string VersionName="1.1.1-rc12.1",Asset="AstraOS-1.1.0-Chess.zip";
+    const string VersionName="1.1.1-rc12.2",Asset="AstraOS-1.1.0-Chess.zip";
     static readonly string[] Sources={
         "https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/downloads/"+Asset,
         "https://github.com/Nikolay123d/nikolaj-dev-landing/releases/download/v1.1.0-windows-beta/"+Asset};
