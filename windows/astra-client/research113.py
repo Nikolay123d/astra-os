@@ -1173,6 +1173,13 @@ def _extra_tasks1223(subject):
     q=_alternate1223(subject)
     if not _public(q) or not _terms(q) or no_search(q):return []
     tasks=[]
+    # Bilingual titles often carry the English name of the concept in parentheses.
+    alias=re.search(r"\(([A-Za-z][A-Za-z0-9 -]{2,62})\)",subject)
+    if alias and re.search("[а-яёіїєґ]",subject,re.I):
+        term=" ".join(alias[1].split())
+        if _public(term) and 1<=len(_terms(term))<=6 and not no_search(term):
+            tasks.extend(_wiki_task1222(term))
+            if term!=q:tasks.append(_paper_task1223(term))
     if focused and focused!=subject and _terms(focused) and _public(focused) and not no_search(focused):
         tasks.extend(_wiki_task1222(focused))
     if re.search(r"(?i)\b(?:LLMs?|large language models?)\b",subject) and re.search(_ROUTING1223,subject,re.I):

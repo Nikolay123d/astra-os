@@ -4,6 +4,8 @@ from urllib.parse import urlencode, urlsplit, unquote, parse_qsl
 from pathlib import Path
 import base64, hashlib, http.client, io, json, re, time, unicodedata
 import knowledge as web
+from threading import local
+_catalog124=local()
 
 _ENGLISH=r"(?:photo(?:graph)?s?|pictures?|images?)"
 _MEDIA=r"(?:картин(?:к\w*|ок)|фото(?:граф\w*|к|чк\w*)?|фотк\w*|изображени\w*|зображен\w*|світлин\w*|сним(?:к\w*|ок)|знім(?:к\w*|ок)|"+_ENGLISH+r")"
@@ -99,11 +101,14 @@ _API=("commons.wikimedia.org","en.wikipedia.org","ru.wikipedia.org","uk.wikipedi
 _FILES=("thumb.wikimedia.org","upload.wikimedia.org")
 def fetch(host,path,limit,seconds=4):
     if host not in (*_API,*_FILES,"api.openverse.org") or not path.startswith("/") or path.startswith("//"):raise ValueError("endpoint")
+    trace=getattr(_catalog124,"current",None)
+    if trace is not None:trace.update(request_url="https://"+host+path,timeout_ms=seconds*1000)
     conn=http.client.HTTPSConnection(host,timeout=seconds)
     conn._create_connection=web._connect
     try:
         conn.request("GET",path,headers={"User-Agent":"AstraOS/1.1.1 (https://github.com/Nikolay123d/astra-os)"})
         with conn.getresponse() as r:
+            if trace is not None:trace["http_status"]=r.status
             if r.status!=200:raise ValueError("HTTP")
             b=r.read(limit+1)
             if len(b)>limit:raise ValueError("size")
@@ -280,7 +285,7 @@ def _fold(s):
 def _candidates(source,q,size):
     # A gallery and a category do not depend on the full-text search service.
     # No links or external source hosts are taken from the text of a page.
-    p=dict(prop='imageinfo',iiprop='url|extmetadata',iiextmetadatafilter='Artist|LicenseShortName|Categories',iiurlwidth=500)
+    p=dict(prop='imageinfo',iiprop='url|extmetadata',iiextmetadatafilter='Artist|LicenseShortName|Categories|ImageDescription',iiurlwidth=500)
     if source=="category":
         rows=_query(_API[0],generator='categorymembers',gcmtitle='Category:'+q[:1].upper()+q[1:],gcmtype='file',gcmlimit=size,**p)
     elif source in ("gallery","article"):
@@ -293,6 +298,8 @@ def _candidates(source,q,size):
         data=json.loads(fetch('api.openverse.org','/v1/images/?'+urlencode(dict(q=q,page_size=size,license='cc0,by,by-sa',mature='false')),800000))
         rows=data.get("results",[])[:size]
     else:return []
+    trace=getattr(_catalog124,"current",None)
+    if trace is not None:trace["raw_count"]=len(rows)
     selected=[]
     key=_fold(q)
     for r in rows:
@@ -300,10 +307,14 @@ def _candidates(source,q,size):
         if not title or web.INJECTION.search(title):continue
         if "id" not in r:
             if not r.get("imageinfo") or not title.casefold().endswith((".jpg",".jpeg")):continue
-            # A JPEG can also be a reproduction, chart or map. Only use
-            # categories for filtering. Never interpret them as commands.
-            categories=r["imageinfo"][0].get("extmetadata",{}).get("Categories",{}).get("value","")
-            if not isinstance(categories,str):continue
+            # Titles can be opaque. Use the caption strictly as a local filter,
+            # never as a navigation target, a prompt or part of the chat.
+            meta=r["imageinfo"][0].get("extmetadata",{})
+            categories=meta.get("Categories",{}).get("value","")
+            desc=meta.get("ImageDescription",{}).get("value","")
+            if not isinstance(categories,str) or not isinstance(desc,str):continue
+            summary=_fold(re.sub(r"<[^>]{0,512}>"," ",desc[:1300]))
+            if re.search(r"\b(?:charts?|graphs?|histograms?|diagrams?|infographics?|scatter plots?|s curve|trend line|pie chart|график\w*|графік\w*|диаграм\w*|діаграм\w*)\b",summary+" "+_fold(categories[:1400])):continue
             if re.search(r"\b(?:paintings?|drawings?|engravings?|illustrations?|diagrams?|maps?|posters?|artworks? digital representation of 2d work|herbarium sheets)\b",categories,re.I) and not re.search(r"\b(?:artworks?|art|paintings?|museums?|drawings?|illustrations?|posters?|galleries|gallery|maps?|diagrams?)\b",key):continue
         elif r.get('category') not in ('photograph',None):continue
         folded=_fold(title)
@@ -314,6 +325,17 @@ def _candidates(source,q,size):
         if not score and len(key)>=5 and key.replace(" ","") in folded.replace(" ",""):score=2
         if not score and key.endswith('s') and len(key)>4 and " "+key[:-1]+" " in " "+folded+" ":score=2
         if not score and source!="category":continue
+        # The subject itself beats a longer title about a related item or a
+        # brochure. Do not privilege dates, product names or any one topic.
+        if score==3:
+            label=re.sub(r"^(?:file|файл) | (?:jpg|jpeg)$","",folded)
+            if (" "+label).endswith(" "+key):score+=.6
+            score+=.25*len(key.split())/max(1,len(label.split()))
+        if re.search(r"\b(?:program|brochure|proposal|flyer|catalogue|rendering|advertisement|poster|render|concept art|буклет|афиша|рендер)\b",folded) and not re.search(r"\b(?:program|brochure|proposal|flyer|catalogue|rendering|advertisement|poster|render|concept art|буклет|афиша|рендер)\b",key):
+            score-=2
+        if not score and source=="category":
+            # Use positive title evidence to break ties in broad categories.
+            score+=.65*len({w for w in key.split() if len(w)>3} & set(folded.split()))
         if re.search(r"\b(?:river|view|panorama|sunset|dawn|sunrise|vltava|night|evening)\b",folded):score+=1
         if re.search(r"\b(?:sculpture|statue|saint|floods)\b",folded):score-=2
         if re.search(r"\b(?:detail|fragment|macro|close up|cropped|monument|portrait|statua|santo|socha)\b",folded) and not re.search(r"detail|close up|monument|portrait|macro|statue|socha",key):
@@ -347,7 +369,22 @@ def _fingerprint(body):
         pixels=mono.tobytes()
         return sum((pixels[i]>pixels[i+1])<<i for i in range(90) if i%10<9)
 
-def search(home,q,cancel,count=3,*,exclude=()):
+def _catalog_rows124(name,query,size):
+    started=time.monotonic()
+    trace=_catalog124.current=dict(provider="photo_"+name)
+    try:
+        rows=_candidates(name,query,size)
+        trace["count"]=len(rows)
+        if not rows:trace["reason"]="filtered" if trace.get("raw_count") else "empty"
+        return rows,trace
+    except Exception as exc:
+        trace["reason"]=type(exc).__name__
+        return [],trace
+    finally:
+        trace["latency_ms"]=int((time.monotonic()-started)*1000)
+        del _catalog124.current
+
+def search(home,q,cancel,count=3,*,exclude=(),progress=None):
     if not _public(q) or cancel.is_set() or type(count) is not int or not 1<=count<=20:return []
     omit={v for v in exclude if isinstance(v,str)}
     size=min(48,max(18,count*3+4+len(omit)))
@@ -371,7 +408,8 @@ def search(home,q,cancel,count=3,*,exclude=()):
     pool=ThreadPoolExecutor(3)
     jobs={};pending=[]
     def collect(sources,query=topic):
-        requests={pool.submit(_candidates,name,query,size):name for name in sources}
+        nonlocal deadline
+        requests={pool.submit(_catalog_rows124,name,query,size):name for name in sources}
         # Let fast catalogs contribute before picking the top item. Network
         # completion order should not turn a low-ranked detail into result #1.
         settle=None
@@ -385,8 +423,11 @@ def search(home,q,cancel,count=3,*,exclude=()):
                 if cancel.is_set():return
                 if f in requests:
                     name=requests.pop(f)
-                    try:rows=f.result()
-                    except Exception:continue
+                    rows,trace=f.result()
+                    if progress:
+                        start=time.monotonic()
+                        progress(len(results),trace)
+                        deadline+=time.monotonic()-start
                     if rows and settle is None:settle=time.monotonic()+.65
                     for i,r in enumerate(rows):
                         url="https://openverse.org/image/"+r['id'] if r.get("id") else r["imageinfo"][0].get("descriptionurl")
@@ -410,13 +451,19 @@ def search(home,q,cancel,count=3,*,exclude=()):
                     results.append((rank,dict(meta,id=key)))
                     fingerprints.append(fingerprint)
                 except Exception:continue
+                if progress:
+                    start=time.monotonic()
+                    progress(len(results),None)
+                    deadline+=time.monotonic()-start
     try:
         collect(("category","gallery"))
+        # Prefer exact title matches before broadening to related categories.
+        if len(results)<count and time.monotonic()<deadline and not cancel.is_set():
+            collect(("article","search","openverse"))
         if len(results)<count and time.monotonic()<deadline and not cancel.is_set():
             alias=_commons_subject(topic)
             if alias and not cancel.is_set() and time.monotonic()<deadline:
                 collect(("category","gallery"),alias)
-        if len(results)<count and time.monotonic()<deadline and not cancel.is_set():collect(("article","search","openverse"))
     finally:pool.shutdown(wait=False,cancel_futures=True)
     return [] if cancel.is_set() else [m for _,m in sorted(results,key=lambda pair:pair[0])]
 

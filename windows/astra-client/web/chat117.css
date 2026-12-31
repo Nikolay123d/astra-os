@@ -77,6 +77,69 @@
 #messages .searchDiagnostics1224 code{display:block;max-width:100%;padding:3px 0 5px;color:#b1ddef;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;font:12px/1.45 Consolas,monospace}
 #messages .searchDiagnostics1224 ol{margin:2px 0;padding-inline-start:24px}
 #messages .searchDiagnostics1224 li+li{margin-top:5px}
+/* A generation is a row of the message list, never a floating dialog. */
+#messages .generation124{
+ container-type:inline-size;flex:none;align-self:center;width:min(98%,572px);min-width:0;margin:9px auto 13px;
+ color:#e7f7ff;white-space:normal;overflow-wrap:anywhere;line-height:1.35;font-size:14px;
+}
+.generationHead124,.generationBody124{border:1px solid #66dbf68c;box-shadow:0 6px 21px #010f3033}
+.generationHead124{
+ position:relative;border-radius:17px 17px 0 0;padding:14px 15px 13px 41px;
+ background:linear-gradient(112deg,#105164cc,#172e4de8 39%,#1d2951de);backdrop-filter:blur(12px);
+}
+.generationHead124:before{content:"";position:absolute;left:19px;top:21px;width:9px;height:9px;background:#67fff3;border-radius:50%;box-shadow:0 0 13px 3px #23ffda85}
+.generationHead124 strong,.generationCount124{font-size:clamp(16px,3.55cqi,21px);font-weight:550;letter-spacing:-.02em}
+.generationCount124{font-weight:400;font-variant-numeric:tabular-nums;color:#c6e4ff;white-space:nowrap}
+.generationCount124:before{content:" · "}
+.generationSummary124{margin-top:3px;color:#b5cbe4;font-size:clamp(13px,2.7cqi,16px)}
+.generationSummary124 progress{position:absolute;width:1px;height:1px;clip-path:inset(100%)}
+.generationBody124{
+ display:flex;align-items:center;justify-content:center;isolation:isolate;overflow:hidden;
+ position:relative;border-radius:0 0 17px 17px;border-top:0;
+ height:clamp(130px,min(60cqi,37vh),332px);padding:2.6%;
+ background:radial-gradient(ellipse at 61% 92%,#3679c834,transparent 71%),linear-gradient(167deg,#031831ed,#0d2550e0 49%,#213e6cd6);
+ box-shadow:inset 0 0 21px #4196da26,0 6px 20px #000b2344;
+}
+.generationBody124>div:not(.generationWave124){height:100%;max-width:100%;min-width:0;aspect-ratio:266/288}
+.generationBody124 svg{display:block;width:100%;height:100%;filter:drop-shadow(0 0 2px #56e6ffbd) drop-shadow(0 0 7px #39bff58c)}
+.generationPhoto124 svg{filter:drop-shadow(0 0 1px #98ffff) drop-shadow(0 0 6px #4cdcff9e)}
+.generationWave124{position:absolute;inset:20% -3% 15%;z-index:-1;pointer-events:none;opacity:.76}
+.generationWave124 svg{filter:drop-shadow(0 0 5px #63ffff) blur(1px)}
+.generationWave124 path:first-child{filter:blur(9px)}
+.generationBody124:after{
+ content:"";position:absolute;inset:0;pointer-events:none;
+ background:linear-gradient(111deg,transparent 31%,#3598f22e 43%,#93fff454 49%,#0bf2ff18 59%,transparent 70%);
+ mix-blend-mode:screen;animation:shimmer124 3.1s ease-in-out infinite;
+}
+@keyframes shimmer124{from{transform:translateX(-84%)}to{transform:translateX(84%)}}
+.paused124 .generationBody124:after{animation-play-state:paused}
+.paused124 .generationHead124:before{background:#ffdf91;box-shadow:0 0 13px #ffbd62}
+.generationControls124{display:flex;flex-wrap:wrap;gap:7px;margin-top:8px}
+#chat #messages .generationControls124 button{
+ display:inline-flex;align-items:center;gap:6px;min-height:31px;height:auto;max-width:100%;
+ border:1px solid #7ccbe061;padding:5px 10px;border-radius:9px;background:#112c50ec;color:#dcedff;
+ font-size:clamp(12px,2.5cqi,14px);line-height:1.32;box-shadow:0 3px 8px #030e2433;
+}
+#chat #messages .generationControls124 button:is(:hover:enabled,:focus-visible,[aria-expanded=true]){color:white;border-color:#76ffec;background:#0d465a}
+.generationControls124 button:before{content:"ⓘ";font:15px/1 "Segoe UI Symbol",sans-serif;color:#acedea}
+.generationControls124 button:last-child:before{content:"☷"}
+.generationControls124 .pause124:before{content:"Ⅱ";font-size:13px;font-weight:600}
+.paused124 .generationControls124 .pause124:before{content:"▷"}
+.generationExpanded124{padding:9px 12px;border:1px solid #78dff94d;background:#091d39ee;border-radius:12px;margin-top:7px;max-height:30vh;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain}
+.generationLog124{list-style:none;padding:0;margin:0 0 6px;font-size:13px;max-height:13vh;overflow:auto;scrollbar-width:thin}
+.generationLog124 li{display:flex;gap:10px;padding-block:2px}
+.generationLog124 time{font-variant-numeric:tabular-nums;color:#78ddd3}
+.generationData124{color:#bad0e4;font-size:13px}
+.generation124.leaving124{opacity:0;transition:opacity .16s ease-out}
+@media(prefers-reduced-motion:reduce){.generationBody124:after{animation:none;display:none}}
+body.noMotion113 .generationBody124:after{display:none}
+@container (max-width:440px){
+ .generationHead124{padding:10px 11px 10px 30px}
+ .generationHead124:before{left:12px;top:17px;width:7px;height:7px}
+ #chat #messages .generationControls124 button{padding-inline:7px;gap:4px}
+ .generationControls124{gap:4px}
+}
+@media(max-height:580px){.generationBody124{height:clamp(100px,28vh,154px)}}
 .research121 details,.document121 {max-width:100%;min-width:0;overflow-wrap:anywhere;padding:6px 0}
 .research121 details {font-size:.87em;color:var(--secondary,#c6deef)}
 .research121 summary,.document121 summary {cursor:pointer;color:#79f4e3}

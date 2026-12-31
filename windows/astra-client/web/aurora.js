@@ -315,6 +315,179 @@ window.Aurora113=(()=>{
    }
    el.append(details);
  }
+ let generationId124=0;
+ // All geometry is local. The suffix is our numeric instance counter. No
+ // request, log, prompt or server content is ever interpolated into SVG.
+ function artwork124(id,photo){
+   const repeat=(n,fn)=>Array.from({length:n},(_,i)=>fn(i)).join("");
+   const line=(x,y,X,Y)=>'<path d="M'+x+" "+y+"L"+X+" "+Y+'"/>';
+   const box=(x,y,w,h=w)=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'"/>';
+   const sprite=(x,y,size)=>box(x,y,size);
+   const svg='<svg aria-hidden="true" viewBox="0 0 266 288" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="#92efff" stroke-width=".8" stroke-linejoin="round">';
+   if(!photo){
+     const paper="M34 10H198L232 44V273Q232 278 227 278H34Q28 278 28 272V16Q28 10 34 10Z";
+     const para=(y,n,w)=>'<g fill="#97edff" fill-opacity=".29" stroke-opacity=".6">'+box(45,y,69,5)+
+       repeat(n,i=>box(45,y+11+8*i,i===n-1?w:170,2.7))+'</g>';
+     return svg+'<defs><linearGradient id="glass'+id+'" x2="1" y2="1"><stop stop-color="#6bdeff" stop-opacity=".2"/><stop offset=".55" stop-color="#68bdff" stop-opacity=".09"/><stop offset="1" stop-color="#90edff" stop-opacity=".18"/></linearGradient></defs>'+
+       '<path opacity=".36" transform="translate(-6,6)" d="'+paper+'"/><path opacity=".33" d="M17 42v42m0 7v4M21 287h47m5 0h19M238 228v28m0 7v3"/>'+
+       '<path fill="url(#glass'+id+')" d="'+paper+'"/><path stroke-width="1.3" fill="#6cebff55" d="M198 10v30q0 4 4 4h30Z"/>'+
+       '<g fill="#86edff55">'+box(45,30,82,11)+'</g>'+para(55,4,132)+para(104,3,111)+
+       '<g stroke-opacity=".74">'+box(45,146,69,5)+box(45,157,170,60)+
+       repeat(4,i=>line(45,169+i*12,215,169+i*12)+line(89+i*31.5,157,89+i*31.5,217))+
+       '<path d="M45 169L89 157" stroke-dasharray="2 2"/><g fill="#aaf7ff66">'+
+       repeat(4,i=>box(50,173+i*12,31,3)+box(95+i*31.5,161,19,3))+
+       '</g></g><g stroke="none" fill="#acffff">'+repeat(16,i=>'<circle cx="'+(104+i%4*31.5)+'" cy="'+(175+Math.floor(i/4)*12)+'" r="2"/>')+
+       '</g>'+para(229,3,108)+'<path opacity=".6" d="M225 90h32m-29 5h23m-23 5h16M78 11h56M123 277h82"/></svg>';
+   }
+   const grid=repeat(19,i=>{
+     const a=20+i*226/18,b=66+i*134/18;
+     return line(a,30,b,76)+line(a,256,b,210)+line(20,a+10,66,b+10)+line(246,a+10,200,b+10);
+   })+repeat(10,i=>{const n=46*i/(18-i);return box(20+n,30+n,226-2*n)});
+   const pixels=repeat(104,i=>sprite(16+(i*137)%233,30+(i*i*73+i*19)%227,i%13===0?4:i%6===0?2.3:1.1));
+   const ring=(x,y,r)=>'<ellipse cx="'+x+'" cy="'+y+'" rx="'+(.85*r)+'" ry="'+r+'" transform="rotate(-16 '+x+" "+y+')"/>';
+   return svg+'<path stroke-width="2.2" d="M10 40V20h20m206 0h20v20m0 206v20h-20m-206 0H10v-20"/>'+
+     '<g stroke-opacity=".52" stroke-width=".5">'+grid+'</g>'+box(20,30,226)+box(66,76,134)+
+     '<path stroke-width="1.1" d="M20 30l46 46m180-46-46 46M20 256l46-46m180 46-46-46"/>'+
+     '<g fill="#96faff" stroke="none" opacity=".8">'+pixels+'</g>'+
+     '<g opacity=".6">'+repeat(13,i=>'<path stroke-opacity=".63" stroke-dasharray="1 2" d="M32 '+(206+i*4)+'Q80 '+(139+i*4)+' 145 '+(186+i*3)+'"/>')+'</g>'+
+     '<g stroke-width="1" fill="#0f3958c9"><path d="M143 183l10-6 15 1 7-8 18 2 6 9 23 5 5 6-1 35-8 9-74-12Z"/>'+
+     '<path d="M143 183l18 3 6-8 17 2 6 9 25 4 3 5v38m-3-43 8-6m-39-7 9-8m-26 6 8-8"/>'+
+     '<path d="M151 191l28-7q13-2 17 16t-8 23l-28 10Z"/>'+ring(159,212,21)+'</g>'+
+     repeat(5,i=>ring(159,212,18-i*3.5))+
+     repeat(4,i=>'<path d="M'+(158+i*5)+' '+(190-i*1.2)+'c16 0 23 28 9 39" stroke-dasharray="2 1"/>')+
+     '<circle cx="158" cy="210" r="4" fill="#c6ffff"/><path d="M197 194l12 2v5l-12-2Z"/></svg>';
+ }
+ // This is a temporary chat row. It has no chat role or message text and is
+ // never serialized into conversation history or passed to speech synthesis.
+ function skeleton124({text="",kind="document",language,onPause}={}){
+   const area=$("messages"),el=node("div","");
+   el.className="generation124";el.setAttribute("role","group");
+   const add=(parent,tag,name)=>{
+     const child=node(tag,"");child.className=name;parent.append(child);return child;
+   };
+   const id=++generationId124;
+   const head=add(el,"div","generationHead124");
+   const title=add(head,"strong",""),count=add(head,"span","generationCount124");
+   const summary=add(head,"div","generationSummary124");
+   const stage=add(summary,"div","generationStage124");stage.setAttribute("role","status");
+   const progress=add(summary,"progress","");progress.hidden=true;
+   const body=add(el,"div","generationBody124");
+   const paper=add(body,"div","generationPaper124");
+   paper.setAttribute("aria-hidden","true");
+   paper.innerHTML=artwork124(id,false);
+   const photo=add(body,"div","generationPhoto124");photo.setAttribute("aria-hidden","true");
+   photo.innerHTML=artwork124(id,true);
+   const wave=add(body,"div","generationWave124");wave.setAttribute("aria-hidden","true");
+   wave.innerHTML='<svg viewBox="0 0 560 200" preserveAspectRatio="none" fill="none" aria-hidden="true">'+
+    '<path d="M-20 142Q118 215 272 109T580 56" stroke="#45eafc" stroke-width="16" opacity=".38"/>'+
+    '<path d="M-20 142Q118 215 272 109T580 56" stroke="#96ffff" stroke-width="2"/>'+
+    '<path d="M-20 121Q131 221 291 100T580 79" stroke="#bcefff" opacity=".5"/></svg>';
+   const controls=add(el,"div","generationControls124");
+   const pause=add(controls,"button","pause124"),details=add(controls,"button",""),history=add(controls,"button","");
+   for(const b of [pause,details,history])b.type="button";
+   pause.hidden=typeof onPause!=="function";
+   const expanded=add(el,"div","generationExpanded124");expanded.id="generationLog124-"+id;
+   const log=add(expanded,"ol","generationLog124"),diagnostics=add(expanded,"div","generationData124");
+   expanded.hidden=true;log.setAttribute("role","log");
+   for(const b of [details,history]){
+     b.setAttribute("aria-controls",expanded.id);b.setAttribute("aria-expanded","false");
+     b.onclick=()=>{
+       if(ended)return;
+       const opening=b.getAttribute("aria-expanded")!=="true";
+       expanded.hidden=!opening;log.hidden=b!==history;
+       for(const x of [details,history])x.setAttribute("aria-expanded",String(opening&&x===b));
+       if(opening){
+         const first=diagnostics.querySelector("details");if(first)first.open=true;
+         log.scrollTop=log.scrollHeight;
+         // Only scroll the chat. The input field and outer document stay put.
+         const end=expanded.getBoundingClientRect().bottom-area.getBoundingClientRect().bottom;
+         const room=controls.getBoundingClientRect().top-area.getBoundingClientRect().top;
+         area.scrollTop+=Math.max(0,Math.min(end+8,room-4));
+       }
+     };
+   }
+   const start=performance.now();
+   let lang=language||language1221(text),phase="preparing",paused=false,pending=false,ended=false;
+   let completed=null,part="",last="",providers=[],providerSerial="",lastLanguage="",hint="";
+   const set=(n,v)=>{if(n.textContent!==v)n.textContent=v};
+   function record(label){
+     if(!label||label===last)return;
+     last=label;
+     const sec=Math.floor((performance.now()-start)/1000);
+     const stamp=[Math.floor(sec/60),sec%60].map(n=>String(n).padStart(2,"0")).join(":");
+     const follow=log.scrollHeight-log.scrollTop-log.clientHeight<16;
+     const li=node("li","");li.append(node("time",stamp),node("span",label));log.append(li);
+     if(log.childElementCount>100)log.firstElementChild.remove();
+     if(follow)log.scrollTop=log.scrollHeight;
+   }
+   function update(msg={}){
+     if(ended)return;
+     if(typeof msg.paused==="boolean"){paused=msg.paused;pending=false;hint=""}
+     if(typeof msg.pausePending==="boolean")pending=msg.pausePending;
+     if(["document","photo","both"].includes(msg.kind))kind=msg.kind;
+     if(["ru","uk","en"].includes(msg.documentLanguage))lang=msg.documentLanguage;
+     const t=language122(lang);
+     const next=msg.document119||msg.phase||msg.step||(msg.searching?"sources":msg.restart?"retry":"");
+     if(next&&typeof next==="string"&&next!==phase){phase=next;part=""}
+     const info=msg.document||msg.progress||msg;
+     const valid=(a,b)=>Number.isSafeInteger(a)&&Number.isSafeInteger(b)&&b>0&&a>=0&&a<=b;
+     if(valid(info.done,info.planned))completed=[info.done,info.planned];
+     if(valid(msg.part,msg.parts)&&msg.part>0)part=msg.part+"/"+msg.parts;
+     const n=completed?completed.join("/"):"";
+     const label=kind==="photo"?t("Поиск фотографий","Пошук фотографій","Photo search"):
+       kind==="both"?t("Генерация документа и фото","Створення документа й фото","Document and photo generation"):
+       t("Генерация документа","Створення документа","Document generation");
+     set(title,label);el.setAttribute("aria-label",label);el.dataset.kind=kind;
+     paper.hidden=kind==="photo";photo.hidden=kind==="document";
+     count.hidden=!completed;set(count,n);progress.hidden=!completed;
+     if(completed){progress.max=completed[1];progress.value=completed[0];progress.setAttribute("aria-label",label)}
+     const current=phase==="photos"||phase==="photo"||(phase==="sources"&&kind==="photo")?
+       t("Ищу фотографии…","Шукаю фотографії…","Looking for photos…"):stage122(lang,phase);
+     const action=hint|| (pending?(paused?t("Возобновляю…","Відновлюю…","Resuming…"):t("Запрашиваю паузу…","Запитую паузу…","Requesting a pause…")):
+       paused?t("На паузе","Призупинено","Paused"):current+(part?" · "+part:""));
+     const percent=completed&&!paused&&!pending?" ["+Math.floor(completed[0]*100/completed[1])+"%]":"";
+     set(stage,action+percent);record(action+(n?" · "+n:""));
+     el.classList.toggle("paused124",paused);
+     pause.disabled=pending;
+     set(pause,paused?t("Продолжить","Продовжити","Resume"):t("Приостановить","Призупинити","Pause"));
+     set(details,t("Детали","Деталі","Details"));
+     set(history,t("Лог генерации","Журнал генерації","Generation log"));
+     const incoming=msg.sourceManifest?.providers||msg.providers;
+     if(Array.isArray(incoming))providers=incoming;
+     const serial=incoming?JSON.stringify(providers):providerSerial;
+     if(serial!==providerSerial||lastLanguage!==lang){
+       const wasOpen=diagnostics.querySelector("details")?.open;
+       diagnostics.replaceChildren();
+       searchDiagnostics1224(diagnostics,providers,t);
+       const panel=diagnostics.querySelector("details");
+       if(panel)panel.open=wasOpen??!expanded.hidden;
+       else set(diagnostics,t("Пока нет данных о поиске.","Ще немає даних про пошук.","No search data yet."));
+       lastLanguage=lang;providerSerial=serial;
+     }
+   }
+   pause.onclick=async()=>{
+     if(ended||pending||pause.hidden)return;
+     const want=!paused;
+     hint="";update({pausePending:true});
+     try{
+       const result=await onPause(want);
+       if(result?.error)throw Error();
+       if(typeof result?.paused==="boolean")update(result);
+     }catch{
+       hint=language122(lang)("Не удалось изменить состояние.","Не вдалося змінити стан.","Could not change the pause state.");
+       update({pausePending:false});
+     }
+   };
+   update();area.append(el);area.scrollTop=area.scrollHeight;
+   function end(immediate=false){
+     if(ended&&!immediate)return;
+     ended=true;el.inert=true;
+     if(immediate||!el.isConnected||document.body.classList.contains("noMotion113")||matchMedia("(prefers-reduced-motion: reduce)").matches){el.remove();return}
+     el.classList.add("leaving124");
+     return new Promise(resolve=>setTimeout(()=>{el.remove();resolve()},175));
+   }
+   return {el,update,end};
+ }
  function format(el,m){
   if(m.role!=="assistant"){el.textContent=m.text;return}
   const lang=m.documentLanguage||m.language||"ru",t=language122(lang);
@@ -522,7 +695,7 @@ window.Aurora113=(()=>{
    }
    return false;
  }
- return {format,stage122,go,level,scene,route,language1221,takeRecovery1221,requiresSources:t=>/погод|курс (чешск|крон|евро|доллар)|в интернете|исследуй|источник|новост|актуальн|что нового|сравни /i.test(t)};
+ return {format,skeleton124,stage122,go,level,scene,route,language1221,takeRecovery1221,requiresSources:t=>/погод|курс (чешск|крон|евро|доллар)|в интернете|исследуй|источник|новост|актуальн|что нового|сравни /i.test(t)};
 })();
 
 // Recognition uses the existing microphone. Opening this panel never starts capture.

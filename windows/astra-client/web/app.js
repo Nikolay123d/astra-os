@@ -9,21 +9,26 @@ function node(type,text,action){
 function rpc(op,data={},onDelta){
  const i=++number;
  return new Promise(res=>{
-  const progress=op==="chat"?turn122(data.text):null;
+  const progress=op==="chat"?turn122(data.text,i):null;
   const timeout=op==="browser111"?38000:op==="test"?22000:op==="reminders-due"?10000:op==="chat"?600000:125000;
   let alarm;
   const renew=()=>{
    clearTimeout(alarm);
-   alarm=setTimeout(()=>{pending.delete(i);progress?.end();if(op==="chat")rpc("stop");res({error:progress?.label("timeout")||"Истекло время ожидания."});},timeout);
+   alarm=setTimeout(()=>{pending.delete(i);progress?.end(true);if(op==="chat")rpc("stop");res({error:progress?.label("timeout")||"Истекло время ожидания."});},timeout);
   };
   renew();
-  pending.set(i,{finish:r=>{clearTimeout(alarm);progress?.end();res(r)},onDelta,renew,progress});
+  pending.set(i,{finish:async r=>{
+    clearTimeout(alarm);
+    if(progress)await progress.end(stopping||!!r.error,r);
+    res(r);
+  },onDelta,renew,progress});
   post("rpc "+JSON.stringify({...data,i,op}).replace(/[^\x00-\x7f]/g,c=>"\\u"+c.charCodeAt(0).toString(16).padStart(4,"0")));
  });
 }
 // The header belongs to the current request until its final RPC or timeout.
 // Count total time from dispatch, including retries, never the previous turn.
-function turn122(text=""){
+function turn122(text="",owner){
+ let skeleton=null;
  const clock=$("latency"),status=$("job122"),start=performance.now();
  let lang=window.Aurora113?.language1221?.(text)||"ru",step="preparing",done="",ended=false;
  const label=(key=step)=>window.Aurora113?.stage122?.(lang,key)||(key==="timeout"?"Истекло время ожидания.":"Готовлю ответ…");
@@ -39,6 +44,12 @@ function turn122(text=""){
  function update(msg){
   if(ended)return;
   if(["ru","uk","en"].includes(msg.documentLanguage))lang=msg.documentLanguage;
+  if(!skeleton&&["document","both","photo"].includes(msg.kind)&&window.Aurora113?.skeleton124){
+    skeleton=window.Aurora113.skeleton124({text,kind:msg.kind,language:lang,
+      onPause:paused=>rpc("generation-pause124",{owner,paused})});
+    status.hidden=true;
+  }
+  skeleton?.update(msg);
   const next=msg.document119||(msg.searching?"sources":msg.restart&&!msg.delta?"retry":"stream");
   if(next!==step||msg.restart)done="";
   step=next;
@@ -52,10 +63,14 @@ function turn122(text=""){
  clock.classList.add("running122");
  status.hidden=false;tick();
  const token=setInterval(tick,500);
- return {update,label,end(){
+ return {update,label,end(immediate=false,reply=null){
    if(ended)return;
    ended=true;clearInterval(token);status.hidden=true;status.textContent="";
    clock.classList.remove("running122");clock.textContent=clock.title="";
+   if(!skeleton)return;
+   const last=reply?.session?.messages?.at(-1);
+   if(last?.document||last?.sourceManifest)skeleton.update({document:last.document,sourceManifest:last.sourceManifest});
+   return skeleton.end(immediate);
  }};
 }
 const frame=$("avatar").firstElementChild;

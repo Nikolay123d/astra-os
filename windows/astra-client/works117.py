@@ -417,6 +417,12 @@ def _compose(client,mode,text,title,lang,refs,section,draft,minimum,plan=None,pr
     if lang!="ru":data["локализация"]="Пиши весь ответ, заголовки, таблицы и выводы только на следующем языке, переведи все подсказки шаблона — "+data["язык"]
     if refs and draft:
         data["точность"]="Используй название источника и отрывок вместе. Пиши качественно, без чисел, цен, разрешений и технических параметров, если их не требует задание. Не приписывай функции одной модели другой. Ставь ссылки раздельно [1] [2], никогда не собирай их в отдельной строке. Таблица должна содержать анализ и ссылки. Внутри таблицы не указывай цифры и коды версий. Не используй английский как язык заголовков, если запрошен русский."
+    if draft and section.startswith("Задание целиком"):
+        data["контракт"]=("Пиши только указанную часть, формат текущего раздела важнее общего плана работы. "
+                         "Раскрывай новые аспекты темы. Не повторяй вводные определения, уже данные в предыдущем тексте.")
+        if draft["completed"]+1==len(draft["chapters"]):
+            ending=_phrase(lang,"Выводы","Висновки","Conclusions")
+            data["окончание"]=f"Последние строки — отдельный подзаголовок ### {ending}, перевод строки и полный абзац итогов. Не добавляй других подзаголовков."
     if refs:data["сверка"]="У каждого раздела укажи [номер] действительно использованной выдержки. Не ссылайся на материалы, которые не подтверждают утверждение. Не додумывай обязательные требования стандартов."
     progress("model")
     def clean(s):return _review119(_article_text(s),refs) if plan or refs else s
@@ -710,7 +716,7 @@ def _chapter_request(lang,number,total,aim,low,high,table):
     focus=_phrase(lang,"Вводная часть","Вступна частина","Introduction") if number==1 else _phrase(
         lang,"Анализ и сравнение","Аналіз та порівняння","Analysis and comparisons") if number==2 else _phrase(
         lang,"Практические аспекты и ограничения","Практичні аспекти й обмеження","Applications and limitations")
-    if final:focus=_phrase(lang,"Итоги и рекомендации","Підсумки й рекомендації","Findings and recommendations")
+    if final:focus=_phrase(lang,"Практические ограничения и обоснованные рекомендации","Практичні обмеження та рекомендації","Practical limitations and recommendations")
     if table and number==min(2,total):focus+=". Включи требуемую сравнительную таблицу Markdown именно здесь."
     elif table:focus+=". Сравнительная таблица относится ко второму разделу. В этом разделе не повторяй таблицу."
     instruction=(f"Задание целиком дано для контекста. Сейчас напиши только раздел {number} из {total}. "
@@ -721,7 +727,9 @@ def _chapter_request(lang,number,total,aim,low,high,table):
                  "Не включай другие главы, служебные пояснения и библиографию. Ссылки [1] только после конкретных фактов. Строки с перечнем использованных материалов запрещены. ")
     if final:
         ending=_phrase(lang,"Выводы","Висновки","Conclusions")
-        instruction+=f"Закончить обязательно отдельным подзаголовком ### {ending} и итоговым абзацем ко всей работе."
+        instruction+=(f"Две разные части. Сначала конкретный анализ с заголовком ##, затем на отдельной строке ровно ### {ending}. "
+                      "После этого подзаголовка обязательно напиши итоговый абзац ко всей работе. Не давай всему разделу название выводов. "
+                      "Не повторяй вводное определение и рекламу. Если материалы не описывают один из объектов или указанный год, обозначь это ограничение явно.")
     else:instruction+="Не включай общие выводы, их напишешь в последнем разделе."
     return instruction
 
@@ -740,6 +748,15 @@ def _chapter_parts(raw,pos,lang):
         text=rest.strip()
     text=re.sub(r"(?m)^#{1,2}\s+","### ",text)
     return label,text
+
+def _finish_heading124(body,lang):
+    """Normalize an existing closing heading. Never synthesize missing prose."""
+    names={"ru":"выводы?|итоги?|заключение","uk":"висновки?|підсумки?|висновок","en":"conclusions?|findings|summary"}
+    title=_phrase(lang,"Выводы","Висновки","Conclusions")
+    pattern=r"(?im)^[ \t]*(?:#{1,6}[ \t]+)?(?:\*\*)?("+names[lang]+r")(?:\*\*)?[ \t]*:?(?:\*\*)?[ \t]*$"
+    body=re.sub(pattern,lambda m:"### "+title,body)
+    inline=r"(?im)^[ \t]*(?:\*\*)?("+names[lang]+r")(?:\*\*)?[ \t]*:(?:\*\*)?[ \t]+(?=\S)"
+    return re.sub(inline,lambda m:"### "+title+"\n",body)
 
 def _joined(parts):
     return "\n\n".join("## "+p["title"]+"\n"+p["text"] for p in parts)
@@ -833,6 +850,7 @@ def _run_document(client,manifest,stage,save,mode,text,spec,title,lang,refs,fmt,
             heading,body=_chapter_parts(_review119(_article_text(raw),refs),i,lang)
             body,evidence_issue=evaluator.review(client,manifest,body,refs,name,text,lang,_joined(run["raw"]),i)
             if client.cancel.is_set():break
+            if i==count:body=_finish_heading124(body,lang)
             plain=ed.reader_body(body)
             length=docs._words(plain)
             repair=""
@@ -842,7 +860,8 @@ def _run_document(client,manifest,stage,save,mode,text,spec,title,lang,refs,fmt,
             elif i==count and re.search(r"(?i)чек[ -]?лист|checklist",text) and not re.search(r"(?im)чек[ -]?лист|checklist|^\s*(?:-|\d+[.)])\s",body):
                 repair="Добавь перед выводами запрошенный чек-лист."
             elif not low<=length<=high:repair=f"Объём был {length} слов. Требуется {low}–{high}."
-            elif ed.invalid(body,text) or not _usable(body,refs,min(10,high)) or ed.integrity(body,refs,lang):repair="Проверь данные и разметку."
+            elif issue:=ed.invalid(body,text) or ed.integrity(body,refs,lang):repair=issue
+            elif not _usable(body,refs,min(10,high)):repair="Убери служебные фразы, ссылки URL и прямое копирование материалов. У каждого факта сохрани только номер источника."
             elif refs and not ed.bindings(body,refs,lang):repair="Добавь [номер] у подтверждённых утверждений."
             elif any(" ".join(plain.casefold().split())==" ".join(part["text"].casefold().split()) for part in state["parts"]):
                 repair="Полностью повторён уже написанный текст."
@@ -855,6 +874,10 @@ def _run_document(client,manifest,stage,save,mode,text,spec,title,lang,refs,fmt,
                 if not repair:
                     validated=(heading,body,plain,name)
                     break
+            # Keep validation diagnostics in the protected run, never the rejected
+            # prose, user input, provider credentials or data from another turn.
+            if repair:
+                manifest.review.append(dict(section=i,attempt=attempt+1,status="rewrite",reason=repair[:180]))
         if not validated:
             if generated and repair:ed.audit(client,event="editorial_reject",reason="chapter_validation")
             codes=client.s.document_codes
@@ -906,9 +929,25 @@ def _run_document(client,manifest,stage,save,mode,text,spec,title,lang,refs,fmt,
 
 def produce(client, request, turns, mode):
     manifest=ed.Manifest(client)
-    result=_produce120(client,request,turns,mode,manifest)
+    # A separate, explicitly public photo caption is the only additional query.
+    # Do not leak the document brief or include image metadata as evidence.
+    text=request.get("text","")
+    photo=re.search(r"(?im)^[ \t]*(?:фото (?:к документу|до документа)|photo for (?:the )?document)[ \t]*:[ \t]*([^\r\n]{2,100})\s*\Z",text)
+    if photo and request.get("online") is True and not lookup.no_search(text) and not lookup.privacy_rule(text):
+        brief=text[:photo.start()].strip()
+        caption=photo[1].strip()
+        if images._public(caption) and not lookup.privacy_rule(caption) and docs.parse_request(brief):
+            manifest.photoTopic124=caption
+            request=dict(request,text=brief)
+    try:result=_produce120(client,request,turns,mode,manifest)
+    except InterruptedError:
+        if not client.cancel.is_set():raise
+        return report("Остановлено.",noSpeech=True)
     if result:
         answer,extra=result
+        if extra.get("file") and getattr(manifest,"photoTopic124",None):
+            if getattr(manifest,"pictures124",None):extra["pictures"]=manifest.pictures124
+            else:answer+="\n\n"+_phrase(manifest.language,"Подходящего фото с лицензией не нашла.","Не знайшла відповідного фото з ліцензією.","No suitable licensed photo was found.")
         if manifest.language in ("uk","en") and "photoSearch" not in extra and not extra.get("file") and not extra.get("localized"):
             uk=manifest.language=="uk"
             if extra.get("draftOffer"):
@@ -1005,8 +1044,26 @@ def _produce120(client, request, turns, mode, manifest):
     home=client.home
     def network():
         if client.stream:client.stream(request["i"],dict(searching=True))
+    photoTopic=getattr(manifest,"photoTopic124",None)
+    kind="both" if spec and photoTopic else "document" if spec and not spec.get("chat") else "photo" if not spec else None
     def stage(name,**info):
-        if getattr(client,"stream",None):client.stream(request["i"],dict(document119=name,documentLanguage=manifest.language,**(manifest.progress or {}),**info))
+        if not getattr(client,"stream",None):return
+        payload=dict(document119=name,documentLanguage=manifest.language,**(manifest.progress or {}),**info)
+        if kind:payload["kind"]=kind
+        if kind and manifest.providers:payload["providers"]=list(manifest.providers)
+        owner=request["i"]
+        client.stream(owner,payload)
+        gate=getattr(client,"job124",None)
+        if kind and gate is not None:
+            if not gate.checkpoint(owner,client.cancel,lambda paused:client.stream(owner,dict(payload,paused=paused))):
+                raise InterruptedError("cancelled")
+    def photos124(query,total,offset=0,**options):
+        def progress(done,trace):
+            if trace:manifest.trace([lookup._ProviderEvent(trace.get("request_url",""),**{k:v for k,v in trace.items() if k!="request_url"})])
+            stage("photos",**(dict(done=offset+done,planned=total) if not spec else {}))
+        progress(0,None)
+        if getattr(client,"job124",None) is not None:options["progress"]=progress
+        return images.search(home,query,client.cancel,total-offset,**options)
     permission="Для поиска источников разреши интернет в настройках доступа. В сеть ничего не отправлено."
     if lookup.privacy_rule(text):return report("Убери конфиденциальные данные из задания.")
     if not spec:
@@ -1025,12 +1082,12 @@ def _produce120(client, request, turns, mode, manifest):
         network()
         wanted=amount or (1 if re.search(r"(?i)\b(?:фотографию|фотографію|світлину|картинку|снимок|знімок)\b",text) else 3)
         exclude=follow[2] if follow else set()
-        pics=images.search(home,topic,client.cancel,wanted,**({"exclude":exclude} if exclude else {}))
+        pics=photos124(topic,wanted,**({"exclude":exclude} if exclude else {}))
         if len(pics)<wanted and not client.cancel.is_set():
             alternative=_photo_terms(client,mode,topic)
             if alternative and not client.cancel.is_set():
                 exclude.update(s for pic in pics for s in (pic.get("id"),pic.get("url")) if s)
-                more=images.search(home,alternative,client.cancel,wanted-len(pics),exclude=exclude)
+                more=photos124(alternative,wanted,len(pics),exclude=exclude)
                 pics.extend(pic for pic in more if pic.get("id") not in exclude and pic.get("url") not in exclude)
         if client.cancel.is_set():return report("Cancelled." if en else "Зупинено." if uk else "Остановлено.",photoSearch=True)
         manifest.search="verified" if pics else "unavailable"
@@ -1218,6 +1275,10 @@ def _produce120(client, request, turns, mode, manifest):
     if lookup.privacy_rule(query):return report("Убери личные данные из темы главы.",failedDocument=True)
     query=lookup.document_query(query)
     refs=[]
+    if online and not skip and photoTopic and not client.cancel.is_set():
+        try:manifest.pictures124=photos124(photoTopic,1)
+        except InterruptedError:raise
+        except (ValueError,OSError,RuntimeError):manifest.pictures124=[]
     if online and not skip and (required or thesis or lookup._weather_intent(query)):
         if lookup._public(query):
             stage("sources")
@@ -1232,6 +1293,7 @@ def _produce120(client, request, turns, mode, manifest):
                 manifest.trace([dict(provider="cascade",reason=type(exc).__name__)])
                 refs=[]
             if not refs:manifest.search="unavailable"
+            if manifest.providers:stage("sources")
         if client.cancel.is_set():return report("Остановлено.")
     refs=[r for r in refs if _credible(r) and lookup._safe_content(r.get("excerpt")) and lookup.citations([r])
           and not lookup.privacy_rule(r["excerpt"]+" "+r["title"]) and docs._citations([r])]

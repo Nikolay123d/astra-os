@@ -33,6 +33,45 @@ def emit(i,payload):
         sys.stdout.buffer.write((json.dumps(dict(i=i,**payload),ensure_ascii=True)+"\n").encode())
         sys.stdout.buffer.flush()
 
+class _Job124:
+    """Pause only between operations. Never replay a model request or a save."""
+    def __init__(self):
+        self.lock=threading.Condition()
+        self.owner=None
+        self.want=self.paused=False
+
+    def begin(self,owner):
+        with self.lock:
+            self.owner=owner
+            self.want=self.paused=False
+
+    def finish(self,owner):
+        with self.lock:
+            if owner==self.owner:
+                self.owner=None
+                self.paused=self.want=False
+                self.lock.notify_all()
+
+    def control(self,owner,value):
+        with self.lock:
+            if type(owner) is not int or type(value) is not bool or owner!=self.owner:
+                return dict(error="Запрос уже завершён.")
+            self.want=value
+            self.lock.notify_all()
+            return dict(paused=self.paused and value,pausePending=value and not self.paused)
+
+    def checkpoint(self,owner,cancel,notify):
+        with self.lock:
+            while owner==self.owner and self.want and not cancel.is_set():
+                self.paused=True
+                notify(True)
+                self.lock.wait(15)
+            if owner==self.owner and self.paused:
+                self.paused=False
+                if not cancel.is_set():notify(False)
+            return owner==self.owner and not cancel.is_set()
+
+
 class Client:
     def __init__(self,home):
         self.home=home
@@ -60,6 +99,7 @@ class Client:
         self.unlocked=False
         self.pending={}
         self.cancel=threading.Event()
+        self.job124=_Job124()
         self.active=None
         self.results={}
         self.testing=set()
@@ -320,6 +360,7 @@ class Client:
             if self.active is not None:return dict(error="Уже отвечаю")
             self.active=a["i"]
             self.cancel.clear()
+            self.job124.begin(self.active)
             sessions=self.settings["sessions"]
             sid=a.get("sid") or secrets.token_hex(8)
             row=next((r for r in sessions if r["id"]==sid),None)
@@ -479,7 +520,9 @@ class Client:
                 self.memory.observe(text,answer,private,enabled=self.settings.get("remember",True),sid=sid,items=self.settings.get("preferences",[]))
                 if step and step[0]=="reminders" and answer.startswith("Напомню"):self.memory.event(step[0],answer)
                 return dict(session=row)
-        finally:self.active=None
+        finally:
+            self.job124.finish(a["i"])
+            self.active=None
     def access_state118(self):
         stored=self.settings.get("access118")
         if not isinstance(stored,dict):stored={}
@@ -612,8 +655,11 @@ class Client:
         if op=="save-speech":
             import voice
             return voice.save(self,a)
+        if op=="generation-pause124":
+            return self.job124.control(a.get("owner"),a.get("paused"))
         if op=="stop":
             self.cancel.set()
+            self.job124.finish(self.active)
             return dict(ok=True)
         if op=="chat":
             if self.local.worker and self.local.worker.is_alive() and not planner112.is_command(a.get("text","")):
@@ -676,6 +722,7 @@ if __name__=="__main__":
         try:pool.submit(run,json.loads(line))
         except Exception:break
     client.cancel.set()
+    client.job124.finish(client.active)
     client.local.close()
     if "browser111" in sys.modules:sys.modules["browser111"].revoke()
     if "voice" in sys.modules:sys.modules["voice"].close()
