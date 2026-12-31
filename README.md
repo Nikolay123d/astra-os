@@ -4,7 +4,7 @@
 
 **A desktop AI companion: local models, voice, persistent personality and deterministic computer actions.**
 
-[![Linux](https://img.shields.io/badge/Linux-1.1.0%20RC8-2ea44f)](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc8) [![Windows](https://img.shields.io/badge/Windows-1.1.0%20beta-0078D4)](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-windows-beta) [![Status](https://img.shields.io/badge/status-experimental-orange)](docs/testing.md)
+[![Linux](https://img.shields.io/badge/Linux-1.1.0%20RC8-2ea44f)](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc8) [![Windows](https://img.shields.io/badge/Windows-1.1.1%20RC12.5-0078D4)](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.1-windows-rc12.5) [![Status](https://img.shields.io/badge/status-experimental-orange)](docs/testing.md)
 
 [Official website](https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/) · [Downloads and setup](https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/#help) · [Русский](README.ru.md) · [Terms and privacy](https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/terms.html)
 
@@ -30,9 +30,9 @@ The official [GitHub Releases](https://github.com/Nikolay123d/astra-os/releases)
 | Platform | Channel | Download |
 | --- | --- | --- |
 | Ubuntu 24.04 amd64 | 1.1.0 RC8, experimental | [Linux release](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc8) · [Official website](https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/) |
-| Windows x64 | 1.1.0 beta, experimental | [Windows release](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-windows-beta) · [Official website](https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/) |
+| Windows x64 | 1.1.1 RC12.5, prerelease | [Windows release](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.1-windows-rc12.5) · [Official website](https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/) |
 
-The release pages contain checksums; see [installation](docs/installation.md) for verification. Linux model weights are downloaded separately on request. The Windows installer is approximately 102.6 MB. The Linux model is downloaded separately; RC8 package is approximately 64.4 MB. [Previous RC6](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc6) remains available.
+The release pages contain checksums; see [installation](docs/installation.md) for verification. Linux model weights are downloaded separately on request. For Windows, use the installer and `SHA256SUMS.txt` from the same release. The [Windows build guide](windows/BUILD_INSTRUCTIONS.md) lists the pinned dependencies for a source build. The Linux model is downloaded separately; RC8 package is approximately 64.4 MB. [Previous RC6](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc6) remains available.
 
 ## Inside Astra
 

@@ -11,7 +11,7 @@ Astra OS — экспериментальное настольное прило�
 [Все официальные релизы GitHub](https://github.com/Nikolay123d/astra-os/releases). Перенесённые сборки проверены по исходным SHA-256 и размеру.
 
 - [Linux Ubuntu 24.04 amd64 — 1.1.0 RC8](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc8) · [архив RC6](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc6)
-- [Windows x64 — 1.1.0 beta](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-windows-beta)
+- [Windows x64 — 1.1.1 RC12.5, предварительный выпуск](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.1-windows-rc12.5) · [Проверка установщика](docs/installation.md#windows-x64) · [Сборка из исходников](windows/BUILD_INSTRUCTIONS.md)
 - [Установка и принятие условий на сайте](https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/#help)
 
 У Linux вес модели загружается отдельно по выбору пользователя. Локальный режим не требует API-ключа. Для облачных поставщиков действуют отдельные условия. Перед обновлением сохраните профиль и системную связку ключей; проверяйте SHA-256 по странице релиза.

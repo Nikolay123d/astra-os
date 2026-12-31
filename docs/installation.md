@@ -19,14 +19,23 @@ Open Astra OS from the applications menu. Choose the local model download (Qwen3
 
 ## Windows x64
 
-Download the beta EXE and checksum from the [release](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-windows-beta).
+Download the [Windows x64 RC12.5 prerelease](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.1-windows-rc12.5). Save [the installer](https://github.com/Nikolay123d/astra-os/releases/download/v1.1.1-windows-rc12.5/AstraOS-1.1.1-rc12.5-Windows-x64.exe) and [SHA256SUMS.txt](https://github.com/Nikolay123d/astra-os/releases/download/v1.1.1-windows-rc12.5/SHA256SUMS.txt) in the same folder. Open PowerShell in that folder and verify the exact filename and digest before running the installer.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\AstraOS-1.1.0-Windows-x64.exe
-# expected: 59b80bf449398298ba0035ef27c8c4a25eb7f8f68253e57eb6bbec66f29566d9
+$ErrorActionPreference = 'Stop'
+$file = 'AstraOS-1.1.1-rc12.5-Windows-x64.exe'
+$entries = @(Get-Content -LiteralPath '.\SHA256SUMS.txt' | Where-Object {
+    $_ -match ('^[a-fA-F0-9]{64}\s+\*?' + [regex]::Escape($file) + '$')
+})
+if ($entries.Count -ne 1) { throw 'Expected one checksum for this installer' }
+$actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+if ($actual -ne $entries[0].Substring(0,64)) { throw 'SHA-256 mismatch' }
+Write-Output 'Installer SHA-256 verified'
 ```
 
-Only run a matching file from the official source. Review installer prompts and the optional chess package; Windows AV/OS decisions should not be bypassed. For offline chess installation, the original release has the optional ZIP and its checksum. Windows installation is not revalidated by the Linux RC4 test report.
+Only run a matching file from the official release. Review Windows prompts and the optional components before proceeding. Leave operating system protections enabled. For offline installation of the optional chess engine, place the [chess archive](https://github.com/Nikolay123d/nikolaj-dev-landing/releases/download/v1.1.0-windows-beta/AstraOS-1.1.0-Chess.zip) beside the installer. Its pinned checksum is in the [Windows build instructions](../windows/BUILD_INSTRUCTIONS.md).
+
+For a source build, download [the Windows source package](https://github.com/Nikolay123d/astra-os/releases/download/v1.1.1-windows-rc12.5/AstraOS-1.1.1-rc12.5-Windows-Source.zip) and check it against the same checksum list. The [RC12.3 installer](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.1-windows-rc12.3) supplies build dependencies. You do not need to install RC12.3 before running RC12.5.
 
 ## Updating
 
