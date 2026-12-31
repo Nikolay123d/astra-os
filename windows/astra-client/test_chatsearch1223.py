@@ -60,7 +60,11 @@ def integration():
         return rows,[dict(provider="wikipedia",level=3,http_status=200,latency_ms=1,reason="ok",count=1)]
     def local(messages,*a,**kw):
         outputs.append(messages)
-        return answer[:-1]+" [1]." if "excerpts" in messages[-1]["content"] else answer
+        content=messages[-1]["content"]
+        if content.startswith("[1] "+answer+" В процессе участвует хлорофилл."):
+            assert content.endswith("Вопрос: "+text)
+            return answer[:-1]+" [1]."
+        return answer
     with tempfile.TemporaryDirectory() as test,patch.dict(os.environ,{"LOCALAPPDATA":test,"APPDATA":test}), \
          patch.object(socket,"getaddrinfo",side_effect=AssertionError("network not allowed")), \
          patch.object(r,"cascade1222",side_effect=cascade) as http:

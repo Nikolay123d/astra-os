@@ -385,8 +385,10 @@ class Client:
                         prompt=lookup.prompt(text,evidence)
                         if mode in ("local","hybrid"):
                             try:
-                                local=self.local.reply(prompt,self.cancel)
-                                if lookup.supported(local,evidence):result=(None,local)
+                                compact,seen=lookup.local_fact_prompt123(text,evidence,manifest.language)
+                                local=display119(self.local.reply(compact,self.cancel)).strip()
+                                if lookup.supported(local,seen):
+                                    result=(None,local)
                             except Exception:pass
                         if result[0]=="core" and mode in ("cloud","hybrid") and not self.cancel.is_set() and self.order():
                             try:
@@ -436,6 +438,11 @@ class Client:
                         def progress(i,n):
                             if self.stream:self.stream(a["i"],dict(document119="compress",part=i,parts=n))
                         context=core.long_reply119(role,history,text,self.local.reply,self.cancel,progress)
+                    elif re.search(r"(?i)\b(?:одним словом|одно слово|одне слово|one word|one token)\b",text):
+                        # A strict output constraint should not have to compete
+                        # with persona fields, examples or the current date.
+                        context=core.context(role,history,text)
+                        context[0]["content"]=works117._EXACT_RULES
                     else:context=core.context(role,history,text)
                     if self.stream:self.local.on_delta=local_delta119
                     answer=display119(self.local.reply(context,self.cancel)).strip()
