@@ -317,14 +317,25 @@ def _probe_socket(address,end,cancelled,stage,alternate):
     stage("DNS")
     addresses=list(dict.fromkeys(socket.getaddrinfo(*address,type=socket.SOCK_STREAM)))
     if not addresses:raise socket.gaierror()
-    if alternate:addresses=addresses[1:]+addresses[:1]
+    # DNS may list a long run of non-routable IPv6 answers before the first
+    # reachable IPv4 address. Try the other family before a second address.
+    first=addresses[0][0]
+    primary=[a for a in addresses if a[0]==first]
+    other=[a for a in addresses if a[0]!=first]
+    dual=bool(other)
+    if dual:
+        if alternate:primary,other=other,primary
+        addresses=[group[i] for i in range(max(len(primary),len(other)))
+                   for group in (primary,other) if i<len(group)]
+    elif alternate:addresses=addresses[1:]+addresses[:1]
     for i,(family,kind,proto,_,addr) in enumerate(addresses):
         stage("TCP")
         remaining=end-time.monotonic()
         if cancelled() or remaining<=0:raise TimeoutError()
         sock=socket.socket(family,kind,proto)
         try:
-            sock.settimeout(min(3.,remaining) if i+1<len(addresses) else remaining)
+            trial=.8 if dual and i==0 else 3.
+            sock.settimeout(min(trial,remaining) if i+1<len(addresses) else remaining)
             sock.connect(addr)
             stage("согласование TLS")
             remaining=end-time.monotonic()
@@ -369,12 +380,12 @@ def _request_once(host,path,key,cancel=None,body=None,content_type="application/
         conn=None
         try:
             if cancelled():return
-            ctx=_probe_tls(end) if probe else ssl.create_default_context()
+            ctx=_probe_tls(end) if probe or host==_CF else ssl.create_default_context()
             if cancelled() or time.monotonic()>=end:return
             phase="соединение"
             budget=max(.1,end-time.monotonic()) if probe else min(8,timeout)
             conn=http.client.HTTPSConnection(host,timeout=budget,context=ctx)
-            if probe and getattr(conn,"_create_connection",None) is socket.create_connection:
+            if (probe or host==_CF) and getattr(conn,"_create_connection",None) is socket.create_connection:
                 conn._create_connection=lambda address,*_: _probe_socket(address,end,cancelled,stage,alternate)
             conn.connect()
             headers={"Accept":accept,"Accept-Encoding":"identity","User-Agent":"AstraOS/1.1.1"}

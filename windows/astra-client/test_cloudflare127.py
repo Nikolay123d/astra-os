@@ -41,6 +41,20 @@ class Cloudflare(unittest.TestCase):
         for secret in (self.auth,self.account,self.account.upper()):
             self.assertNotIn(secret,json.dumps(reply,ensure_ascii=False))
 
+    def test_six_unreachable_ipv6_records(self):
+        import time
+        from unittest.mock import MagicMock
+        addresses=[(socket.AF_INET6,1,6,"",("2001:db8::"+str(i),443,0,0)) for i in range(1,7)]
+        addresses.append((socket.AF_INET,1,6,"",("192.0.2.1",443)))
+        v6,v4=MagicMock(),MagicMock()
+        v6.connect.side_effect=TimeoutError()
+        with patch.object(socket,"getaddrinfo",return_value=addresses),patch.object(socket,"socket",side_effect=[v6,v4]):
+            result=api._probe_socket(("api.cloudflare.com",443),time.monotonic()+12,lambda:False,lambda _:None,False)
+            self.assertIs(result,v4)
+            v6.close.assert_called_once()
+            v6.settimeout.assert_called_once_with(.8)
+            v4.connect.assert_called_once_with(("192.0.2.1",443))
+
     def test_roundtrip(self):
         self.queue((200,self.ok),(200,self.catalog))
         r=self.submit(key="\n "+self.auth+" ",account="\t"+self.account.upper()+" ")
