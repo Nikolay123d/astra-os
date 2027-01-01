@@ -198,6 +198,9 @@ function part(input){
    (_,verb,before,after)=>"Прокрути страницу "+(before||after?"немного ":"")+(/^опусти/iu.test(verb)?"вниз":"вверх"));
  const s=raw.toLowerCase().replace(/ё/g,"е");
  const op=(action,arg="")=>({action,arg,browser});
+ if(/^(?:нажми|жми|кликни|натисни|клікни)(?: на)?(?: кнопку)? (?:play|плей|воспроизвести|воспроизведение|відтворити|відтворення)(?: (?:на|в|у) (?:плеере|плеєрі))?$/u.test(s)||/^(?:play|воспроизведи|відтвори)$/u.test(s))return op("play");
+ if(/^(?:(?:включи|включити|увімкни|разверни|зроби|сделай|нажми|натисни) )?(?:полный экран|повний екран|fullscreen|фулл?скрин)$/u.test(s))return op("fullscreen");
+ if(/^(?:найди|покажи|знайди|(?:прокрути|пролистай|прогорни|промотай)(?: страницу| сторінку)?(?: вниз)? до) (?:видео)?(?:плеер[а]?|плеєр[а]?|проигрывател[ья])$/u.test(s))return op("down","player");
  const ordered=tabOrder(s,op);
  if(ordered)return ordered;
  if(/^(?:продолжи|продолжай)$/.test(s))return op("play");
@@ -226,6 +229,8 @@ function part(input){
     if((kind!=="find"&&(sensitive.test(value)||privateUk.test(value)))||kind==="click"&&/подтверд|удалить|отправить|регистрац|sign.?in|submit|checkout|buy|delete/iu.test(value)||/[\x00-\x1f|]/.test(value))return unsupported("Это действие оставляю тебе. Не передавай секреты.");
     return op(kind,value);
  };
+ if((m=raw.match(/^(?:открой|відкрий|выбери|обери|перейди (?:на|по)) (?:результат(?: поиска| пошуку)?|ссылк[уе]|посилання)(?: (?:с названием|под названием|по названию|з назвою))?[: ]+(.+)$/iu))&&
+     !/^(?:\d+|номер |перв|втор|трет|перш|друг)/iu.test(m[1]))return arg("link",m[1]);
  const video=playback(raw,arg);
  if(video)return video;
  // Address-bar dictation is different from typing into a form. Never send
@@ -315,9 +320,12 @@ function nativeButton(text){
     !/^[\p{L}\d][\p{L}\d /-]{0,54}$/u.test(label))return clarify("Назови одну безопасную кнопку в активном окне.");
  return {state:"RECOGNIZED",nativeLabel:label};
 }
-function parse(text){
+function parse(text,context){
  let raw=normalize(text);
  if(!raw||raw.length>1900)return null;
+ if(/^(?:напиши|подготовь|підготуй|составь|склади) (?:мне |мені )?(?:документ|статью|статтю|доклад|отч[её]т|звіт|реферат|диссертацию|дисертацію)(?: |$)/iu.test(raw))return null;
+ const genre127=/^(?:(?:новые|лучшие|нові|кращі) )?(?:фильмы (?:ужасов|про космос)|фільми жахів|комедии|комедії|триллеры|трилери|мультфильмы|мультфільми)(?: 20\d\d)?$/iu;
+ if(context?.browserOpen&&genre127.test(raw)&&!/[?？]/u.test(text))return {state:"RECOGNIZED",steps:[{action:"search",arg:raw,browser:"webview"}]};
  const outside=raw.replace(/[«“"][^»”"]*[»”"]/gu," ");
  const acceptance=/(?:принять|прими|прийняти|прийми) вс[еёі]|accept all|přijmout vše/giu;
  if((raw.match(acceptance)||[]).length>1)return clarify("В команде повторяется согласие. Уточни, какое действие нужно.");
@@ -379,11 +387,13 @@ function parse(text){
  const spans=[];
  const masked=raw.replace(/[«“"][^»”"]*[»”"]/gu,s=>"\u0001"+(spans.push(s)-1)+"\u0001");
  const split=/^(?:введи|вставь?|напечатай|надрукуй|напиши) /iu.test(raw)?[raw]:
-   masked.split(/(?:[,;.!]\s*(?:(?:и|і|й|та|затем|потом|а потім|а потом) )?| (?:и|і|й|та|затем|потом|и затем|и потом|потім|а потім|а потом) )(?=(?:открой|найди|поищи|перейди|прокрути|введи|нажми|включи|запусти|обнови|измени|поставь|сделай|продолжи|вернись|напиши|пропиши|закрой|выключи|переключись|відкрий|знайди|пошукай|натисни|увімкни|вимкни|онови|перемкнись|закрий|повернись|встанови|клікни|створи)\s)/iu)
+   masked.split(/\s*→\s*|(?:[,;.!]\s*(?:(?:и|і|й|та|затем|потом|а потім|а потом) )?| (?:и|і|й|та|затем|потом|и затем|и потом|потім|а потім|а потом) )(?=(?:открой|найди|поищи|перейди|прокрути|пролистай|прогорни|разверни|введи|нажми|включи|запусти|обнови|измени|поставь|сделай|продолжи|вернись|напиши|пропиши|закрой|выключи|переключись|відкрий|знайди|пошукай|натисни|увімкни|вимкни|онови|перемкнись|закрий|повернись|встанови|клікни|створи)\s|(?:play|fullscreen)(?=$|[,;.! ]))/iu)
     .map(s=>s.replace(/\u0001(\d+)\u0001/g,(_,idx)=>spans[idx]||""));
  if(split.length>6)return clarify("Раздели команду на несколько частей.");
  const steps=[];
  for(let s of split){
+   if(steps.at(-1)?.action==="open"&&genre127.test(s))s="Найди "+s;
+   if(steps.length&&masked.includes("→"))s=s.replace(/^прокрутка$/iu,"Прокрути ниже").replace(/^ссылка /iu,"Открой ссылку ");
    if(split.length>1&&s===split[0]&&/^(?:введи|напиши|пропиши|поищи|найди|знайди|пошукай) /iu.test(split[1])){
      s=s.replace(/^(открой|відкрий) вкладку [ву] браузер[еі]$/iu,"$1 новую вкладку")
         .replace(/^(открой|відкрий) вкладку(?=$| [ву] (?:браузер[еі] )?(?:opera|chrome|опер[еі]|хром[еі])$)/iu,"$1 новую вкладку");
@@ -414,6 +424,10 @@ function parse(text){
    if(!["search","play","playTitle","playYouTube"].includes(steps[0]?.action)||steps.some(step=>step.browser&&step.browser!==requestedViewer)||
       steps.length>1&&!(steps.length===2&&steps[1].action==="fullscreen"&&steps[0].action!=="search"))return clarifyBrowser();
    for(const step of steps)step.browser=requestedViewer;
+ }
+ if(steps[0]?.action==="open"&&steps[0].browser){
+   let active=steps[0].browser;
+   for(const step of steps){active=step.browser||active;step.browser=active}
  }
  return {state:"RECOGNIZED",steps};
 }

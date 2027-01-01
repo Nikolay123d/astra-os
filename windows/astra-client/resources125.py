@@ -19,7 +19,8 @@ REASONS=(*STATES,"timeout","network","rejected","ok","empty","blocked","cooldown
 NAMES=dict(groq="Groq",groq_light="Groq 20B",gemini="Gemini",nvidia="NVIDIA",openrouter="OpenRouter",
            openrouter_free="OpenRouter Free",cohere="Cohere",zai="Z.AI",cerebras="Cerebras",local="Локальная модель",
            cf_image="Cloudflare",stability_image="Stability AI",hf_image="Hugging Face",horde_image="AI Horde",horde_anon_image="AI Horde без регистрации",
-           tavily="Tavily",brave="Brave Search",bing="Bing",duckduckgo="DuckDuckGo",mwmbl="Mwmbl",wikipedia="Wikipedia",
+           pollinations_image="Pollinations",
+           tavily="Tavily",brave="Brave Search",exa="Exa Search",serper="Serper",bing="Bing",duckduckgo="DuckDuckGo",mwmbl="Mwmbl",wikipedia="Wikipedia",
            openalex="OpenAlex",crossref="Crossref",local_cache="Локальный кэш",openalex_record="OpenAlex",crossref_record="Crossref")
 LABELS={"llm":"Модели","search":"Поиск","images":"Картинки"}
 FAIL={"quota_exhausted":"квота исчерпана","rate_limited":"ограничение частоты","invalid_key":"ключ не принят",
@@ -98,7 +99,7 @@ class ResourceCascadeManager:
         elif reason in STATES[1:]:state=reason
         elif code==402:state="quota_exhausted"
         elif code==429:state="rate_limited"
-        elif code in (401,403) and slot in ("tavily","brave","cf_image","stability_image","hf_image","horde_image") or code==401 and layer=="llm":state="invalid_key"
+        elif code in (401,403) and slot in ("tavily","brave","exa","serper","cf_image","stability_image","hf_image","horde_image","pollinations_image") or code==401 and layer=="llm":state="invalid_key"
         else:state="active"
         why=reason if state=="disabled" and reason else state if state!="active" else reason or ("ok" if 200<=code<300 else "network")
         with self.lock,_LOCK:

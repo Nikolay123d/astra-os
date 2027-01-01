@@ -17,7 +17,7 @@ function harness(wake){
    Option:class{constructor(label,value){this.value=value}},
    active:true,working:false,connecting:false,talking:false,listening:"off",config:{wake},queueMicrotask,
    confirm:()=>false,post:s=>posts.push(s),txt:(n,v)=>$(n).textContent=v,mood:()=>{},silent:()=>{},
-   routeBrowser111:t=>{route.push(t);return true},rpc:async(_,q)=>{
+   local:t=>d.routeBrowser111(t),routeBrowser111:t=>{route.push(t);return true},rpc:async(_,q)=>{
      lines.push(q);
      if(q.mode==="devices")return {devices:[{label:"Default",id:"default"}]};
      if(q.mode==="configure"){configured=q;return {wake:{auto:q.auto,device:q.device,threshold:q.threshold,configured:true}}}

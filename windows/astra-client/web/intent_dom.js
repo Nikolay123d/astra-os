@@ -1,7 +1,10 @@
 /* Trusted, packaged function invoked with JSON data in an isolated JS world. */
-(function({action:a,arg:q=""}){
- // Only open shadow trees in this document. Never enter frames or closed
- // roots. Apply the same challenge, credential and modal checks to each tree.
+(function astraDom127({action:a,arg:q=""},ctx=globalThis,depth=0){
+ // Only media controls may enter an unsandboxed, same-origin frame. Each
+ // document gets its own security checks and isolated-world playback state.
+ const {document,location,innerWidth,innerHeight}=ctx;
+ const getComputedStyle=e=>ctx.getComputedStyle(e);
+ if(a==="down"&&q==="player"){a="locatePlayer";q=""}
  const roots=[document];
  for(const root of roots)for(const e of root.querySelectorAll("*"))if(e.shadowRoot)roots.push(e.shadowRoot);
  const all=sel=>roots.flatMap(root=>Array.from(root.querySelectorAll(sel)));
@@ -227,7 +230,7 @@
    if(!matches.length&&group&&a!=="link")matches=candidates.filter(e=>names(e).some(n=>group.includes(n)));
    if(!matches.length){
      if(playTitle)return fail("Не нашла видео с таким заголовком. Назови точное название.",a==="playYouTube"&&!target.size||a==="playTitle"&&!candidates.length?"NOT_READY":"FAILED");
-     const retryable=descriptive&&a==="click"&&!activeDialogs.length&&
+     const retryable=descriptive&&(a==="click"||a==="link"&&!candidates.length)&&!activeDialogs.length&&
        !elements.some(e=>names(e).some(n=>equivalent(n,wanted)));
      return fail(a==="link"?"Не нашла ссылку с такой надписью.":"Не нашла доступную кнопку или ссылку на странице.",retryable?"NOT_READY":"FAILED");
    }
@@ -311,10 +314,32 @@
    return ok("Проверяю выход из полноэкранного режима.");
  }
  if(a==="checkexit")return !document.fullscreenElement?ok("Вышла из полноэкранного режима."):fail("Страница осталась в полноэкранном режиме.");
- if(["play","checkplay","fullscreen","checkfull","pause","mute","unmute","volume","louder","softer"].includes(a)){
+ if(["play","checkplay","fullscreen","checkfull","pause","mute","unmute","volume","louder","softer","locatePlayer"].includes(a)){
    if(document.visibilityState!=="visible")return fail("Вкладка с видео скрыта.","NEEDS_CLARIFICATION");
    if(activeDialogs.length&&!within("video,audio").some(v=>shown(v)&&primary(v)))return fail("Сначала закрой открытое окно вручную.","PERMISSION_REQUIRED");
    if(adPlaying())return adFail();
+   if(!within("video,audio").some(v=>shown(v)&&primary(v))){
+     const frames=within("iframe").filter(e=>shown(e)&&!sponsor(e)&&e.clientWidth>=125&&e.clientHeight>=72);
+     const players=[],foreign=[];
+     for(const frame of frames){
+       const child=frame.contentDocument;
+       if(!child||frame.hasAttribute("sandbox")){
+         if(frame.hasAttribute("allowfullscreen")||/video|movie|player|embed|плеер|відео/i.test(frame.title+" "+frame.src))foreign.push(frame);
+         continue;
+       }
+       if(child.querySelector("video,audio")||child.fullscreenElement)players.push(frame);
+     }
+     if(players.length>1||players.length&&foreign.length)return fail("Нашла несколько встроенных плееров. Выбери нужный вручную.","NEEDS_CLARIFICATION");
+     if(players.length===1){
+       const frame=players[0],child=frame.contentDocument;
+       if(depth>=1||!child||!child.defaultView)return blocked();
+       if(["play","fullscreen","locatePlayer"].includes(a)&&!aim(frame))frame.scrollIntoView({block:"center",inline:"center",behavior:"instant"});
+       if(!aim(frame)||!shown(frame)||frame.contentDocument!==child)return fail("Встроенный плеер перекрыт или изменился.");
+       if(a==="checkfull"&&document.fullscreenElement!==frame)return fail("Полный экран плеера пока не подтверждён.");
+       return astraDom127({action:a,arg:q},child.defaultView,depth+1);
+     }
+     if(foreign.length)return fail("Плеер находится в защищённом фрейме. Открой его отдельно или запусти вручную.","PERMISSION_REQUIRED");
+   }
  }
  // A player's own play overlay can cover its <video>. Never click it or a
  // surrounding ad; use the media API and still require an advancing clock.
@@ -329,7 +354,9 @@
       (overlay.matches(".ytp-cued-thumbnail-overlay,.vjs-poster,.plyr__poster")||
        names(overlay).some(n=>aliases[1].includes(n))&&allowed(overlay,"play"));
  };
- let media=within("video,audio").filter(e=>shown(e)&&primary(e)&&(e.readyState>=1||a==="play"&&(e.srcObject||e.currentSrc||e.src||e.querySelector("source[src]"))));
+ let media=within("video,audio").filter(e=>shown(e)&&primary(e)&&(e.readyState>=1||
+   a==="checkplay"&&ctx.__astraMedia121?.v===e||
+   ["play","locatePlayer"].includes(a)&&(e.srcObject||e.currentSrc||e.src||e.querySelector("source[src]"))));
  if(media.length>1){
    const onscreen=media.filter(playerAim);
    if(onscreen.length===1)media=onscreen;
@@ -337,37 +364,42 @@
  if(!media.length&&a==="play")return fail("Плеер ещё не появился на странице.","NOT_READY");
  const v=one(media);
  if(v.state)return v;
- if(["play","fullscreen"].includes(a)){
+ if(["play","fullscreen","locatePlayer"].includes(a)){
    if(!playerAim(v))v.scrollIntoView({block:"center",inline:"center",behavior:"instant"});
    if(!playerAim(v)||!primary(v)||!shown(v))return fail("Плеер перекрыт или недоступен.");
+   if(a==="locatePlayer")return ok("Плеер на экране. Воспроизведение не включала.");
  }
  const capture=()=>({v,src:v.currentSrc||v.src,stream:v.srcObject,url:location.href});
  const samePlayer=s=>s&&s.v===v&&s.src===(v.currentSrc||v.src)&&s.stream===v.srcObject&&s.url===location.href;
  if(a==="fullscreen"||a==="checkfull"){
-   const last=globalThis.__astraMedia121;
+   const last=ctx.__astraMedia121;
    if(q&&(!samePlayer(last)||last.token!==q||!last.verified||v.paused||v.ended||v.readyState<2))
      return fail("Запущенное видео сменилось или остановилось. Другой плеер не разворачиваю.","NEEDS_CLARIFICATION");
    if(a==="fullscreen"){
-     globalThis.__astraFull121={...capture(),token:q};
+     if(document.fullscreenEnabled===false||typeof v.requestFullscreen!=="function")return fail("На этой странице браузер запретил полный экран.","PERMISSION_REQUIRED");
+     ctx.__astraFull121={...capture(),token:q};
      v.requestFullscreen().catch(()=>{});
      return ok("Проверяю полноэкранный режим.");
    }
-   const request=globalThis.__astraFull121;
+   const request=ctx.__astraFull121;
    if(!samePlayer(request)||request.token!==q)
      return fail("Плеер или вкладка изменились. Полный экран не подтверждён.","NEEDS_CLARIFICATION");
    if(document.fullscreenElement!==v)return fail("Браузер не разрешил полноэкранный режим.");
-   delete globalThis.__astraFull121;
+   delete ctx.__astraFull121;
    return ok("Развернула видео на весь экран.");
  }
  if(a==="play"){
+   if(v.error)return fail("Плеер не смог открыть видео. Проверь источник и формат.","UNSUPPORTED");
    const time=v.currentTime;
-   globalThis.__astraMedia121={...capture(),time,token:q,verified:false};
-   v.play().catch(()=>{});
+   const request=ctx.__astraMedia121={...capture(),time,token:q,verified:false};
+   v.play().catch(e=>{request.error=e.name});
    return ok("Проверяю воспроизведение.",{time});
  }
  if(a==="checkplay"){
-   const last=globalThis.__astraMedia121;
+   const last=ctx.__astraMedia121;
    if(!last||last.url!==location.href||last.v!==v||last.stream!==v.srcObject||last.src&&last.src!==(v.currentSrc||v.src))return fail("Плеер или источник изменился. Воспроизведение не подтверждено.");
+   if(last.error==="NotAllowedError")return fail("Браузер заблокировал запуск. Нажми Play вручную.","PERMISSION_REQUIRED");
+   if(last.error==="NotSupportedError"||v.error)return fail("Плеер не смог открыть видео. Проверь источник и формат.","UNSUPPORTED");
    if(!v.paused&&!v.ended&&v.readyState>=2&&v.currentTime>Math.max(last.time,Number(q))&&playerAim(v)){
      last.src=v.currentSrc||v.src;
      last.verified=true;

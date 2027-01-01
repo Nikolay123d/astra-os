@@ -11,7 +11,7 @@ globalThis.astraWake=(()=>{
  '<small id="wakeHint">Подключи микрофон и скажи «Привет, Астра, открой браузер». Это проверка распознавания. Команда не запустится.</small>'+
  '<p id="wakeHeard" role="status"></p><div class="wakeButtons"><button id="wakeConnect" class="primary">Подключить микрофон</button><button id="wakeSample">Проверить голос</button></div></div>'+
  '<label class="wakeChoice"><input type="checkbox" id="wakeAuto"><span>Включать ожидание «Привет, Астра» при каждом запуске</span></label>'+
- '<p class="fine">В режиме охоты я патрулирую рабочий стол. После приветствия слушаю команды до слов «Спасибо, Астра». Полностью отключить ввод можно словами «Выключи микрофон» или кнопкой в чате.</p>'+
+ '<p class="fine">В патруле я жду в правом нижнем углу рабочего стола. В режиме охоты перемещаюсь по экрану. Скажи «Привет, Астра», чтобы начать разговор, «Перейди в режим патруля», чтобы вернуться, или «Выключи микрофон».</p>'+
  '<p class="fine">Звук распознаётся на ПК. В облачном или гибридном режиме текст вопросов может передаваться выбранному API. Управление компьютером включается отдельно.</p>'+
  '<div class="wakeButtons"><button id="wakeLater" class="link">Настроить позже</button><button id="wakeSave" class="accent">Сохранить</button></div>';
  document.body.append(wizard);
@@ -38,15 +38,19 @@ globalThis.astraWake=(()=>{
  const touring=()=>!!globalThis.AstraTour?.active;
  const threshold=value=>Math.min(100,Math.max(0,Math.round(Number(value)||0)));
  let generation=0,pollBusy=false,changing=false,saving=false,desired="off",sequence=Date.now()*1024;
+ let hunting=false;
  const label={DISABLED:"Микрофон выключен",IDLE:"Микрофон на паузе",LISTENING_FOR_WAKE_WORD:"Жду «Привет, Астра»",LISTENING_FOR_COMMAND:"Слушаю команды",PROCESSING:"Работаю · можно сказать «Стоп»",SPEAKING:"Говорю",ERROR:"Проверь микрофон"};
  function blocked(){
    return !$("gate").hidden||!$("resume").hidden||$("profileDialog").open;
  }
  function status(r){
    const state=r.state||"DISABLED";
-   const message=r.error||(r.transcribing?"Распознаю речь · "+r.engine:r.info||one&&"Слушаю одну команду"||label[state]);
+   const standby=state==="LISTENING_FOR_WAKE_WORD"&&!testing;
+   const message=r.error||(r.transcribing?"Распознаю речь · "+r.engine:r.info||one&&"Слушаю одну команду"||(standby?(hunting?"Охота":"Патруль")+" · ":"")+label[state]);
+   $("hunt")?.setAttribute("aria-pressed",String(standby&&hunting));
+   $("patrol")?.setAttribute("aria-pressed",String(standby&&!hunting));
    globalThis.dispatchEvent(new CustomEvent("astra-mic",{detail:{
-     state,mode:listening,manual:!!one,level:r.level||0,vad:!!r.vad,sampleRate:r.sampleRate||0,
+     state,mode:listening,hunting,manual:!!one,level:r.level||0,vad:!!r.vad,sampleRate:r.sampleRate||0,
      woken:!!r.woken,phrase:r.phrase||"",info:r.transcribing?message:r.info||"",error:r.error||"",testing,engine:r.engine||"",
      threshold:r.threshold??threshold((trial||remember).threshold)
    }}));
@@ -140,6 +144,10 @@ globalThis.astraWake=(()=>{
    }catch(error){if(one===token)cancelManual();throw error}
  }
  async function listen(mode,automatic=false,keepWindow=false,oneShot=false){
+   // Roaming is an explicit desktop choice. Both desktop modes share one
+   // live patrol recognizer, with identical permission and wake-word checks.
+   const hunt=mode==="hunt";
+   if(hunt)mode="patrol";
    const poll=mode==="poll";
    if(!poll&&!oneShot)cancelManual();
    if(mode==="off"&&!oneShot)window.Clarify117?.clear();
@@ -170,12 +178,18 @@ globalThis.astraWake=(()=>{
      if(epoch===generation){if(poll)pollBusy=false;else changing=false}
    }
    if(r.expired&&one)return finishManual(one);
-   if(r.expired&&allowed()&&desired!=="off"&&!blocked()&&!testing)return listen(desired);
+   if(r.expired&&allowed()&&desired!=="off"&&!blocked()&&!testing)return listen(hunting&&desired==="patrol"?"hunt":desired,false,true);
    if(poll&&r.error&&!r.mode){
      status({...r,state:"ERROR"});
      return;
    }
    listening=r.mode||"off";
+   if(listening==="off")hunting=false;
+   else if(listening==="patrol"&&!testing){
+     if(r.desktop)hunting=r.desktop==="hunt";
+     else if(!poll&&!oneShot)hunting=hunt;
+     else if(previous==="talk"&&!oneShot)hunting=false;
+   }
    if(listening!=="talk"&&one)cancelManual();
    if(listening==="off"){desired="off";if(previous!=="off"&&mode!=="off")window.Clarify117?.clear()}
    else desired=listening;
@@ -183,15 +197,14 @@ globalThis.astraWake=(()=>{
    if(epoch!==generation||wizard.open||testing)return r;
    if(previous!==listening){
      if(!working&&!talking)mood(listening==="talk"?"listening":"idle");
-     post("desk-mode "+(listening==="talk"?"talk":"patrol"));
    }
    if(r.phrase==="стоп"||poll&&previous==="talk"&&listening!=="talk"&&!r.error)interrupt();
    if(one&&r.phrase==="стоп")return finishManual(one);
    if(touring())return r;
-   if(listening==="patrol"&&!automatic&&!keepWindow&&(previous!=="patrol"||mode==="patrol"))post("minimize");
+   if(listening==="patrol"&&!automatic&&!keepWindow&&(previous!=="patrol"||mode==="patrol"||r.desktop))post("minimize");
    if(r.woken&&!r.phrase&&active&&!blocked()&&!talking&&!working&&listening==="talk"){
      const name=window.astraDisplayName?.();const line=name?"Привет, "+name+"! Я слушаю.":"Привет! Я слушаю.";
-     notice(line);say("Привет! Я слушаю.");return;
+     notice(line);if($("voice").checked)say("Привет! Я слушаю.");return;
    }
    if(!r.phrase||r.phrase==="стоп"||!active||blocked()||talking||listening!=="talk")return r;
    if(one)void finishManual(one);
@@ -325,7 +338,25 @@ globalThis.astraWake=(()=>{
  $("wakeLater").onclick=()=>finish(true);
  wizard.oncancel=e=>{e.preventDefault();finish(true)};
  $("voiceSettings")?.addEventListener("click",open);
- if($("patrol"))$("patrol").onclick=()=>listen("patrol");
+ if($("patrol")){
+   $("patrol").title="Патруль · ждать «Привет, Астра» в правом нижнем углу рабочего стола";
+   $("patrol").onclick=()=>listen("patrol");
+ }
+ if($("hunt")){
+   $("hunt").title="Охота · перемещаться по рабочему столу и ждать приветствия";
+   if($("hunt").before){
+     const stationary=document.createElement("button");
+     stationary.type="button";stationary.id="standby127";stationary.textContent="Патруль · справа внизу";
+     stationary.title=$("patrol").title;
+     stationary.onclick=()=>listen("patrol");
+     $("hunt").textContent="Охота · ходить по экрану";
+     $("hunt").before(stationary);
+   }
+ }
+ function toggleDesktop(){
+   if(!active||testing||wizard.open||changing||blocked()||one)return;
+   return listen(listening==="patrol"&&!hunting?"hunt":"patrol");
+ }
  function ready(){
    if(!first||!active)return;
    first=false;
@@ -343,5 +374,5 @@ globalThis.astraWake=(()=>{
    if(listening!=="off")queueMicrotask(()=>listen("poll"));
  }
  queueMicrotask(ready);
- return {listen,ready,speech,open,settings,configure,test,endTest,revoke,manual,ensurePermission,accepted,replying};
+ return {listen,ready,speech,open,settings,configure,test,endTest,revoke,manual,ensurePermission,accepted,replying,toggleDesktop};
 })();

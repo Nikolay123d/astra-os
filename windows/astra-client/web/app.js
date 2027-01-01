@@ -113,7 +113,7 @@ function actor(s){
 }
 let headsetMode119="off";
 globalThis.addEventListener("astra-mic",e=>{
- const mode=e.detail.error?"off":e.detail.mode;
+ const d=e.detail,mode=d.error||d.testing||d.state==="IDLE"?"off":d.mode==="patrol"&&d.hunting?"hunt":d.mode;
  if(mode!==headsetMode119){headsetMode119=mode;actor("mode "+mode);post("desk-mode "+mode)}
 });
 function mood(name){
@@ -203,7 +203,7 @@ host.addEventListener("message",async e=>{
  if(tag==="fatal"){txt("status",v);txt("boot119",v);if(active)notice(v);return}
  if(tag==="access"){full=v==="on";permission();if(full)notice("");if(!full){resetBrowser111();if(web)browser(false)}return}
  if(tag==="talking"){if(AstraVoice.playbackEvent?.(v))return;talking=v==="1";if(talking)mood("speaking");else if(!working)work(false);return}
- if(tag==="desk-patrol-click"&&active)listen("patrol");
+ if(tag==="desk-patrol-click"&&active)window.astraWake?.toggleDesktop();
  if(tag==="listen-tick"&&listening!=="off")listen("poll");
  if(tag==="desk-render")window.spriteStatus=v;
  if(tag==="desk-talk"&&active)listen("talk");
@@ -407,7 +407,7 @@ async function listen(mode){
  // Old bundles without the new Windows setup wizard still use their original bridge.
  if(mode==="poll"&&(polling||listening==="off"))return;
  if(mode!=="off"&&mode!=="poll"&&!consent){
-   if(!confirm("Включить микрофон? В режиме охоты фраза «Привет, Астра» начинает разговор. Звук распознаётся на ПК. В облачном и гибридном режимах текст вопросов может передаваться выбранному API. Отключить микрофон можно кнопкой или голосом."))return;
+   if(!confirm("Включить микрофон? В патруле фраза «Привет, Астра» начинает разговор. Звук распознаётся на ПК. В облачном и гибридном режимах текст вопросов может передаваться выбранному API. Отключить микрофон можно кнопкой или голосом."))return;
    consent=true;
  }
  if(mode!=="poll")epoch++;
@@ -426,7 +426,7 @@ async function listen(mode){
  $("mic").classList.toggle("accent",listening!=="off");
  if(old!==listening){
    if(!working&&!talking)mood(listening==="talk"?"listening":"idle");
-   post("desk-mode "+(listening==="talk"?"talk":"patrol"));
+   post("desk-mode "+listening);
    if(listening==="talk"&&!r.phrase&&!working&&!talking)say("Слушаю.");
  }
  if(listening==="patrol"&&(old!=="patrol"||mode==="patrol"))post("minimize");
@@ -437,7 +437,7 @@ async function listen(mode){
 }
 setInterval(()=>{if(listening!=="off")listen("poll")},190);
 $("mic").onclick=()=>window.astraWake.manual();
-$("hunt").onclick=()=>listen("patrol");
+$("hunt").onclick=()=>listen("hunt");
 $("mute").onclick=()=>listen("off");
 $("web").onclick=()=>routeBrowser111("Открой браузер");
 $("closeweb").onclick=()=>browser(false);
@@ -545,7 +545,7 @@ function browserState111(state,line){
 }
 function routeBrowser111(text){
  if(window.AstraIntent?.nativeButton&&routeWindow125(text))return true;
- const route=window.AstraIntent?.parse(text);
+ const route=window.AstraIntent?.parse(text,{browserOpen:web===true||window.Browser112?.isDetached?.()===true});
  if(!route)return false;
  if(route.state==="CANCELLED"){
    if(lastTask113?.state==="RUNNING")lastTask113.state="CANCELLED";
@@ -671,7 +671,7 @@ function local(text,skill=""){
  }
  if(/^(?:покажи|открой) (?:свою )?(?:память|характер и память)$/.test(p)){openProfile("memoryTab");return true}
  if(/^(покажи |открой )?квоты$/.test(p)){$("quota").click();return true}
- if(/^(?:(?:перейди|переходи|включи) (?:в )?)?(?:режим (?:охоты|патрулирования)|патруль)$/.test(p)){listen("patrol");return true}
+ if(/^(?:(?:перейди|переходи|вернись|возвращайся|уходи|уйди|включи|начни) )?(?:в |на )?(?:режим )?(?:охот[аыу]|патрулировани[ея]|патрул[ья]|дежурство|ожидани[ея])$/.test(p)){listen(p.includes("охот")?"hunt":"patrol");return true}
  if(p==="свернись"){post("minimize");return true}
  const plan=window.browserIntent?.(text);
  if(plan&&["operaRun","operaSync","operaAnalyse","operaStep","operaOpen","operaNew","move","hint"].includes(plan.mode)&&!plan.inside){

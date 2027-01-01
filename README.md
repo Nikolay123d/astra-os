@@ -4,7 +4,7 @@
 
 **A desktop AI companion: local models, voice, persistent personality and deterministic computer actions.**
 
-[![Linux](https://img.shields.io/badge/Linux-1.1.0%20RC8-2ea44f)](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc8) [![Windows](https://img.shields.io/badge/Windows-1.1.1%20RC12.6-0078D4)](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.1-windows-rc12.6) [![Status](https://img.shields.io/badge/status-experimental-orange)](docs/testing.md)
+[![Linux](https://img.shields.io/badge/Linux-1.1.0%20RC8-2ea44f)](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc8) [![Windows](https://img.shields.io/badge/Windows-1.1.1%20RC12.7-0078D4)](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.1-windows-rc12.7) [![Status](https://img.shields.io/badge/status-experimental-orange)](docs/testing.md)
 
 [Official website](https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/) · [Downloads and setup](https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/#help) · [Русский](README.ru.md) · [Terms and privacy](https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/terms.html)
 
@@ -30,9 +30,18 @@ The official [GitHub Releases](https://github.com/Nikolay123d/astra-os/releases)
 | Platform | Channel | Download |
 | --- | --- | --- |
 | Ubuntu 24.04 amd64 | 1.1.0 RC8, experimental | [Linux release](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc8) · [Official website](https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/) |
-| Windows x64 | 1.1.1 RC12.6, prerelease | [Windows release](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.1-windows-rc12.6) · [Official website](https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/) |
+| Windows x64 | 1.1.1 RC12.7, prerelease | [Windows release](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.1-windows-rc12.7) · [Official website](https://nikolay123d.github.io/nikolaj-dev-landing/astra-os/) |
 
-The release pages contain checksums; see [installation](docs/installation.md) for verification. Linux model weights are downloaded separately on request. For Windows, use the installer and `SHA256SUMS.txt` from the same release. The [Windows build guide](windows/BUILD_INSTRUCTIONS.md) lists the pinned dependencies for a source build. The Linux model is downloaded separately; RC8 package is approximately 64.4 MB. [Previous RC6](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc6) remains available.
+See [installation](docs/installation.md) for checksum verification. The Linux RC8 package is about 64.4 MB. Download model weights separately on request. [Linux RC6](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc6) remains available.
+
+## Windows 1.1.1 RC12.7
+
+The Windows installer is **unsigned**. Compare the SHA-256 of `AstraOS-1.1.1-rc12.7-Windows-x64.exe` with the matching entry in `SHA256SUMS.txt` from the same [prerelease](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.1-windows-rc12.7). See the [Windows build guide](windows/BUILD_INSTRUCTIONS.md) for pinned dependencies and optional test fixtures.
+
+- **Documents.** The export checks compare the file with the requested structure, including headings and tables. Review the content and its sources before sharing.
+- **Browser.** The public WebView2 test searched Google for “фильмы ужасов” (horror films) and checked the results page. All 25 local checks returned the expected outcomes, including six refusals. The local test used real WebM playback, scrolling, link selection by title and fullscreen in a page and a same-origin frame. Playback on public streaming sites remains unverified.
+- **Voice.** Vosk detected eight wake events in one stream of synthetic Russian speech. The test did not use a physical microphone.
+- **Cloud services.** Commercial APIs require your own keys. Provider pricing and quotas apply. Google Gemini 3.1 Flash-Lite is an option when available to your account. Image generation was tested with Cloudflare Workers AI.
 
 ## Inside Astra
 
@@ -57,7 +66,7 @@ Screenshots above are genuine public RC4 Linux test captures. They are not conce
 
 Use a modern 64-bit CPU; four or more CPU threads are a reasonable starting point for 1.7B, and eight or more for 8B. Allow at least 6 GB / 12 GB of free storage respectively, as conservative planning estimates. GPU acceleration may help with a supported inference backend; exact GPU requirements and VRAM compatibility have not been independently verified. These are planning estimates, not certified minimums. RC6 measured RSS of 4209.9 / 9477.0 MiB in the two native runs, respectively. Leave headroom for the operating system, browser tabs and other processes. Comparable Windows requirements remain unverified.
 
-## Evidence, not promises
+## Linux test results
 
 **RC8:** 48/48 expected native WebKit outcomes (42 actions, six refusals) on real Qwen3 1.7B/8B; zero LLM calls for browser actions. 31 safe handoff checks on a synthetic account; local session only, manual resume. A direct, explicitly approved official Python index read matched an independent live read, and a real city-based Open-Meteo forecast succeeded. Actual five UI sections and five window sizes, real 3D model, voice synthesis and opt-in X11 cursor movement were checked. Voice: 42/42 synthetic virtual-microphone outcomes, 3/3 wakes, median 3821 ms. Physical microphone, arbitrary external browsers and sites, actual accounts, Wayland and Windows 11 have not been independently certified by RC8. [Release evidence](https://github.com/Nikolay123d/astra-os/releases/tag/v1.1.0-linux-rc8) · [CI](https://github.com/Nikolay123d/nikolaj-dev-landing/actions/runs/52504713266) · [Verified import](https://github.com/Nikolay123d/astra-os/actions/runs/52507641183).
 

@@ -33,10 +33,12 @@ def _read(home):
 
 def search_slots(home):
     if home is None:return []
-    with _lock:return [s for s in _read(home) if s in ("tavily","brave")]
+    from searchproviders125 import PROVIDERS
+    with _lock:return [s for s in _read(home) if s=="tavily" or s in PROVIDERS]
 
 def search_key(home,slot="tavily"):
-    if home is None or slot not in ("tavily","brave"):return ""
+    from searchproviders125 import PROVIDERS
+    if home is None or (slot!="tavily" and slot not in PROVIDERS):return ""
     with _lock:return _read(home).get(slot,{}).get("key","")
 
 def prioritize(home,layer,chosen):
@@ -74,7 +76,7 @@ def manage(home,req,online):
         gates=resources.ResourceCascadeManager(home)
         if action=="status":
             with _lock:data=_read(home)
-            visible={k:dict(v,connected=k in data,quotaType={"hf_image":"other","horde_image":"free","horde_anon_image":"free","stability_image":"starter"}.get(k,"regular"),
+            visible={k:dict(v,connected=k in data,quotaType={"hf_image":"other","pollinations_image":"other","horde_image":"free","horde_anon_image":"free","stability_image":"starter"}.get(k,"regular"),
                         status=gates.status(_layer(v),k) if k in data else "disabled") for k,v in providers.items()}
             for name,meta in visible.items():
                 if meta["connected"] and meta["status"]=="disabled" and _layer(meta)=="images":
@@ -100,6 +102,8 @@ def manage(home,req,online):
             if anonymous and (raw or req.get("account")):
                 return dict(ok=False,message="Для режима без регистрации ключ не нужен.",reason="format",http=0)
             if not key and not anonymous:return dict(ok=False,message="Вставь API-ключ в поле выбранного сервиса.",reason="missing",http=0)
+            if slot!="pollinations_image" and key.startswith(("sk_","pk_")):
+                return dict(ok=False,message="Выбери Pollinations и вставь секретный ключ.",reason="format",http=0)
             if (slot!="cf_image" and key.startswith(("cfut_","cfat_"))) or (slot!="brave" and key.startswith("BSA")) or slot!="tavily" and key.startswith(("tvly-","csk-","github_pat_","ghp_","sk-or-","gsk_","AIza","nvapi-")):
                 return dict(ok=False,message="Этот ключ относится к другому сервису.",reason="format",http=0)
             account=req.get("account","") if providers[slot].get("account") else ""
@@ -206,6 +210,33 @@ def configured(home):
     import imageproviders125 as images
     with _lock:return any(s in images.PROVIDERS for s in _read(home))
 
+def _rewrite(client,caption,cascade):
+    """Use the selected language model only. No chat, memory, or account context."""
+    def translate(instruction,line):
+        def run(stop):
+            mode=getattr(client,"mode",None)
+            if stop.is_set() or not client.access_state118()["internet"]:return "",None
+            if mode in ("local","hybrid") and getattr(getattr(client,"local",None),"name",""):
+                try:
+                    reply=client.local.reply([dict(role="system",content=instruction),dict(role="user",content=line)],stop,max_tokens=220)
+                    if reply:return "local",reply
+                except (ValueError,TypeError,RuntimeError,OSError):pass
+            if mode in ("cloud","hybrid") and not stop.is_set() and client.access_state118()["internet"]:
+                for slot in client.order():
+                    if not cascade.available("llm",slot):continue
+                    key=client.s.load().get(expert_api.credential(slot))
+                    if not key:continue
+                    result,error=client.s.invoke(slot,key,line,timeout=6,instruction=instruction,
+                                    max_output_tokens=600,cancelled=stop.is_set)
+                    if result:return expert_api.slot_label(slot),result
+                    code=re.search(r"HTTP (\d{3})",error or "")
+                    cascade.record("llm",slot,int(code[1]) if code else 0,"" if code else "rejected")
+                    break
+            return "",None
+        try:return visual.bounded(run,client.cancel,7)
+        except (ValueError,AttributeError,RuntimeError,KeyError,OSError,TypeError):return "",None
+    return visual.rewrite_scene(caption,translate)
+
 def create(client,req,description):
     start=time.monotonic()
     style=visual.kind(description or "")
@@ -228,7 +259,7 @@ def create(client,req,description):
     status=meta.pop("_diagnostic","OK" if image else "NO_KEY" if meta.get("resourceRequest",{}).get("reason")=="unconfigured" else "UNAVAILABLE")
     meta["visual127"]=dict(status="ok" if image else "skipped" if status=="NO_KEY" else "error",
            artifact_path=image["name"] if image else None,provider=meta.get("imageProvider") or meta.pop("_provider","none"),
-           diagnostic_code=status,elapsed_ms=round(1000*(time.monotonic()-start)))
+           diagnostic_code=status,elapsed_ms=round(1000*(time.monotonic()-start)),**meta.pop("_scene",{}))
     return line,meta
 
 def _remote(client,req,description,start):
@@ -238,15 +269,22 @@ def _remote(client,req,description,start):
     tr=lambda *a:_phrase(lang,*a)
     diagnostic=""
     name="none"
+    scene={}
     def failure(reason):
-        extra=dict(noSpeech=True,_private=True,documentLanguage=lang,_provider=name)
+        extra=dict(noSpeech=True,_private=True,documentLanguage=lang,_provider=name,_scene=scene)
         if diagnostic:extra["_diagnostic"]=diagnostic
         return reason,extra
     if not description or len(description)>2048:
         return failure(tr("Опиши одну картинку до 2048 знаков.","Опиши одне зображення до 2048 знаків.","Describe one image in up to 2,048 characters."))
     if not req.get("online") or not client.access_state118()["internet"]:
         return failure(tr("Для генерации нужен интернет.","Для створення потрібен інтернет.","Image generation requires internet access."))
-    with _lock:order=[s for s in _read(client.home) if s in images.PROVIDERS]
+    with _lock:
+        vault=_read(client.home)
+        order=[s for s in vault if s in images.PROVIDERS]
+    def private(text):
+        return (not visual.safe_caption(text) or
+                any(v.get(k) and v[k] in text for v in vault.values() if isinstance(v,dict) for k in ("account","key")))
+    if private(description):return failure(tr("Убери конфиденциальные данные из описания.","Прибери приватні дані.","Remove private data."))
     cascade=resources.current() or resources.ResourceCascadeManager(client.home)
     cascade.configure("images",order)
     def recover():
@@ -260,6 +298,7 @@ def _remote(client,req,description,start):
         return message,extra
     errors=[]
     if not order:return recover()
+    prepared=False
     for slot in order:
         if not cascade.available("images",slot):continue
         name=images.PROVIDERS[slot]["name"]
@@ -273,6 +312,13 @@ def _remote(client,req,description,start):
         with _lock:creds=_read(client.home).get(slot)
         if not creds or slot in ("horde_image","horde_anon_image") and creds.get("volunteerConsent") is not True:continue
         status()
+        if not prepared:
+            description,rewriter=_rewrite(client,description,cascade)
+            if private(description):return failure(tr("Описание не прошло проверку.","Опис не пройшов перевірку.","Invalid caption."))
+            prepared=True
+            if not ready():break
+        scene=dict(rewriter=rewriter,imageModel=images.PROVIDERS[slot]["model"])
+        if description.isascii():scene["promptEn"]=description
         try:
             queue={"on_queue":lambda data:status(queue=data)} if slot in ("horde_anon_image","horde_image") and client.stream else {}
             def request_image(token):
@@ -311,6 +357,6 @@ def _remote(client,req,description,start):
             return failure(tr("Не удалось проверить и сохранить изображение.","Не вдалося перевірити й зберегти зображення.","Could not verify and save the image."))
         cascade.record("images",slot)
         return (tr("Изображение готово.","Зображення готове.","Image created."),
-                dict(generated125=file,imageProvider=name,providerFallback=errors,_private=True,documentLanguage=lang))
+                dict(generated125=file,imageProvider=name,providerFallback=errors,_private=True,documentLanguage=lang,_scene=scene))
     if client.cancel.is_set():return failure("Остановлено.")
     return recover()

@@ -67,10 +67,43 @@ def review(client,manifest,body,refs,model,task,lang,prior="",section=1):
     rows=body.split("\n")
     line_map={i:n for i,n in enumerate((n for n,s in enumerate(rows,1) if s.strip()),1)}
     required=sorted({int(x) for x in re.findall(r"\[(\d{1,4})\]",body)})
-    payload=json.dumps(dict(task="review",language=lang,text={i:rows[n-1] for i,n in line_map.items()},prior=prior[-1800:],issue=issue,
+    # The validator counts physical lines. The reviewer receives numbered
+    # non-empty lines. Keep the two coordinate systems aligned.
+    def review_line(m):
+        pos=int(m[2])
+        return m[1]+str(next((i for i,n in line_map.items() if n==pos),pos))
+    review_issue=re.sub(r"^(Строка |Рядок |Line )(\d+)(?=\.)",review_line,issue or "")
+    payload=json.dumps(dict(task="review",language=lang,text={i:rows[n-1] for i,n in line_map.items()},prior=prior[-1800:],issue=review_issue,
                             required_checks=required,subject_terms=ed.review_terms(task,body),
                             evidence={i:[r["title"][:150],r["excerpt"][:600]] for i,r in enumerate(refs,1)}),
                             ensure_ascii=False,separators=(",",":"))
+    import pricing127 as pricing
+    tariffs=pricing.gpu(task) and any(r.get("url") in pricing.CATALOGS for r in refs)
+    if tariffs and "|" in body:
+        fields=json.loads(payload)
+        fields["price_basis"]="Только для проверки ячеек. Не переноси список в текст. "+pricing.guide(refs)
+        payload=json.dumps(fields,ensure_ascii=False,separators=(",",":"))
+    def checked(previous,revised):
+        # The critic can also hallucinate. Do not let it break a row that was
+        # already verified. Keep other independent, valid corrections.
+        if ed.section_end_issue(ed.reader_body(revised)) and not ed.section_end_issue(ed.reader_body(previous)):
+            return previous
+        if not tariffs:return revised
+        old=previous.splitlines()
+        new=revised.splitlines()
+        if len(new)!=len(old):return revised
+        for n,(before,after) in enumerate(zip(old,new)):
+            if before==after or not before.lstrip().startswith("|"):continue
+            start=n
+            while start and old[start-1].lstrip().startswith("|"):start-=1
+            if n-start<2:
+                new[n]=before
+                continue
+            def problem(row):
+                sample="\n".join(old[start:start+2]+[row])
+                return pricing.tariff_issue(sample,refs) or ed.evidence_issue(sample,refs,lang,task)
+            if problem(after) and not problem(before):new[n]=before
+        return "\n".join(new)
     def parse(value):return decode(value,body,refs,line_map=line_map)
     retried=False
     try:
@@ -94,6 +127,9 @@ def review(client,manifest,body,refs,model,task,lang,prior="",section=1):
     if retried:receipt["retried"]=True
     if decoded:
         revised,n=decoded
+        if tariffs:
+            revised=checked(body,revised)
+            n=sum(a!=b for a,b in zip(body.splitlines(),revised.splitlines()))
         issue=ed.evidence_issue(revised,refs,lang,task)
         body=revised
         receipt.update(status="revised" if n else "reviewed",corrections=n)
@@ -121,6 +157,9 @@ def review(client,manifest,body,refs,model,task,lang,prior="",section=1):
         receipt=dict(section=section,scope="table",status="rules_only",corrections=0)
         if verdict and verdict[0].splitlines()[:2]==snippet.splitlines()[:2]:
             revised,n=verdict
+            if tariffs:
+                revised=checked(snippet,revised)
+                n=sum(a!=b for a,b in zip(snippet.splitlines(),revised.splitlines()))
             body=body[:table.start()]+revised+body[table.start()+len(snippet):]
             issue=ed.evidence_issue(body,refs,lang,task)
             receipt.update(status="revised" if n else "reviewed",corrections=n)

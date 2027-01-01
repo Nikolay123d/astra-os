@@ -214,8 +214,8 @@ window.Resources125=(()=>{
        [[],t("Другие условия","Інші умови","Other terms")]
      ];
      const rest=new Set(slots);
-     if(images&&slots.length===5&&slots.includes("horde_anon_image")&&slots.includes("horde_image"))
-       panel.prepend(node("small",t("4 поставщика · 5 способов подключения","4 постачальники · 5 способів підключення","4 providers · 5 connection options")));
+     if(images&&slots.includes("horde_anon_image")&&slots.includes("horde_image"))
+       panel.prepend(node("small",t("Сервисов","Сервісів","Providers")+" · "+(slots.length-1)+" / "+t("Способов подключения","Способів підключення","Connection options")+" · "+slots.length));
      for(const [types,title] of groups){
        const group=Array.from(rest).filter(s=>providers[s]&&(!types.length||types.includes(providers[s].quotaType)));
        if(!group.length)continue;

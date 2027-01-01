@@ -1,4 +1,4 @@
-"""RC12.6 offline key probes through the real transport, bridge and temporary DPAPI store."""
+"""RC12.7 offline key probes through the real transport, bridge and temporary DPAPI store."""
 import io,json,sys,socket,ssl,tempfile,unittest,threading,contextlib,time
 from pathlib import Path
 from unittest.mock import patch

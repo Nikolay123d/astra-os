@@ -340,7 +340,8 @@ internal sealed partial class ChatWindow {
         }
         if(action=="search"||action=="searchNew")url=(bing119?"https://www.bing.com/search?q=":"https://www.google.com/search?q=")+Uri.EscapeDataString(arg);
         else if(action=="navigate")url=arg;
-        else if(action=="result"||action=="resultNew"||action=="link")url=(string)(await Dom111(core,action,arg,epoch))["link"];
+        else if(action=="link")return await Click118(core,action,arg,epoch);
+        else if(action=="result"||action=="resultNew")url=(string)(await Dom111(core,action,arg,epoch))["link"];
         if(url!=null&&!Allowed(url))throw new BrowserError("Этот адрес не разрешён.");
         if(action=="searchNew"||action=="resultNew"||site){await Switch111("new","",epoch);core=page.CoreWebView2;}
         if(url!=null||action=="back"||action=="forward"||action=="refresh"){
@@ -357,7 +358,7 @@ internal sealed partial class ChatWindow {
                 if(await Task.WhenAny(finish.Task,Task.Delay(9000))!=finish.Task)throw new BrowserError("Не дождалась загрузки страницы. Проверь соединение.");
                 Guard111(epoch);
                 if(!finish.Task.Result||page.CoreWebView2!=core||!Allowed(core.Source))throw new BrowserError("Загрузка страницы не подтверждена.");
-                if(site||action=="link"){
+                if(site){
                     if(!AtSite116(core.Source,url)){Handoff();throw new BrowserError("Сайт перенаправил на другую страницу. Проверь её вручную.","PERMISSION_REQUIRED");}
                 }
                 // A challenge can be returned with HTTP 200 on an ordinary

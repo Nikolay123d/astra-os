@@ -1,4 +1,4 @@
-"""Brave Search BYOK. POST only, no redirects, no secrets in URLs/errors.
+"""Brave, Exa and Serper BYOK. POST only, no redirects, no secrets in URLs/errors.
 
 https://api-dashboard.search.brave.com/api-reference/web/search/post
 https://api-dashboard.search.brave.com/documentation/pricing
@@ -12,7 +12,15 @@ import ssl
 import time
 
 
+EXA_URL="https://api.exa.ai/search"
+SERPER_URL="https://google.serper.dev/search"
 PROVIDERS={
+    "serper":dict(name="Serper",kind="search",model="Google Search",account=False,
+               url="https://serper.dev/api-key",
+               quota="Есть бесплатные стартовые запросы. Проверка расходует один запрос. Остаток и условия пополнения смотри в кабинете."),
+    "exa":dict(name="Exa Search",kind="search",model="Search Lite",account=False,
+               url="https://dashboard.exa.ai/api-keys",
+               quota="Стартовый план включает ежемесячные кредиты. Проверка расходует один запрос. Сверь лимит и платные настройки в кабинете."),
     "brave":dict(name="Brave Search",kind="search",model="Web Search",account=False,
                  url="https://api-dashboard.search.brave.com/app/keys",
                  quota="Проверь месячные кредиты и тариф в кабинете. Возможна проверка карты. "
@@ -71,26 +79,59 @@ def results(text):
     return rows
 
 
+def exa_request(key,topic,*,count=6):
+    if (not isinstance(key,str) or not re.fullmatch(r"[a-zA-Z0-9._~-]{12,256}",key)
+        or key.startswith(("tvly-","sk-","sk_","hf_","gsk_","AIza","nvapi-","cfut_","cfat_","csk-","BSA","github_pat_","ghp_"))):
+        raise ValueError("Проверь формат ключа Exa.")
+    if not isinstance(topic,str) or key in topic or not 1<=len(topic)<=350:raise ValueError("Проверь запрос.")
+    return ({"x-api-key":key,"Content-Type":"application/json","Accept":"application/json"},
+            json.dumps(dict(query=topic,type="lite",numResults=count)))
+
+
+def exa_results(raw):
+    obj=json.loads(raw)
+    if not isinstance(obj,dict) or "error" in obj or not isinstance(obj.get("results"),list):raise ValueError("Invalid Exa response")
+    return [r for r in obj["results"] if isinstance(r,dict) and isinstance(r.get("url"),str) and r["url"].startswith("https://")]
+
+
+def serper_request(key,topic,*,count=6):
+    if not isinstance(key,str) or not re.fullmatch(r"[a-zA-Z0-9]{20,128}",key) or key.startswith(("BSA","AIza")):
+        raise ValueError("Проверь формат ключа Serper.")
+    if not isinstance(topic,str) or key in topic or not topic.strip() or len(topic)>350:
+        raise ValueError("Проверь запрос.")
+    return ({"X-API-KEY":key,"Content-Type":"application/json","Accept":"application/json"},
+            json.dumps(dict(q=topic,num=count)))
+
+def serper_results(raw):
+    obj=json.loads(raw)
+    if not isinstance(obj,dict) or "error" in obj or not isinstance(obj.get("organic"),list):
+        raise ValueError("Invalid Serper response")
+    return [dict(url=r["link"],title=str(r.get("title",""))[:300]) for r in obj["organic"]
+            if isinstance(r,dict) and isinstance(r.get("link"),str) and r["link"].startswith("https://")]
+
 def check(slot,key):
     """One explicit, non-personal, billable probe. No fallback or implicit retry."""
-    if slot!="brave":return False,"Неизвестный сервис поиска."
-    try:headers,body=request(key,"example.com",count=1)
-    except ValueError:return False,"Проверь формат ключа Brave Search."
+    if slot not in PROVIDERS:return False,"Неизвестный сервис поиска."
+    name=PROVIDERS[slot]["name"]
+    host,path,build,parse={"serper":("google.serper.dev","/search",serper_request,serper_results),
+        "exa":("api.exa.ai","/search",exa_request,exa_results),"brave":(HOST,PATH,request,results)}[slot]
+    try:headers,body=build(key,"example.com",count=1)
+    except ValueError:return False,"Проверь формат ключа "+name+"."
     try:
         import knowledge
         deadline=time.monotonic()+8
-        conn=http.client.HTTPSConnection(HOST,context=ssl.create_default_context(),timeout=8)
+        conn=http.client.HTTPSConnection(host,context=ssl.create_default_context(),timeout=8)
         conn._create_connection=knowledge._connect
         try:
-            conn.request("POST",PATH,body=body,headers=headers)
+            conn.request("POST",path,body=body,headers=headers)
             with conn.getresponse() as res:
                 reason,_=limits(res)
                 if res.status!=200:
                     why={"invalid_key":"Ключ или права не приняты.","quota_exhausted":"Кредиты или квота исчерпаны.",
                          "rate_limited":"Достигнут лимит частоты."}
-                    return False,"Brave Search · HTTP %d. "%res.status+why.get(reason,"Проверка не удалась.")
+                    return False,name+" · HTTP %d. "%res.status+why.get(reason,"Проверка не удалась.")
                 if res.getheader("Content-Type","").split(";")[0].strip().lower()!="application/json":
-                    return False,"Brave Search не подтвердил поиск."
+                    return False,name+" не подтвердил поиск."
                 data=bytearray()
                 while len(data)<=512000:
                     remaining=deadline-time.monotonic()
@@ -99,12 +140,12 @@ def check(slot,key):
                     chunk=res.read1(65536)
                     if not chunk:break
                     data.extend(chunk)
-                if len(data)<=512000 and any(isinstance(row,dict) and row.get("url") for row in results(data)):
+                if len(data)<=512000 and any(isinstance(row,dict) and row.get("url") for row in parse(data)):
                     suffix={"quota_exhausted":" Месячная квота исчерпана.",
                             "rate_limited":" Достигнут лимит частоты."}.get(reason,"")
-                    return True,"Brave Search подтвердил один тестовый поиск."+suffix
+                    return True,name+" подтвердил один тестовый поиск."+suffix
         finally:
             conn.close()
-    except TimeoutError:return False,"Brave Search · таймаут. Запрос мог израсходовать квоту."
+    except TimeoutError:return False,name+" · таймаут. Запрос мог израсходовать квоту."
     except Exception:pass
-    return False,"Brave Search не подтвердил результат. Запрос мог израсходовать квоту."
+    return False,name+" не подтвердил результат. Запрос мог израсходовать квоту."

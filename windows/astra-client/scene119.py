@@ -8,7 +8,10 @@ def headset(web):
     root = Path(web)
     avatar, overlay = root / "avatar.js", root / "overlay.js"
     original, ui = (p.read_text("utf8") for p in (avatar, overlay))
+    current=ui
+    ui=desktop_hints127(ui)
     if "function headset119(" in original and "api.conversation119=" in ui:
+        if ui!=current:overlay.write_text(ui,"utf8")
         return
     for anchor in ("function scout(scene,root){", "window.AstraOverlay.model='AstraScout';",
                    "motion.value.set(stride,state==='speaking'?level:0,turn,gesture);",
@@ -27,6 +30,55 @@ def headset(web):
     original = original.replace(hook, hook + "\n   wear119(t,seat,alert,motion.value.y,astraExpression.value);")
     avatar.write_text(original, "utf8")
     overlay.write_text(ui, "utf8")
+
+
+def desktop_hints127(ui):
+    """Keep the bundled desktop-only overlay in sync with actual input state."""
+    if "function stance127(" in ui:return ui
+    anchor="document.body.append(patrol);"
+    branch="if(String(e.data).startsWith('mode ')){"
+    if ui.count(anchor)!=1 or ui.count(branch)!=1:
+        raise RuntimeError("Missing desktop WebView listeners")
+    ui=ui.replace(anchor,anchor+DESKTOP127)
+    return ui.replace(branch,"""if(String(e.data).startsWith("stance ")){
+   stance127(String(e.data).slice(7));return;
+ }
+ """+branch)
+
+
+DESKTOP127 = r"""
+const hint127=document.createElement('aside');
+hint127.id='wake127';hint127.setAttribute('role','status');
+const hintStyle127=document.createElement('style');
+hintStyle127.textContent=`
+ #wake127{pointer-events:none;position:absolute;left:50%;top:1%;transform:translateX(-50%);
+  font:600 4.35vw/1.15 "Segoe UI",sans-serif;text-align:center;white-space:pre;
+  padding:.35em .72em;border:1px solid #65eee9a8;border-radius:1em;
+  color:#e4fffd;background:linear-gradient(145deg,#122c40f5,#061a2ef2);
+  box-shadow:0 .18em .55em #03172980}
+ #wake127[data-mode="talk"]{color:#bcfff9}
+ #wake127[data-mode="hunt"]{border-color:#ffce86a3}
+ #wake127[data-mode="off"]{color:#b6ccde;border-color:#85b2c45c}
+ body.embedded #wake127,#activity:not([hidden])~#wake127{display:none}
+`;
+document.head.append(hintStyle127);
+if(bridge)document.body.append(hint127);
+function stance127(stance){
+ if(!bridge)return;
+ const labels={
+   off:['Микрофон выключен','Включить патруль с голосовой активацией'],
+   patrol:['Патруль · Скажи «Привет, Астра»','Включить охоту · ходить по экрану'],
+   hunt:['Охота · Скажи «Привет, Астра»','Перейти в патруль · стоять справа внизу'],
+   talk:['Слушаю. Чтобы вернуться, скажи\n«Перейди в режим патруля»','Перейти в патруль · ждать приветствия']
+ };
+ if(!Object.hasOwn(labels,stance))return;
+ hint127.dataset.mode=patrol.dataset.mode=stance;
+ hint127.textContent=labels[stance][0];patrol.title=labels[stance][1];
+ patrol.setAttribute('aria-label',patrol.title);
+ patrol.setAttribute('aria-pressed',String(stance==='hunt'));
+}
+stance127('off');
+"""
 
 
 HEADSET = r"""

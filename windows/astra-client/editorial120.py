@@ -457,6 +457,7 @@ def integrity(body,refs,language,plan=None):
 
 def reader_body(text):
     """Source IDs live with the chat's source map, not in an orphaned file."""
+    text=re.sub(r"(\[\d{1,4}\])(?:\s*,[ \t]*)(?=\[\d{1,4}\])",r"\1 ",text)
     text=re.sub(r"[^\S\r\n]*(?:\[\d{1,4}\])+(?=\s|[.,!?;:|)]|$)","",text)
     text=re.sub(r"[ \t\u00a0\u202f]+(?=[.,!?;:](?:\s|$))","",text)
     # A full stop on each side of a removed reference is one stop. Preserve ellipses.
@@ -560,6 +561,11 @@ def final_issue(body,refs,language,plan,*,cited=True):
         return "список источников должен оставаться в карте источников"
     if re.search(r"(?i)\b(?:TODO|TBD|FIXME|продолжение следует|продовження буде|to be continued|вставить текст|дописать позже)\b|\[\s*\.{3}\s*\]",clean):
         return "незаполненная часть документа"
+    return section_end_issue(clean)
+
+
+def section_end_issue(clean):
+    """Check each draft before checkpointing so a retry edits the right section."""
     for _,part in sections(clean) or [("",clean)]:
         last=next((x.strip() for x in reversed(part.splitlines()) if x.strip() and not re.fullmatch(r"[-*_]{3,}",x.strip())),"")
         if not last or last.startswith("#"):return "раздел заканчивается пустым заголовком"

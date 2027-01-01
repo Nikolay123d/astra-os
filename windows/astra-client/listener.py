@@ -9,7 +9,7 @@ from contextlib import closing
 ROOT=Path(__file__).resolve().parent
 RATE=16000
 FRAME=1600  # 50 ms, mono PCM16
-NAME=r"(?:астра|astra|астро|остра|а стра|ас тра|аст ра|астры|(?:а стая|астрея)(?= (?:найди|открой|покажи|включи|посмотри|перейди) ))"
+NAME=r"(?:астра|astra|астро|остра|астру|а стра|ас тра|аст ра|астры|(?:а стая|астрея)(?= (?:найди|открой|покажи|включи|посмотри|перейди) ))"
 HI=r"(?:(?:ну|эй|да|а) )?привет"
 WAKE=re.compile(r"^"+HI+r" ?"+NAME+r"(?= |$)")
 # Use the grammar to confirm an acoustic near miss only. Never accept names
@@ -23,7 +23,7 @@ GRAMMAR=json.dumps(["привет астра","привет","привет на�
     "привет астрахань","привет завтра","привет всем","привет астронавт","привет друзья",
     "привет алекс","привет как дела","астра","здравствуйте","костя","дима","алло","[unk]"],ensure_ascii=False).encode("utf8")
 OTHER=re.compile(r"привет (?:настя|андрей|саша|алиса|ира|ассистент|мастер|кастро|астрахань|завтра|всем|астронавт|друзья|алекс|как дела|костя|дима)(?: |$)")
-PATROL=re.compile(r"^(?:(?:астра|astra) )?(?:(?:перейди|переходи|вернись|возвращайся|уходи|уйди|включи) )?(?:в |на )?(?:режим )?(?:охот[аыу]|патрулировани[ея]|патруль|дежурство|ожидани[ея])$")
+PATROL=re.compile(r"^(?:(?:астра|astra) )?(?:(?:перейди|переходи|вернись|возвращайся|уходи|уйди|включи|начни) )?(?:в |на )?(?:режим )?(?:(?P<hunt>охот[аыу])|патрулировани[ея]|патрул[ья]|дежурство|ожидани[ея])$")
 OFF=re.compile(r"^(?:(?:астра|astra) )?(?:выключи|отключи|закрой) (?:микрофон|голосовой (?:режим|чат))$")
 LESSON=r"(?:останови|остановить|выключи|заверши|закрой|прекрати|прерви|пропусти) (?:обучени[ея]|рассказ|тур|инструкцию)"
 STOP=re.compile(r"^(?:(?:астра|astra) )?(?:стоп|хватит|замолчи|остановись|останови ответ|прекрати|"+LESSON+r")$")
@@ -42,7 +42,7 @@ def control_tag(text):
     return "stop" if text.endswith("стоп") else "quiet"
 
 def clean(text):
-    return " ".join(re.sub(r"[!?,.;:—–…]+"," ",text.casefold().replace("ё","е")).split())
+    return " ".join(re.sub(r"[!?,.;:—–…«»„“”]+"," ",text.casefold().replace("ё","е")).split())
 
 def decide(mode,text):
     if mode=="off":return "off",""
@@ -345,6 +345,7 @@ class Listener:
         self.state="off"
         self.device="default"
         self.previous=""
+        self.desktop=""
         self.sequence=0
         self.choice_sequence=0
         self.last=time.monotonic()
@@ -437,7 +438,7 @@ class Listener:
                             # A failed engine is distinct from a Silero rejection.
                             result=hint if failed else (line or hint)
                             if waiting and not failed:
-                                result="привет астра" if re.match(HI+r" (?:астра|астро|аста|острая|остра|astra)(?= |$)",line) else ""
+                                result="привет астра" if re.match(HI+r" (?:астра|астру|астро|аста|острая|остра|astra)(?= |$)",line) else ""
                         else:
                             result=self._giga_result(line,hint,waiting,split)
                         if short and (not self.clarifying or result not in ("да","нет","так","ні")):result=""
@@ -464,12 +465,12 @@ class Listener:
             greeting=re.match(HI+r" (?:астра|astra|аста|астро|острая|остра|астре|астру)(?= |$)",line)
             if greeting:return ("привет астра "+line[greeting.end():].strip()).strip()
             if waiting:return "привет астра"
-        if waiting and not re.match(HI+r" (?:астра|astra)(?= |$)",line):return ""
+        if waiting and not re.match(HI+r" (?:астра|астру|остра|astra)(?= |$)",line):return ""
         return line
 
     def _hear(self,raw,now):
         text=clean(raw)
-        if not text:return
+        if not text or self.muted or self.mode=="off":return
         # A clipped pause sometimes joins the name and the stop instruction.
         if re.fullmatch(r"(?:астр[ао]|astra) ?стопп?",text):text="астра стоп"
         if (self.processing or self.speaking or self.tour) and text in ("астра столб","астра стопп"):text="астра стоп"
@@ -491,8 +492,9 @@ class Listener:
                 return
         prev=self.mode
         if mode is None:mode,phrase=decide(prev,text)
+        wake=WAKE.match(text)
         # Ignore the trailing syllables of an early partial stop.
-        if self.previous=="стоп" and now-self.previous_at<1.15 and mode==prev:return
+        if self.previous=="стоп" and now-self.previous_at<1.15 and mode==prev and not wake:return
         if self.speaking:
             # During assistant speech accept only a dedicated cancellation.
             if (prev!="talk" and not self.tour) or (phrase!="стоп" and mode!="off"):return
@@ -501,7 +503,13 @@ class Listener:
         if phrase:self.previous,self.previous_at=phrase,now
         self.mode=mode
         self.pending=phrase
-        self.woken=prev=="patrol" and mode=="talk"
+        # A greeting is an event, not just the first patrol -> talk edge.
+        # Keep a pending greeting until a poll acknowledges it, including
+        # when Vosk emits an empty/noise segment before the next UI tick.
+        self.woken=mode=="talk" and (bool(wake) or self.woken)
+        if mode=="patrol" and (prev=="talk" or wake):
+            transition=PATROL.fullmatch(text[wake.end():].strip() if wake else text)
+            self.desktop="hunt" if transition and transition["hunt"] else "patrol"
         if mode=="off":self.stop.set()
 
     def _capture(self,stop):
@@ -513,6 +521,7 @@ class Listener:
             self.load()
             with closing(Decoder(self)) as recognizer:
                 current=None
+                preroll=[]
                 while not stop.is_set():
                     with self.lock:
                         now=time.monotonic()
@@ -522,13 +531,23 @@ class Listener:
                         self.message=""
                         self.state="ready"
                         self.failures=0
-                        paused=self.muted or now<self.until or bool(self.pending) or (self.mode=="patrol" and self.speaking and not self.tour)
+                        paused=self.muted or bool(self.pending) or (self.mode=="patrol" and self.speaking and not self.tour)
+                        # Do not discard the greeting's initial consonants in the
+                        # 240 ms echo guard after playback. Never buffer muted
+                        # or assistant speech, or carry audio across sessions.
+                        guard=not paused and not self.speaking and now<self.until
                         token=(self.generation,paused,getattr(self.asr,"epoch",0))
                         priority=self.processing or self.speaking or self.tour
                     if token!=current:
                         recognizer.reset()
+                        preroll.clear()
                         current=token
-                    if not paused:
+                    if guard:
+                        preroll.append(data)
+                        del preroll[:-5]
+                    elif not paused:
+                        for head in preroll:recognizer.feed(head,priority)
+                        preroll.clear()
                         text=recognizer.feed(data,priority)
                         with self.lock:
                             if not stop.is_set() and token[0]==self.generation and token[2]==getattr(self.asr,"epoch",0) and not self.muted:
@@ -641,7 +660,9 @@ class Listener:
                 self.prefix_until=0
                 self.level=0
                 if self.speaking and not speaking:self.until=self.last+.24
-                if muted or self.tour!=tour or self.trial!=trial:self.pending=""
+                if muted or self.tour!=tour or self.trial!=trial:
+                    self.pending=self.desktop=""
+                    self.woken=False
             self.trial=trial
             self.clarifying=clarifying
             self.tour,self.threshold=tour,limit
@@ -651,7 +672,7 @@ class Listener:
                 self.queued=None
                 self.serial114+=1
                 self.mode="off"
-                self.pending=self.message=""
+                self.pending=self.message=self.desktop=""
                 self.state="off"
                 self.level=0
                 self.expired=False
@@ -659,11 +680,15 @@ class Listener:
             elif action in ("patrol","talk"):
                 if self.process and self.process.is_alive() and self.stop.is_set():
                     return dict(mode="off",state="IDLE",retry=True,info="Отключаю микрофон…")
-                self.mode=action
-                self.generation+=1
-                self.pending=self.previous=""
-                self.woken=self.expired=False
-                self.until=self.prefix_until=0.
+                # Patrol and hunt differ only in desktop motion. Toggling
+                # them must not reset a live decoder midway through a word.
+                reuse=(action==self.mode=="patrol" and self.process and self.process.is_alive() and not self.expired)
+                if not reuse:
+                    self.mode=action
+                    self.generation+=1
+                    self.pending=self.previous=self.desktop=""
+                    self.woken=self.expired=False
+                    self.until=self.prefix_until=0.
                 if not self.process or not self.process.is_alive():
                     self.state="loading"
                     self.device=device or "default"
@@ -674,7 +699,8 @@ class Listener:
                     self.process.start()
             phrase,self.pending=self.pending,""
             woken,self.woken=self.woken,False
-            return dict(mode=self.mode,state=self.status(),phrase=phrase,woken=woken,info=self.message,
+            desktop,self.desktop=self.desktop,""
+            return dict(mode=self.mode,state=self.status(),phrase=phrase,woken=woken,info=self.message,desktop=desktop,
                         engine={"giga":"GigaAM","vosk":"Vosk"}.get(getattr(self.asr,"engine","vosk"),"Whisper"),
                         transcribing=self.transcribing and self.mode!="off" and not self.speaking,
                         level=self.level,vad=self.vad and self.level>0,sampleRate=RATE,expired=self.expired,threshold=self.threshold)

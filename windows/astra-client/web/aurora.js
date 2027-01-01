@@ -537,6 +537,14 @@ window.Aurora113=(()=>{
        t("Визуал пропущен по условию задания","Візуал пропущено за умовою завдання","Optional visual skipped"):
        [t("Изображение","Зображення","Image"),v.provider,v.diagnostic_code,v.elapsed_ms+" ms"].join(" · ");
      el.append(node("small",status));
+     if(v.promptEn){
+       const details=node("details","");
+       details.className="resourceTrail125";
+       details.append(node("summary",t("Промпт генератора","Запит генератора","Image prompt")+" · "+v.imageModel),
+         node("small",v.rewriter==="original"?t("Без перевода","Без перекладу","Original"):v.rewriter),
+         node("p",v.promptEn));
+       el.append(details);
+     }
    }else if(m.visualJob127){
      const note=node("small",t("Изображение создаётся отдельно…","Зображення створюється окремо…","Creating image separately…"));
      el.append(note);

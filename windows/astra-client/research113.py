@@ -21,6 +21,7 @@ from urllib.parse import quote,unquote,urlencode,urlsplit,parse_qsl,urljoin
 import research
 import knowledge as web
 import searchproviders125 as brave125
+import pricing127 as prices
 
 REQUEST = re.compile(r'курс (?:чешск|крон|евро|доллар)|в интернете|в сети\b|в інтернеті|у мережі|перевір|досліди|знайди інформацію|джерел|новини|порівняй|що нового|провер[ья] по|исследуй|источник|новост|актуальн|что нового|сравни |научн\w* данн|разберись в вопросе|подробно (?:объясни|расскажи)|найди (?:информацию|данные|сведения|материалы)|проведи (?:анализ|исследование)|объясни (?:разницу|причин)|сопоставь|поищи (?:факты|данные)|проверь факты|(?:search (?:online|the web)|look up|compare )',re.I)
 QUESTION = re.compile(r'^(?:что такое|что значит|как работает|в ч[её]м разница|почему|объясни принцип|как устроен[аоы]?|каковы причины|что известно о|чем отличаются|чем отличается|расскажи (?:мне )?(?:о|про)|хто такий|що таке|як працює|яка різниця|чим відрізняються|у чому різниця|чому|розкажи про|поясни|what is|how does|why does) .{3,}',re.I)
@@ -562,6 +563,13 @@ def _document_mismatch(q,row):
     title=row.get("title","")
     url=row.get("url","")
     if _repository_noise(q,url):return "unrelated_repository"
+    body=row.get("excerpt","")
+    if prices.gpu(q):
+        return "" if prices.relevant(body) else "missing_gpu_tariff"
+    if re.search(r"(?i)электросет|power grid|grid[ -]scale|grid storage|електромереж",q):
+        if not (re.search(r"(?i)электро|энерги|мереж|power|batter|electri|energy|\bgrid\b|аккумул",body)
+            and re.search(r"(?i)storage|batter|аккумул|хранени|накопит|lithium|\blfp\b",body)):
+            return "wrong_storage_domain"
     # Purpose-built parsers check these against the language-independent
     # module or standard. A random result on the same host is not exempt.
     if ((_MCP.search(q) and url.startswith(_MCP_ROOT)) or any(u==url for u,_,_ in _routes(q)) or
@@ -593,6 +601,9 @@ def _domains(rows):
 
 def missing_aspects(query,rows):
     """Terms not matched in the read excerpts. Does not imply real-world absence."""
+    if prices.gpu(query) and rows and all(prices.relevant(r["excerpt"]) for r in rows):
+        # The LLM workload is an application, not an item on a GPU invoice.
+        return [t for t in _aspects(query) if t.upper()!="LLM" and not any(_aspect_match(t,row) for row in rows)]
     return [term for term in _aspects(query) if not any(_aspect_match(term,row) for row in rows)]
 
 def _missing_focus(query,rows):
@@ -663,6 +674,8 @@ def _raw_count(provider,text,items):
     if not text:return 0
     if provider=="crossref":return len(json.loads(text)["message"]["items"])
     if provider=="tavily":return len(json.loads(text).get("results",[]))
+    if provider=="exa":return len(brave125.exa_results(text))
+    if provider=="serper":return len(brave125.serper_results(text))
     if provider=="brave":return len(brave125.results(text))
     if provider in ("bing","duckduckgo","mwmbl","mcp_catalog"):return len(items)
     if provider in ("wikipedia","openalex"):
@@ -733,6 +746,7 @@ def _tier(url,kind,title):
                 and unquote(p.path)=="/wiki/"+title.replace(" ","_")):return "tier_1_wiki"
         return ""
     if kind=="page":
+        if url in prices.CATALOGS:return "tier_1_official"
         if url in _INDUSTRY_PAGES:return "tier_2_web"
         if url in _FIXED_DOCS:return "tier_1_official"
         if _article(url)==url:
@@ -863,7 +877,14 @@ def _read_article(q,row,fetch=None):
     keys=_terms(q)
     candidates=[s for s in doc.body if _terms(s)&keys]
     excerpt=_excerpt(" ".join(candidates[:45]),keys)
-    if len(_terms(excerpt)&keys)<min(2,len(keys)):return []
+    if len(_terms(excerpt)&keys)<min(2,len(keys)):
+        # Recover text from the page itself, never mark a search snippet as read.
+        extra=prices.Visible()
+        extra.feed(raw)
+        rows=[s for s in extra.rows+extra.meta if 35<=len(s)<=800 and _safe_content(s)
+              and len(_terms(s)&keys)>=min(2,len(keys))]
+        excerpt=" ".join(rows[:3])[:1200]
+        if len(_terms(excerpt)&keys)<min(2,len(keys)):return []
     return [(title,url,excerpt)]
 
 # Publisher hints are static routes, never text or citations. Successful pages
@@ -1284,7 +1305,7 @@ _PAGES.update({
 })
 _OPENALEX1223="https://api.openalex.org/works?"
 _TAVILY="https://api.tavily.com/search"
-_SEARCH_APIS={"tavily":_TAVILY,"brave":brave125.URL}
+_SEARCH_APIS={"tavily":_TAVILY,"brave":brave125.URL,"exa":brave125.EXA_URL,"serper":brave125.SERPER_URL}
 _PUBLIC_SLOTS={"bing","duckduckgo","mwmbl","wikipedia","crossref","openalex","openalex_record","crossref_record"}
 _CROSS="https://api.crossref.org/works?"
 _CROSS_RECORD=re.compile(r"https://api\.crossref\.org/works/(10\.\d{4,9}/[a-zA-Z0-9][a-zA-Z0-9._()-]{0,135}(?:/[a-zA-Z0-9][a-zA-Z0-9._()-]{0,63})?)")
@@ -1303,6 +1324,13 @@ def _tavily_rows(text):
     data=json.loads(text)
     return [_SearchHit(item["url"],(str(item.get("title",""))+" "+str(item.get("content",""))[:180])[:300]) for item in data.get("results",[])[:6]
             if isinstance(item,dict) and isinstance(item.get("url"),str)]
+
+def _serper_rows(text):
+    return [_SearchHit(r["url"],r["title"]) for r in brave125.serper_results(text)[:6]]
+
+def _exa_rows(text):
+    return [_SearchHit(r["url"],str(r.get("title",""))[:300]) for r in brave125.exa_results(text)[:6]]
+
 
 def _brave_rows(text):
     # A search result is only a candidate, not a document source or a quotation.
@@ -1551,12 +1579,13 @@ def _get1224(url,cancel,deadline,hops=0):
         headers={"User-Agent":"AstraOS/1.1 (research; +https://github.com/Nikolay123d/astra-os)","Accept-Language":"en,ru;q=0.8"}
         if post:
             from services125 import search_key
-            slot="brave" if url==brave125.URL else "tavily"
+            slot=next(k for k,v in _SEARCH_APIS.items() if v==url)
             key=search_key(url.profile,slot) if url.keyed is not False else ""
-            if not key and (url.keyed or slot=="brave"):return None,"","disabled"
+            if not key and (url.keyed or slot!="tavily"):return None,"","disabled"
             if key and key in url.topic:return None,"","blocked"
-            if slot=="brave":
-                auth,body=brave125.request(key,url.topic)
+            if slot in brave125.PROVIDERS:
+                build={"serper":brave125.serper_request,"exa":brave125.exa_request,"brave":brave125.request}[slot]
+                auth,body=build(key,url.topic)
                 headers.update(auth)
             else:
                 if key:headers["Authorization"]="Bearer "+key
@@ -1795,7 +1824,7 @@ def _batch1222(tasks,cancel,budget,subject=""):
                         else:accepted.append(item)
                     items=accepted
                     if not items:reason="empty"
-                if provider in ("bing","duckduckgo","mwmbl","tavily","brave") and not items:
+                if provider in ("bing","duckduckgo","mwmbl",*_SEARCH_APIS) and not items:
                     error="No result links parsed"
                 if provider in ("wikipedia","openalex") and not items:
                     response=json.loads(text)
@@ -1847,6 +1876,9 @@ def _batch1222(tasks,cancel,budget,subject=""):
 def _page_task1222(url,subject,level,section="",pattern=""):
     def parse(text):
         read=lambda _:text
+        if prices.gpu(subject):
+            final=getattr(_HTTP_TRACE,"final_page",None) or url
+            return [item for item in prices.read(text,final,_safe_content) if not privacy_rule(item["title"]+" "+item["excerpt"])]
         if pattern:
             items=_seed_text1222(url,pattern,text)
         elif level==3:
@@ -1892,7 +1924,9 @@ def cascade1222(query,cancel,*,home=None,minimum=3):
     if not _public(q) or not _terms(q):return [],attempts
     document=isinstance(query,_DocumentQuery)
     if document:q=_DocumentQuery(q,q)
-    primary=_nucleus(q) if document else q
+    tariffs=prices.gpu(query)
+    if tariffs:q=_DocumentQuery(str(query),str(query))
+    primary="cloud GPU rental pricing per hour H100 A100" if tariffs else _nucleus(q) if document else q
     if document and hasattr(query,"focus"):
         primary=str(query)
         q=_DocumentQuery(query.focus,query.focus)
@@ -1926,7 +1960,7 @@ def cascade1222(query,cancel,*,home=None,minimum=3):
         if not pages:
             attempts[-1].update(reason="no_safe_results",error="No safe topic-matched page after URL selection")
             return
-        merge(stage([_page_task1222(u,topic,level) for u in pages],3.7))
+        merge(stage([_page_task1222(u,q if tariffs else topic,level) for u in pages],4.8 if tariffs else 3.7))
     routes=_routes(q)
     # A configured API should not have to wait behind three brittle HTML
     # engines. Try it once per query. Never pass the key to another provider.
@@ -1939,10 +1973,15 @@ def cascade1222(query,cancel,*,home=None,minimum=3):
             configured=list(dict.fromkeys(slot for slot in search_slots(profile) if slot in _SEARCH_APIS))
             if not configured and search_key(profile):configured=["tavily"]
         except (OSError,ValueError,TypeError,AttributeError):pass
+    if tariffs:
+        # Official catalogs are reread for every price comparison. No stored rates.
+        catalog=[_page_task1222(_DiscoveryPage(u),q,1) for u in prices.CATALOGS if not _public_path(u)]
+        merge(stage(catalog,7.5))
+        records[:]=source_records(_diversify(records),limit=12)
     for slot in configured:
         if cancel.is_set():return [],attempts
         if enough():break
-        parser=_brave_rows if slot=="brave" else _tavily_rows
+        parser={"serper":_serper_rows,"exa":_exa_rows,"brave":_brave_rows,"tavily":_tavily_rows}[slot]
         lookup_engine(slot,1,_SEARCH_APIS[slot],primary,parser,8.0,keyed=True)
     for level,origin in enumerate(_SEARCH1222,1):
         if enough():break
@@ -1961,6 +2000,8 @@ def cascade1222(query,cancel,*,home=None,minimum=3):
     if allow_api and not configured and not enough() and len(q)<=350 and (SEARCH_PROFILE.get() is not None or not (seeds or routes or _MCP.search(q))):
         lookup_engine("tavily",2,_TAVILY,primary,_tavily_rows,5.0)
     if cancel.is_set():return [],attempts
+    if tariffs:
+        return source_records(_diversify(records),limit=12),attempts
     if not enough() or routes or seeds or _MCP.search(q) or (document and _missing_focus(query,records)):
         if _MCP.search(q):
             routes=stage([("mcp_catalog",3,_CATALOG,lambda raw:_mcp_routes(q,lambda _:raw))],2.2)+routes
@@ -2086,6 +2127,7 @@ def _collect_document(query,cancel,*,home=None,minimum=3,rephrase=None):
     options={"minimum":target} if target>3 else {}
     refs,events=cascade1222(subject,cancel,home=home,**options)
     if cancel.is_set():return [],events
+    if prices.gpu(subject):return refs,events
     if any(row.get("cache_hit") for row in refs):return refs,events
     more=[]
     subject.translated=None

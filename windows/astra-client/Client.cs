@@ -12,6 +12,30 @@ using System.Speech.Recognition;
 using System.Runtime.InteropServices;
 using Microsoft.Web.WebView2.Core;
 
+[assembly:System.Reflection.AssemblyVersion("1.1.1.0")]
+[assembly:System.Reflection.AssemblyFileVersion("1.1.1.127")]
+[assembly:System.Reflection.AssemblyInformationalVersion("1.1.1-rc12.7")]
+[assembly:System.Reflection.AssemblyProduct("Astra OS")]
+[assembly:System.Reflection.AssemblyTitle("Astra OS")]
+
+// The desktop presentation is independent of audio capture and permissions.
+// The existing scheduler can still dock the character for active jobs.
+internal sealed partial class HoloForm {
+    internal void Stance127(string stance,bool changed){
+        Walk=stance=="hunt";
+        Mode(Walk?"patrol":stance);
+        if(changed){
+            goal=Point.Empty;
+            if(Walk)rest=0;
+            else if(stance=="patrol"&&Visible)ReturnHome(Screen.FromControl(this).WorkingArea);
+            else if(jobId==0)Moving(false);
+        }
+        if(ready&&Visible&&!view.IsDisposed)try{
+            view.CoreWebView2.PostWebMessageAsString("stance "+stance);
+        }catch(InvalidOperationException){}
+    }
+}
+
 internal sealed partial class ChatWindow {
     internal static readonly string Root=AppDomain.CurrentDomain.BaseDirectory;
     internal static readonly string Profile=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AstraOS","Profile");
@@ -61,6 +85,14 @@ internal sealed partial class ChatWindow {
         core.Settings.IsGeneralAutofillEnabled=false;
     }
     void StartService(){
+        // A microphone permission dialog must never open underneath a folded chat.
+        guide.Patrol=delegate{
+            if(!entered)return;
+            if(!microphone118 && WindowState==FormWindowState.Minimized){
+                WindowState=FormWindowState.Normal;Show();Activate();
+            }
+            Notify("desk-patrol-click","1");
+        };
         var info=new ProcessStartInfo(Path.Combine(Root,"runtime","python.exe"),"-B -X utf8 client.py"){
             WorkingDirectory=Root,UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,
             RedirectStandardOutput=true,RedirectStandardError=true};
@@ -103,11 +135,13 @@ internal sealed partial class ChatWindow {
             service.Dispose();
         };
     }
+    string stance127="off";
     void SyncSprite(){
         bool visible=WindowState==FormWindowState.Minimized && entered;
         if(!visible){guide.Hide();return;}
-        if(!guide.Visible)guide.ReturnHome(Screen.FromControl(this).WorkingArea);
-        guide.Walk=true;
+        bool first=!guide.Visible;
+        if(first)guide.ReturnHome(Screen.FromControl(this).WorkingArea);
+        guide.Stance127(stance127,first);
     }
     readonly System.Web.Script.Serialization.JavaScriptSerializer wire=new System.Web.Script.Serialization.JavaScriptSerializer{MaxJsonLength=24000000};
     void Speak(string line){
@@ -243,7 +277,14 @@ internal sealed partial class ChatWindow {
             return true;
         }
         if(cmd=="ui-ready")return false;
-        if(cmd=="desk-work"||cmd=="desk-badge"||cmd=="desk-state"||cmd=="desk-mode"||cmd=="desk-size"){
+        if(cmd=="desk-mode"){
+            if(value!="off"&&value!="talk"&&value!="patrol"&&value!="hunt")return true;
+            bool changed=stance127!=value;
+            stance127=value;
+            if(guide!=null)guide.Stance127(value,changed);
+            return true;
+        }
+        if(cmd=="desk-work"||cmd=="desk-badge"||cmd=="desk-state"||cmd=="desk-size"){
             DeskCommand(cmd,value);return true;
         }
         if(!entered)return true;

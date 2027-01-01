@@ -1,4 +1,4 @@
-"""Recover pinned binary dependencies for pack1226.py without launching the installer."""
+"""Recover pinned binary dependencies for pack1227.py without launching the installer."""
 import argparse
 import hashlib
 import re
@@ -8,11 +8,11 @@ import zipfile
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
-VERSION = "1.1.1-rc12.6"
+VERSION = "1.1.1-rc12.7"
 PRIOR = "1.1.1-rc12.3"
 PRIOR_SHA = "F8EADB51B70F4C6F11E762CF5856FC08364C84AC309CBF5BFD09592A98B7E822"
-OUT = BASE/"out/win1226"
-REPORT = BASE/"out/win1226/stream-check.json"
+OUT = BASE/"out/win1227"
+REPORT = BASE/"out/win1227/stream-check.json"
 VAD = {
     "silero_vad.onnx": ("F6F4407B41E05E277E7F5CFD9B9AE957B1DFE763C6076A934734C0B448E09B31", 2204103),
     "licenses/silero-vad-license.txt": ("2E63E9A38B6E8FC0C7BC37CE174CACA1862870856C6DAF5697CFB785E925520B", 1075),
@@ -36,7 +36,7 @@ def digest(stream):
 
 
 def layout(stream):
-    # pack1226.installer appends an ordinary, commentless ZIP and the fixed bootstrap.
+    # pack1227.installer appends an ordinary, commentless ZIP and the fixed bootstrap.
     end = stream.seek(0, 2) - BOOT_SIZE
     require(end > END.size, "Truncated installer")
     stream.seek(end - END.size)
@@ -149,8 +149,8 @@ def pinned_header(exe, expected):
             require(expected.upper()==PRIOR_SHA,"Rebuild input must be the known RC12.3")
         else:
             require(set(("asr114.py","giga114.py","voice_setup116.py"))<=set(entries["core"]),"Missing ASR module")
-            for member in ("images117.py","documents117.py","works117.py","editorial120.py","review1222.py","chatsearch1223.py","videos119.py","web/clarify117.js"):
-                require(entries["core"].get(member,("",0))[1]>0,"Missing RC12.6 feature: "+member)
+            for member in ("pricing127.py","document_spec127.py","export_gate127.py","visual_generator.py","images117.py","documents117.py","works117.py","editorial120.py","review1222.py","chatsearch1223.py","videos119.py","web/clarify117.js"):
+                require(entries["core"].get(member,("",0))[1]>0,"Missing RC12.7 feature: "+member)
             require(all(entries["core"].get(n)==v for n,v in VAD.items()),"Silero VAD or license mismatch")
         require(set(files(z))==set(entries["core"]),"Core inventory mismatch")
     return core,entries,version,core_sha
@@ -185,11 +185,11 @@ def restore(installer,sha,chess,check_only,report=None):
                 "chess_sha256":CHESS.lower(),"checked":counts,
                 "executed":False,"installed":False}
         if check_only:
-            require(version==VERSION,"Expected RC12.6 for release audit")
+            require(version==VERSION,"Expected RC12.7 for release audit")
             report = report or REPORT
         else:
             require(version==PRIOR,"Only the pinned RC12.3 donor is allowed")
-            require(not (BASE/"out/win1226/release").exists(),"Start with a clean source tree")
+            require(not (BASE/"out/win1227/release").exists(),"Start with a clean source tree")
             with (BASE/"out/win113/music.wav").open("rb") as wav:
                 require(digest(wav)==MUSIC,"Music source differs")
             for src,dest,pos,count,expected in (
@@ -204,14 +204,14 @@ def restore(installer,sha,chess,check_only,report=None):
             OUT.mkdir(parents=True,exist_ok=True)
             with (OUT/"base.json").open("x",encoding="utf8") as f:
                 json.dump({"installer":str(installer),"sha":sha.upper()},f)
-            print("Base recorded. Keep the installer available for pack1226.py.")
+            print("Base recorded. Keep the installer available for pack1227.py.")
         data=json.dumps(result,ensure_ascii=False,indent=2)
         print(data)
         if report:
             dest=report.absolute()
             require(dest==REPORT and
                     dest.resolve()==dest and (not dest.exists() or dest.stat().st_nlink==1),
-                    "Use out/win1226/stream-check.json for the audit")
+                    "Use out/win1227/stream-check.json for the audit")
             dest.parent.mkdir(parents=True,exist_ok=True)
             with dest.open("x", encoding="utf8") as log:
                 log.write(data+"\n")
@@ -222,8 +222,8 @@ if __name__=="__main__":
     parser.add_argument("--installer",type=Path,required=True)
     parser.add_argument("--sha256",required=True)
     parser.add_argument("--chess",type=Path,required=True)
-    parser.add_argument("--check-only",action="store_true",help="Only audit RC12.6 without extracting files")
-    parser.add_argument("--report",type=Path,help="Audit report out/win1226/stream-check.json (no overwrite)")
+    parser.add_argument("--check-only",action="store_true",help="Only audit RC12.7 without extracting files")
+    parser.add_argument("--report",type=Path,help="Audit report out/win1227/stream-check.json (no overwrite)")
     args=parser.parse_args()
     try:
         restore(args.installer,args.sha256,args.chess,args.check_only,args.report)

@@ -10,6 +10,8 @@ https://kb.stability.ai/knowledge-base/where-can-i-find-my-api-key
 https://platform.stability.ai/docs/api-reference/
 https://aihorde.net/register
 https://aihorde.net/api/
+https://gen.pollinations.ai/docs/tag/image
+https://gen.pollinations.ai/docs/tag/account
 """
 import base64
 import http.client
@@ -37,6 +39,9 @@ PROVIDERS={
     "stability_image":dict(name="Stability AI",model="Stable Image Core",
         url="https://platform.stability.ai/account/keys",account=False,
         quota="25 стартовых кредитов для нового аккаунта. Ежедневного пополнения нет."),
+    "pollinations_image":dict(name="Pollinations · FLUX",model="black-forest-labs/flux.1-schnell",
+        url="https://enter.pollinations.ai/keys",account=False,
+        quota="Кредиты заданий Quests, без гарантии пополнения. Создай ключ sk_ только для Quest credits и FLUX.1 Schnell, разреши account:usage. Не давай account:keys. При наличии платного остатка Астра пропустит генерацию."),
     "horde_image":dict(name="AI Horde",model="stable_diffusion",
         url="https://aihorde.net/register",account=False,
         quota="Вставь личный API-ключ после регистрации, без имени пользователя. Бесплатная очередь без гарантии срока. Описание получит доброволец. Не включай личные данные."),
@@ -51,6 +56,7 @@ _CF="api.cloudflare.com"
 _CF_VERIFY="/client/v4/user/tokens/verify"
 _CF_MODEL=PROVIDERS["cf_image"]["model"]
 _HF="huggingface.co"
+_POLLINATIONS="gen.pollinations.ai"
 _SCOPE="Make calls to Inference Providers"
 
 class CheckMessage(str):
@@ -117,6 +123,11 @@ def _credentials(slot,key,account,volunteer_consent=False):
         return
     if not isinstance(key,str) or not key.strip():
         raise _failure("missing","Вставь API-ключ в поле выбранного сервиса.")
+    if slot=="pollinations_image":
+        if not re.fullmatch(r"sk_[a-zA-Z0-9_-]{12,240}",key):
+            raise _failure("format","Для Pollinations вставь секретный ключ sk_ с доступом account:usage.")
+        return
+    if key.startswith(("sk_","pk_")):raise _failure("format","Проверь выбранного поставщика.")
     if key.startswith(("cfut_","cfat_")) and slot!="cf_image":
         raise _failure("format","Вставь токен Cloudflare только в поле Workers AI.")
     if slot=="cf_image":
@@ -383,7 +394,7 @@ def _request_once(host,path,key,cancel=None,body=None,content_type="application/
             ctx=_probe_tls(end) if probe or host==_CF else ssl.create_default_context()
             if cancelled() or time.monotonic()>=end:return
             phase="соединение"
-            budget=max(.1,end-time.monotonic()) if probe else min(8,timeout)
+            budget=max(.1,end-time.monotonic()) if probe else min(6,timeout)
             conn=http.client.HTTPSConnection(host,timeout=budget,context=ctx)
             if (probe or host==_CF) and getattr(conn,"_create_connection",None) is socket.create_connection:
                 conn._create_connection=lambda address,*_: _probe_socket(address,end,cancelled,stage,alternate)
@@ -472,8 +483,16 @@ def _request_once(host,path,key,cancel=None,body=None,content_type="application/
 
     if cancelled():raise ValueError(_STOP)
     threading.Thread(target=run,daemon=True,name="AstraImageTransport").start()
+    connect_end=min(end,time.monotonic()+6)
     while not done.wait(.1):
         if (cancelled() and not (submit and sent)) or time.monotonic()>=end:break
+        if not sent and not checking and time.monotonic()>=connect_end:
+            # Atomically disarm a stalled handshake before allowing fallback.
+            with ticket:
+                if not sent:
+                    aborted.set()
+                    failure="timeout"
+                    break
     with ticket:
         stopped=cancelled()
         aborted.set()
@@ -488,7 +507,11 @@ def _request_once(host,path,key,cancel=None,body=None,content_type="application/
         err=_network_error("timeout" if time.monotonic()>=end else failure,phase)
         err.before_send=not issued
         raise err
-    if not issued:raise TryNext("Соединение с сервисом не установлено. Запрос не отправлен.")
+    if not issued:
+        err=_failure("timeout" if failure=="timeout" or time.monotonic()>=end else "network",
+                     "Соединение с сервисом не установлено. Запрос не отправлен.")
+        err.before_send=True
+        raise err
     if not result:raise ValueError("Сервис не подтвердил проверку ключа." if checking else _UNKNOWN)
     if isinstance(result[0],ValueError):raise result[0]
     return result[0]
@@ -637,6 +660,23 @@ def _horde(key,prompt,cancel,anonymous=False,on_queue=None):
             except Exception:pass
 
 
+def _quest_balance(key,cancel=None):
+    """Check again immediately before POST. Never assume a total is free credit."""
+    try:
+        data=json.loads(_request(_POLLINATIONS,"/account/balance",key,cancel,timeout=4))
+        account=data.get("accountBalance") or {}
+        visible,available,paid=data["balance"],account["tier"],account["paid"]
+        if not all(type(v) in (float,int) and math.isfinite(v) and v>=0 for v in (visible,available,paid)):
+            raise ValueError()
+    except TryNext:raise
+    except (ValueError,TypeError,AttributeError,KeyError,OverflowError,OSError):
+        raise _failure("network","Не удалось отделить бесплатные кредиты. Проверь право account:usage.") from None
+    if paid:
+        raise _failure("disabled","На счёте есть платный остаток. Генерация отключена.")
+    if not min(visible,available):
+        raise _failure("quota_exhausted","Бесплатных кредитов Quest нет.")
+
+
 def check(slot,key,account="",*,volunteer_consent=False):
     """Check identity/catalog/balance without starting a generation."""
     try:
@@ -652,6 +692,9 @@ def check(slot,key,account="",*,volunteer_consent=False):
             _horde_user(key)
             return True,CheckMessage("HTTP 200 · Личный ключ AI Horde подтверждён. Генерация не запускалась.","identity_ok",200)
         if slot=="cf_image":return _cf_check(key,account)
+        if slot=="pollinations_image":
+            _quest_balance(key)
+            return True,CheckMessage("HTTP 200 · Кредиты Quest доступны. Запуск модели не проверялся.","balance_ok",200)
         elif slot=="hf_image":
             return True,_hf_user(key)
         else:
@@ -704,6 +747,16 @@ def generate(slot,key,prompt,cancel,account="",*,volunteer_consent=False,on_queu
     if cancel is not None and cancel.is_set():raise ValueError(_STOP)
     if slot in ("horde_image",_ANON_SLOT):
         data=_horde(key,prompt,cancel,slot==_ANON_SLOT,on_queue)
+    elif slot=="pollinations_image":
+        _quest_balance(key,cancel)
+        body=json.dumps(dict(model=PROVIDERS[slot]["model"],prompt=prompt,n=1,
+                             size="1024x1024",response_format="b64_json"),ensure_ascii=False).encode("utf-8")
+        raw=_request(_POLLINATIONS,"/v1/images/generations",key,cancel,body)
+        try:
+            entries=json.loads(raw)["data"]
+            if not isinstance(entries,list) or len(entries)!=1:raise ValueError()
+            data=base64.b64decode(entries[0]["b64_json"],validate=True)
+        except (ValueError,KeyError,TypeError,IndexError):raise ValueError(_INVALID) from None
     elif slot=="stability_image":
         payload,mime=_multipart(prompt)
         data=_request("api.stability.ai","/v2beta/stable-image/generate/core",key,cancel,payload,mime,"image/*")

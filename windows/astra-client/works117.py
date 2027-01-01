@@ -292,6 +292,8 @@ def _factual(text):
 # quantity and unit (including intervals), not just an isolated digit.
 def measures(value):
     value=re.sub(r"(?<=\d)\s+(?=[%‰])","",value.casefold())
+    value=re.sub(r"(?<=\d)\s*гб\b"," gb",value)
+    value=re.sub(r"\$\s*(\d+(?:[.,]\d+)?)",r"\1 usd",value)
     # Use the same numeric and unit comparison as the table reviewer.
     power={n+unit for n,unit in ed._measurements(value) if unit in ("kw","mw","gw","kwh")}
     pattern=r"(?<![\w.,])\d+(?:[.,]\d+)?(?:\s*[-–—]\s*\d+(?:[.,]\d+)?)?\s*(?:[%‰]|(?:мс|ms|мсек|миллисекунд\w*|процент\w*|гигабайт\w*|мб|гб|gb|mb|usd|евро|доллар\w*)\b)"
@@ -513,6 +515,8 @@ def _compose(client,mode,text,title,lang,refs,section,draft,minimum,plan=None,pr
         if draft["completed"]+1==len(draft["chapters"]):
             ending=_phrase(lang,"Выводы","Висновки","Conclusions")
             data["окончание"]=f"Последние строки — отдельный подзаголовок ### {ending}, перевод строки и полный абзац итогов. Не добавляй других подзаголовков."
+    if refs and lookup.prices.gpu(title):
+        data["сопоставимые_тарифы"]=lookup.prices.guide(refs)
     if draft and draft.get("expansion"):
         data["доработка"]=draft["expansion"]
     if refs:data["сверка"]="У каждого раздела укажи [номер] действительно использованной выдержки. Не ссылайся на материалы, которые не подтверждают утверждение. Не додумывай обязательные требования стандартов."
@@ -810,7 +814,7 @@ def _restore_manifest(manifest,history):
 
 def _source_minimum(text):
     hits=re.findall(r"(?i)\b(?:минимум|не менее|как минимум|хотя бы|мінімум|щонайменше|не менше|at least|minimum(?: of)?)\s+"
-                    r"([1-9]\d?)\s+(?:(?:разн\w*|різн\w*|различн\w*|different|distinct|unique|independent)\s+)?"
+                    r"([1-9]\d?)\s+(?:(?:проверенн\w*|релевантн\w*|перевірен\w*|verified|relevant)\s+)?(?:(?:разн\w*|різн\w*|различн\w*|different|distinct|unique|independent)\s+)?"
                     r"(?:источник\w*|джерел\w*|sources?)\b",text)
     domains=re.findall(r"(?i)\b([1-9])(?:\s*[-–—]\s*\d+)?\s+(?:(?:разн\w*|different|distinct)\s+)?(?:домен\w*|domains?)\b",text)
     return max(map(int,hits+domains),default=1)
@@ -824,7 +828,8 @@ _ROW_MIN=re.compile(r"(?i)\(\s*(?:минимум|мінімум|не менее|
 def _matches_columns(body,spec):
     if spec.count("|")<2 or ":" not in spec:return True
     def cells(s):return [" ".join(_ROW_MIN.sub("",x).strip(" *.").lower().split()) for x in s.strip(" .|").split("|")]
-    header=re.split(r"(?<=[.!?])\s+",spec.split(":",1)[1],maxsplit=1)[0].strip()
+    before,rest=spec.split("|",1)
+    header=re.split(r"(?<=[.!?])\s+",before.rsplit(":",1)[-1]+"|"+rest,maxsplit=1)[0].strip()
     expected=cells(header)
     required=max(map(int,_ROW_MIN.findall(spec)),default=1)
     lines=body.splitlines()
@@ -976,6 +981,11 @@ def _run_document(client,manifest,stage,save,mode,text,spec,title,lang,refs,fmt,
         phase=_chapter_request(lang,i,count,aim,low,high,plan["table"])
         if aim>=160:
             phase+=f" Распредели анализ по {max(3,round(aim/58))} содержательным абзацам, раскрывай причинные связи и практические следствия. Считай объём без заголовков и номеров ссылок."
+        if lookup.prices.gpu(title):
+            phase+=(" Сравни условия почасовой аренды по конкретным тарифам из материалов. Не придумывай цену 2027 года. "
+                    "Различай цену за GPU и узел из нескольких карт, on-demand и spot. Не приписывай RAM процессора графическому ускорителю."
+                    " Используй реальные названия продавцов из начала выдержек. Любая цена должна совпадать с ценой в указанном источнике. "
+                    "Для чисел указывай ссылки [1] в том же предложении или строке. Не давай неподтверждённые характеристики и прогнозы.")
         selected=run["allocation"][i-1]["sources"]
         if selected:phase+=" Материалы для первоочередной проверки: "+", ".join(selected)+"."
         outline=plan.get("chapter_inputs")
@@ -1070,6 +1080,7 @@ def _run_document(client,manifest,stage,save,mode,text,spec,title,lang,refs,fmt,
             repair=""
             if evidence_issue:repair=evidence_issue
             elif issue:=gate.noise(body,title,refs) or gate.check_table(body,required_rows,refs if required_rows else ()):repair=issue
+            elif refs and lookup.prices.gpu(title) and (issue:=lookup.prices.tariff_issue(body,refs)):repair=issue
             elif outline and "|" in outline[i-1] and plan["table"] and not _matches_columns(body,outline[i-1]):
                 repair="Нужна таблица с точными заголовками в порядке из задания и требуемым числом разных строк."
             elif i==count and re.search(r"(?i)чек[ -]?лист|checklist",text) and not re.search(r"(?im)чек[ -]?лист|checklist|^\s*(?:-|\d+[.)])\s",body):
@@ -1078,7 +1089,7 @@ def _run_document(client,manifest,stage,save,mode,text,spec,title,lang,refs,fmt,
                 repair=f"Объём был {length} слов. Требуется {low}–{high}."
                 if i==count and 0<low-length<=160 and high-length>=40 and not ed.integrity(body,refs,lang):
                     expansion=(heading,body,min(high-length,max(60,low-length+35)))
-            elif issue:=ed.invalid(body,text) or ed.integrity(body,refs,lang):repair=issue
+            elif issue:=ed.invalid(body,text) or ed.integrity(body,refs,lang) or ed.section_end_issue(plain):repair=issue
             elif not _usable(body,refs,min(10,high)):repair="Убери служебные фразы, ссылки URL и прямое копирование материалов. У каждого факта сохрани только номер источника."
             elif refs and not ed.bindings(body,refs,lang):repair="Добавь [номер] у подтверждённых утверждений."
             elif any(" ".join(plain.casefold().split())==" ".join(part["text"].casefold().split()) for part in state["parts"]):

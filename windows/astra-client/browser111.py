@@ -433,15 +433,14 @@ class Browser:
                 tid=self.create()
                 sid=self.attach(tid)
                 action,arg="navigate",url
-            if action in ("click","color"):return self.click(sid,action,arg)
+            if action in ("click","color","link"):return self.click(sid,action,arg)
             if action in ("playTitle","playYouTube","play"):
                 message=self.play121(sid,action,arg)
                 self.video=tid
                 return message
-            if action in ("navigate","search","searchNew","result","link","refresh","back","forward"):
+            if action in ("navigate","search","searchNew","result","refresh","back","forward"):
                 target=""
-                if action=="link":target=self.named_target(sid,action,arg)["link"]
-                elif action=="result":target=self.evaluate(sid,action,arg)["link"]
+                if action=="result":target=self.evaluate(sid,action,arg)["link"]
                 elif action=="navigate":target=arg
                 elif action.startswith("search"):target=search_url(arg)
                 before=self.rpc("Page.getFrameTree",sid)["frameTree"]["frame"]
@@ -467,8 +466,6 @@ class Browser:
                             raise Stop("Поисковик спрашивает о cookie. Выбери вариант вручную или назови кнопку.","NEEDS_CLARIFICATION")
                         continue
                     if info["ready"]:
-                        if action=="link" and (not info["active"] or not same_site(frame["url"],target)):
-                            raise Stop("Ссылка открыла другой сайт. Проверь страницу вручную.","PERMISSION_REQUIRED")
                         if destination and (not info["active"] or not same_site(frame["url"],destination)):
                             raise Stop("Сайт перенаправил на другую страницу. Проверь её вручную.","PERMISSION_REQUIRED")
                         return "Отправила запрос в поиск." if action.startswith("search") else "Проверила переход на страницу."

@@ -642,6 +642,7 @@ class Client:
         cancel=threading.Event()
         self.visual_jobs[key]=(sid,cancel)
         proxy=SimpleNamespace(home=self.home,cancel=cancel,stream=None,job124=_Job124(),
+                              mode=self.mode,s=self.s,order=self.order,local=self.local,
                               access_state118=self.access_state118)
         req=dict(i=request["i"],text=caption,online=True)
         def run():
