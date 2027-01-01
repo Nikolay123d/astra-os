@@ -1,6 +1,7 @@
 """Read-only public knowledge. Fixed HTTPS origins, no arbitrary link following."""
 import datetime as dt
 from contextvars import ContextVar
+_SEARCH_END=ContextVar("document_search_deadline",default=None)
 SEARCH_PROFILE=ContextVar("search_profile",default=None)
 import hashlib
 import http.client
@@ -458,6 +459,9 @@ def _discover_pages(links,subject,seen,limit=3,*,context=None):
         known=bool(_article(url))
         score=len(keys&_terms(re.sub(r"[-_/]+"," ",urlsplit(url).path)))
         title_score=len(keys&_terms(getattr(link,"hint","")))
+        if context and keys and not score and not title_score:
+            rejects["no_topic_match"]+=1
+            continue
         if not known:
             reason=_public_path(url)
             if reason:
@@ -674,7 +678,7 @@ def _filter_reason(provider):
     return "no_safe_relevant_passage"
 
 def _error_detail(status,reason):
-    if reason=="redirect_blocked":return "Redirect refused; only direct HTTPS reads are allowed"
+    if reason=="redirect_blocked":return "Redirect outside the public HTTPS page policy"
     if reason=="blocked" and status==202:return "HTTP 202: search challenge, no search response"
     if reason=="blocked" and status==200:return "HTTP 200: challenge page or unsupported content type"
     if reason=="blocked" and not status:return "Local transport policy rejected URL"
@@ -1297,7 +1301,7 @@ class _PublicPost(str):
 
 def _tavily_rows(text):
     data=json.loads(text)
-    return [_SearchHit(item["url"],str(item.get("title",""))[:300]) for item in data.get("results",[])[:6]
+    return [_SearchHit(item["url"],(str(item.get("title",""))+" "+str(item.get("content",""))[:180])[:300]) for item in data.get("results",[])[:6]
             if isinstance(item,dict) and isinstance(item.get("url"),str)]
 
 def _brave_rows(text):
@@ -1501,6 +1505,8 @@ def _http1222(url,cancel,deadline):
             except (OSError,http.client.HTTPException) as exc:
                 reason="blocked" if exc.args==("Non-public address refused",) else "network_error"
                 detail="Non-public address refused" if reason=="blocked" else "%s (%s)"%(type(exc).__name__,getattr(exc,"errno",None))
+        if reason=="dns_error" and host:
+            _BACKOFF1222[host]=time.monotonic()+20
         log=getattr(_HTTP_TRACE,"rows",None)
         if log is not None:
             log.append(dict(http_status=status,latency_ms=round(1000*(time.monotonic()-before)),
@@ -1510,7 +1516,19 @@ def _http1222(url,cancel,deadline):
         if cancel.wait(.15):return status,"","cancelled"
     return status,text,reason
 
-def _get1224(url,cancel,deadline):
+def _redirect_page(current,location):
+    """Only public article GETs may redirect. Never forward a provider key."""
+    if not location or not _article(current) or len(location)>1024 or any(ord(c)<32 for c in location):return None
+    try:
+        dest=urljoin(current,location.strip()).partition("#")[0]
+        if urlsplit(dest).scheme!="https" or not _url(dest):return None
+        dest=_DiscoveryPage(dest)
+        if not _article(dest) or _public_path(dest):return None
+        return dest
+    except ValueError:
+        return None
+
+def _get1224(url,cancel,deadline,hops=0):
     """Direct HTTPS only. Bind each private header to one complete, fixed POST URL."""
     if not _url(url):return None,"","blocked"
     p=urlsplit(url)
@@ -1552,7 +1570,7 @@ def _get1224(url,cancel,deadline):
             conn.request("GET",p.path+("?"+p.query if p.query else ""),headers=headers)
         with conn.getresponse() as res:
             status=res.status
-            if status==202 and host=="lite.duckduckgo.com":
+            if status==202 and not post:
                 _BACKOFF1222[host]=time.monotonic()+60
                 return status,"","blocked"
             limit,reset=brave125.limits(res) if post and slot=="brave" else ("",None)
@@ -1563,7 +1581,15 @@ def _get1224(url,cancel,deadline):
                 if not managed and (status in (429,503) or limit=="rate_limited"):
                     _BACKOFF1222[host]=time.monotonic()+min(86400,reset or 60)
             _HTTP_TRACE.limit=(limit,reset)
-            if status in (301,302,303,307,308):return status,"","redirect_blocked"
+            if status in (301,302,303,307,308):
+                target=None if post or status==303 or hops>=3 else _redirect_page(url,res.getheader("Location",""))
+                if not target:return status,"","redirect_limit" if hops>=3 else "redirect_blocked"
+                trace=getattr(_HTTP_TRACE,"rows",None)
+                if trace is not None:
+                    trace.append(dict(http_status=status,reason="redirect",target=str(target),error="",latency_ms=max(0,round(1000*(time.monotonic()-deadline+remaining)))))
+                _HTTP_TRACE.final_page=target
+                conn.close()
+                return _get1224(target,cancel,deadline,hops+1)
             if status!=200:
                 return status,"",("rate_limit" if status==429 else "blocked" if status in (401,403,407,451) else "http_error")
             if res.getheader("Content-Type","").split(";")[0].strip().lower() not in {
@@ -1727,6 +1753,12 @@ def _resource_result(manager,slot,event):
 
 def _batch1222(tasks,cancel,budget,subject=""):
     # ContextVar state belongs to this request, not the shared HTTP worker pool.
+    if (end:=_SEARCH_END.get()) is not None:
+        budget=min(budget,end-time.monotonic())
+        if budget<=0:
+            return [],[_ProviderEvent(provider=p,level=level,reason="deadline",latency_ms=0,timeout_ms=0,
+                            http_status=None,count=0,error="Search deadline reached",requests=[],rejected={},raw_count=0)
+                       for p,level,_,_ in tasks]
     manager=_search_manager()
     slots=[_resource_slot(provider,url) if manager is not None else None for provider,_,url,_ in tasks]
     allowed={s:manager.available("search",s) for s in dict.fromkeys(slots) if s}
@@ -1739,6 +1771,7 @@ def _batch1222(tasks,cancel,budget,subject=""):
         error=""
         raw_count=0
         attempts=[]
+        _HTTP_TRACE.final_page=None
         _HTTP_TRACE.rows=attempts
         _HTTP_TRACE.limit=("",None)
         _HTTP_TRACE.managed=bool(slot)
@@ -1748,6 +1781,9 @@ def _batch1222(tasks,cancel,budget,subject=""):
             else:status,text,reason=_http1222(url,cancel,deadline)
             if reason=="ok":
                 items=parse(text)
+                if _HTTP_TRACE.final_page:
+                    for item in items:
+                        if isinstance(item,dict) and item.get("url")==url:item["url"]=_HTTP_TRACE.final_page
                 raw_count=_raw_count(provider,text,items)
                 reason="ok" if items else "empty"
                 if len(items)<raw_count:rejects[_filter_reason(provider)]=raw_count-len(items)
@@ -1780,7 +1816,7 @@ def _batch1222(tasks,cancel,budget,subject=""):
             error=type(exc).__name__
         finally:
             limit=_HTTP_TRACE.limit
-            del _HTTP_TRACE.rows,_HTTP_TRACE.limit,_HTTP_TRACE.managed
+            del _HTTP_TRACE.rows,_HTTP_TRACE.limit,_HTTP_TRACE.managed,_HTTP_TRACE.final_page
         if not error and attempts:error=attempts[-1]["error"]
         event=_ProviderEvent(url,provider=provider,level=level,http_status=status,latency_ms=round((time.monotonic()-start)*1000),
                              timeout_ms=round(budget*1000),reason=reason,count=len(items),raw_count=raw_count,
@@ -1816,7 +1852,7 @@ def _page_task1222(url,subject,level,section="",pattern=""):
         elif level==3:
             items=_read_standard(url,subject,read)
         else:
-            items=_read_article(subject,{"url":url,"source_kind":"snippet"},read)
+            items=_read_article(subject,{"url":getattr(_HTTP_TRACE,"final_page",None) or url,"source_kind":"snippet"},read)
             items=[(item["title"],url,item["excerpt"]) for _,item in _ranked(subject,items,"page")]
         return [dict(title=t,url=u,excerpt=e,verified=True,source_kind="page",section=section) for t,u,e in items
                 if not privacy_rule(t+" "+e)]
@@ -1857,6 +1893,9 @@ def cascade1222(query,cancel,*,home=None,minimum=3):
     document=isinstance(query,_DocumentQuery)
     if document:q=_DocumentQuery(q,q)
     primary=_nucleus(q) if document else q
+    if document and hasattr(query,"focus"):
+        primary=str(query)
+        q=_DocumentQuery(query.focus,query.focus)
     minimum=max(3,min(9,minimum))
     records=[]
     seen=set()
@@ -2029,6 +2068,13 @@ def _read_aspects(subject,focus,refs,events,cancel):
     return result
 
 def document_evidence(query,cancel,*,home=None,minimum=3,rephrase=None):
+    token=_SEARCH_END.set(time.monotonic()+48)
+    try:
+        return _collect_document(query,cancel,home=home,minimum=minimum,rephrase=rephrase)
+    finally:
+        _SEARCH_END.reset(token)
+
+def _collect_document(query,cancel,*,home=None,minimum=3,rephrase=None):
     """Collect a document bibliography, counting domains separately from pages.
 
     The caller decides if network and optional model translation are allowed.
@@ -2043,7 +2089,20 @@ def document_evidence(query,cancel,*,home=None,minimum=3,rephrase=None):
     if any(row.get("cache_hit") for row in refs):return refs,events
     more=[]
     subject.translated=None
-    if rephrase and (len(refs)<target or len(_domains(refs))<min(target,4) or _missing_focus(subject,refs)):
+    variants=getattr(query,"variants",())
+    if variants and not _MCP.search(subject) and (len(refs)<target or len(_domains(refs))<min(target,4)):
+        from document_spec127 import safe_query
+        for variant in variants:
+            if time.monotonic()>=_SEARCH_END.get() or cancel.is_set():break
+            if variant==str(subject) or not safe_query(variant) or not _public(variant):continue
+            translated=document_query(variant)
+            # Refine discovery, but evaluate against the subject, without ranking suffixes.
+            translated.focus=re.sub(r"(?i) (?:technical specifications|case studies|исследования)$","",variant)
+            supplement,more_events=cascade1222(translated,cancel,home=None,minimum=target)
+            events.extend(more_events)
+            more.extend(supplement)
+            if len(_domains(refs+more))>=min(target,4) and len(refs+more)>=target:break
+    if rephrase and not more and time.monotonic()<_SEARCH_END.get()-8 and (len(refs)<target or len(_domains(refs))<min(target,4) or _missing_focus(subject,refs)):
         more,retries=retry_public123(subject,events,cancel,None,rephrase)
         events=events+retries
         if cancel.is_set():return [],events
@@ -2088,6 +2147,8 @@ def retry_public123(q,events,cancel,home,rephrase):
         if cancel.is_set():return [],[]
         # Resolve translated keywords using our own fixed providers only.
         if document:
+            from document_spec127 import safe_query
+            if not safe_query(phrase):return [],[]
             anchors=set(_anchors(phrase))
             if len(_anchors(focus))>=2 and len(anchors)<2:return [],[]
             if q.identifiers and anchors<=set(_anchors(" ".join(q.identifiers))):return [],[]

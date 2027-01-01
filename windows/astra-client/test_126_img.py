@@ -290,7 +290,13 @@ class Probes(unittest.TestCase):
             buf=io.BytesIO();Image.new("RGB",(4,4),"blue").save(buf,"PNG");gen.return_value=buf.getvalue()
             _,result=services.create(self.client,request,"moon")
             self.assertIn("generated125",result)
-            gen.assert_called_once_with(ANON,"","moon",self.client.cancel,volunteer_consent=True)
+            token=gen.call_args.args[3]
+            gen.assert_called_once_with(ANON,"","moon",token,volunteer_consent=True)
+            self.assertIs(token.parent,self.client.cancel)
+            self.assertFalse(token.is_set())
+            self.client.cancel.set()
+            self.assertTrue(token.is_set())
+            self.client.cancel.clear()
             services.manage(self.home,dict(action="remove",slot=ANON),True)
             services.create(self.client,request,"moon");self.assertEqual(gen.call_count,1)
 

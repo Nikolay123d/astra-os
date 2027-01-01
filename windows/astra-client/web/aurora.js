@@ -503,6 +503,56 @@ window.Aurora113=(()=>{
    }
    return {el,update,end};
  }
+ function documentDiagnostics127(el,m,t){
+   const d=m.sourceManifest?.diagnostics;
+   if(d){
+     const root=node("details","");
+     root.className="searchDiagnostics1224";
+     const {topic_extraction:q,transport:rows,filtering:f,export_gate:g}=d;
+     root.append(node("summary",t("Проверка документа","Перевірка документа","Document checks")+" · "+g.verdict));
+     function group(id,title,lines){
+       const box=node("details","");box.dataset.check=id;
+       box.append(node("summary",title));
+       for(const line of lines.filter(Boolean))box.append(node("div",line));
+       root.append(box);
+     }
+     group("topic_extraction",t("Тема и запросы","Тема і запити","Topic and queries"),
+       [q.clean_topic,q.error,...(q.executed?.length?q.executed:q.search_queries)]);
+     group("transport",t("Ответы сайтов","Відповіді сайтів","Site responses"),rows.map(r=>
+       [r.provider,r.status&&"HTTP "+r.status,r.reason,r.latency_ms!=null&&r.latency_ms+" / "+(r.timeout_ms??"—")+" ms",
+        ...r.redirects].filter(Boolean).join(" · ")));
+     group("filtering",t("Отбор источников","Відбір джерел","Source selection"),
+       [t("Доменов","Доменів","Domains")+" · "+f.domains,
+        t("Процитировано","Процитовано","Cited")+" · "+f.cited_domains+" / "+f.minimum,
+        ...Object.entries(f.rejected).map(([reason,n])=>reason+" · "+n)]);
+     group("export_gate",t("Проверка файла","Перевірка файлу","File checks"),[
+       g.verdict+" · "+g.done+" / "+g.planned,t("Таблиц","Таблиць","Tables")+" · "+g.tables,
+       g.sanitized?t("Текст очищен","Текст очищено","Text sanitized"):g.export,
+       ...g.checks.map(c=>c.section_index+" · "+c.word_count+t(" слов"," слів"," words")+" · "+c.source_ids.join(", "))]);
+     el.append(root);
+   }
+   if(m.visual127){
+     const v=m.visual127;
+     const status=v.diagnostic_code==="CONDITIONAL_ONLY"?
+       t("Визуал пропущен по условию задания","Візуал пропущено за умовою завдання","Optional visual skipped"):
+       [t("Изображение","Зображення","Image"),v.provider,v.diagnostic_code,v.elapsed_ms+" ms"].join(" · ");
+     el.append(node("small",status));
+   }else if(m.visualJob127){
+     const note=node("small",t("Изображение создаётся отдельно…","Зображення створюється окремо…","Creating image separately…"));
+     el.append(note);
+     const poll=async()=>{
+       if(!note.isConnected)return;
+       try{
+         const r=await rpc("visual-status127",{key:m.visualJob127});
+         if(!note.isConnected)return;
+         if(r.pending){setTimeout(poll,750);return}
+         if(r.visual127){Object.assign(m,r);el.replaceChildren();format(el,m);return}
+       }catch(e){console.warn("visual-status127 unavailable")}
+       note.textContent=t("Статус изображения недоступен","Статус зображення недоступний","Image status unavailable");
+     };
+     setTimeout(poll,500);
+   }
+ }
  function format(el,m){
   if(m.role!=="assistant"){el.textContent=m.text;return}
   const lang=m.documentLanguage||m.language||"ru",t=language122(lang);
@@ -545,6 +595,7 @@ window.Aurora113=(()=>{
   if(file&&copy.trim())el.append(view);
   toolInfo120(el,m,t);
   searchDiagnostics1224(el,receipt?.providers,t);
+  documentDiagnostics127(el,m,t);
   const tools=node("div","");tools.className="tools113";
   const user=$("messages").lastElementChild?.textContent||"";
   if(m.file&&(file||(!modern&&!m.toolStatus?.export))){

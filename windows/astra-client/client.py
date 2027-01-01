@@ -108,6 +108,7 @@ class Client:
         self.pending={}
         self.cancel=threading.Event()
         self.job124=_Job124()
+        self.visual_jobs={}
         self.active=None
         self.results={}
         self.testing=set()
@@ -573,10 +574,15 @@ class Client:
             if self.cancel.is_set():return dict(error="Остановлено")
             if not result:result,extra=resourceflow.model_needed(works117.docs.language(text))
             if caption and extra.get("file") and not extra.get("partialDocument") and not self.cancel.is_set():
-                image_line,image_meta=services125.create(self,a,caption)
                 extra["resourceBase"]=result[1]
-                extra.update(image_meta)
-                result=(result[0],works117.delivery_note(result[1],image_line))
+                if (not previous.get("file") and services125.visual.kind(caption)=="raster"
+                        and services125.configured(self.home) and a.get("online")):
+                    extra.pop("visual127",None)
+                    extra["visualJob127"]=secrets.token_hex(12)
+                else:
+                    image_line,image_meta=services125.create(self,a,caption)
+                    extra.update(image_meta)
+                    result=(result[0],works117.delivery_note(result[1],image_line))
             if self.cancel.is_set():return dict(error="Остановлено")
             resourceflow.finish(manager,result,extra,self)
             if result:label,answer=("Память · локально" if result[0]=="memory" else "Astra Core" if result[0]=="core" else LABELS[result[0]] if result[0] else self.local.name+" · локально"),result[1]
@@ -602,12 +608,73 @@ class Client:
                     raise
                 self.memory.observe(text,answer,private,enabled=self.settings.get("remember",True),sid=sid,items=self.settings.get("preferences",[]))
                 if step and step[0]=="reminders" and answer.startswith("Напомню"):self.memory.event(step[0],answer)
+                if extra.get("visualJob127") and not extra.get("visual127") and caption:
+                    self._start_visual(extra["visualJob127"],sid,caption,a)
                 return dict(session=row)
         finally:
             self.s.resources125=None
             manager.end()
             self.job124.finish(a["i"])
             self.active=None
+    def _visual_message(self,key):
+        if not isinstance(key,str) or not re.fullmatch("[a-f0-9]{24}",key):return None
+        return next((m for row in self.settings["sessions"] for m in row["messages"]
+                     if m.get("visualJob127")==key),None)
+
+    def _visual_status(self,key):
+        with self.lock:
+            m=self._visual_message(key)
+            if not m:return dict(error="not_found")
+            if key in self.visual_jobs:return dict(pending=True)
+            if "visual127" not in m:
+                return dict(visual127=dict(status="error",provider="none",diagnostic_code="INTERRUPTED",
+                                            artifact_path=None,elapsed_ms=0))
+            return {k:m[k] for k in ("visual127","generated125","resourceManifest","resourceRequest",
+                                     "imageProvider","providerFallback","text") if k in m}
+
+    def _start_visual(self,key,sid,caption,request):
+        # The document is durably saved. An independent job cannot pause the next chat turn.
+        import services125
+        for owner,stop in self.visual_jobs.values():
+            if owner==sid:stop.set()
+        cancel=threading.Event()
+        self.visual_jobs[key]=(sid,cancel)
+        proxy=SimpleNamespace(home=self.home,cancel=cancel,stream=None,job124=_Job124(),
+                              access_state118=self.access_state118)
+        req=dict(i=request["i"],text=caption,online=True)
+        def run():
+            manager=resources.ResourceCascadeManager(self.home).begin()
+            proxy.job124.begin(req["i"])
+            started=time.monotonic()
+            try:
+                line,meta=services125.create(proxy,req,caption)
+                meta.pop("_private",None)
+                meta.pop("documentLanguage",None)
+                report=manager.report()
+            except Exception as exc:
+                line=""
+                report=None
+                meta=dict(visual127=dict(status="error",provider="none",artifact_path=None,
+                     diagnostic_code=services125.visual.code(exc),elapsed_ms=round((time.monotonic()-started)*1000)))
+            finally:
+                proxy.job124.finish(req["i"])
+                manager.end()
+            with self.lock:
+                self.visual_jobs.pop(key,None)
+                m=self._visual_message(key)
+                if m is None:return
+                if line:meta["text"]=works117.delivery_note(m["resourceBase"],line)
+                if report:
+                    prev=m.get("resourceManifest",{})
+                    meta["resourceManifest"]=dict(version=1,events=(prev.get("events",[])+report["events"])[-96:],
+                        order={**prev.get("order",{}),"images":report["order"].get("images",[])},
+                        summary="\n".join(filter(None,[prev.get("summary"),report["summary"]])))
+                m.update(meta)
+                try:self.save()
+                except OSError:
+                    m["visual127"]=dict(meta["visual127"],diagnostic_code="SESSION_WRITE_ERROR",status="error")
+        threading.Thread(target=run,name="astra-companion",daemon=True).start()
+
     def access_state118(self):
         stored=self.settings.get("access118")
         if not isinstance(stored,dict):stored={}
@@ -630,6 +697,8 @@ class Client:
             else:return fail
             previous=self.settings
             self.settings=dict(previous,access118=new)
+            if not new["internet"]:
+                for _,stop in self.visual_jobs.values():stop.set()
             try:self.save()
             except Exception:
                 # A failed grant never takes effect. A failed revocation still
@@ -656,6 +725,7 @@ class Client:
             wake=self.settings.get("wake") or {}
             if wake.get("consent",wake.get("auto")) is not True:
                 return dict(mode="off",error="Разреши доступ к микрофону.")
+        if op=="visual-status127":return self._visual_status(a.get("key"))
         if op=="resource125":
             try:return resourceflow.rpc(self,a,rights["internet"],REGISTRY,SLOTS)
             except Exception:return dict(ok=False,message="Не удалось проверить подключение. Проверь ключ и доступ к сети.")

@@ -77,7 +77,7 @@ _STATUS="/api/v2/generate/status/"
 _FIND="/api/v2/find_user"
 _HEARTBEAT="/api/v2/status/heartbeat"
 _ANON_SLOT="horde_anon_image"
-_QUEUE_LIMIT=300
+_QUEUE_LIMIT=18
 _QUEUE_MAX=1800
 _POLL=3
 
@@ -478,7 +478,7 @@ def _horde(key,prompt,cancel,anonymous=False,on_queue=None):
                  nsfw=False,censor_nsfw=True,replacement_filter=True,shared=anonymous,r2=False)
     # Public anonymous identifier documented by AI Horde. Send only to the
     # fixed submission endpoint, never persist or expose as a personal key.
-    raw=_request(_HORDE,_SUBMIT,"0000000000" if anonymous else key,cancel,json.dumps(payload,ensure_ascii=False).encode("utf8"))
+    raw=_request(_HORDE,_SUBMIT,"0000000000" if anonymous else key,cancel,json.dumps(payload,ensure_ascii=False).encode("utf8"),timeout=max(.1,min(10,end-time.monotonic())))
     try:
         job=json.loads(raw)["id"]
         if not re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",job):raise ValueError()
@@ -521,7 +521,9 @@ def _horde(key,prompt,cancel,anonymous=False,on_queue=None):
             if status.get("faulted"):
                 raise ValueError("AI Horde сообщил о сбое задания. Повтор отключён.")
             if status["done"]:break
-            end,interval=_queue_window(start,end,time.monotonic(),status.get("wait_time"))
+            # A long ETA is information, never permission to extend this request.
+            _,interval=_queue_window(start,end,time.monotonic(),status.get("wait_time"))
+            interval=min(interval,4)
             if on_queue:
                 # The payload is untrusted. Send only bounded integers to the UI.
                 values={k:v for k in ("queue_position","wait_time")

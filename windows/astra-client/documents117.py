@@ -324,9 +324,10 @@ def parse_request(text):
     quote=next((m for m in re.finditer(r'[«“"]([^»”"]+)[»”"]',topic)
                 if not re.fullmatch(r"(?i)(?:источники|джерела|ссылки|sources|источники и проверка|резюме|введение|выводы?|безопасность|что нужно проверить вручную|нет данных|требует проверки)",m[1].strip())),None)
     declared=_named_heading(single_request(text)) if action=="create" else ""
-    instructions=re.findall(r"(?im)^[ \t]*(?:[-*•][ \t]+)?(?:раздел|глава|розділ|chapter|section)\s+([1-9]\d?)\s*[.)—:–-]\s+([^\n]+)",text)
-    if len(instructions)>=2 and all(int(n)==i for i,(n,_) in enumerate(instructions,1)):
-        counts.update(chapters=len(instructions),chapter_inputs=[s.strip() for n,s in instructions])
+    from document_spec127 import sections
+    instructions=sections(text)
+    if len(instructions)>=2:
+        counts.update(chapters=len(instructions),chapter_inputs=instructions)
     if declared:
         topic=declared
     elif quote:
@@ -353,6 +354,9 @@ def parse_request(text):
     if action=="create" and not quote and not declared:
         focus=re.search(r'(?i)\b(?:что такое|що таке|как работает|тема\s*:)\s*([^?!;:\n]{2,130}?)(?=\s+(?:и чем|та чим|[2-9][.)])|[.?!;:]|$)',phrase)
         if focus:topic=focus[1].strip(" «»")
+    if action=="create" and instructions and not declared:
+        from document_spec127 import extract_document_spec
+        topic=extract_document_spec(text,{"topic":topic}).clean_topic
     return dict(action=action,topic=topic,format=kind,language=language(text),**counts)
 
 
@@ -539,13 +543,20 @@ def _without_duplicate_h1(text,title):
 
 def _lines(title,parts,language,planned):
     from editorial120 import same_heading
+    from export_gate127 import similar
     sources,chapter,draft,done=_TXT[language]
     yield "Title",title,None,False
     if planned>len(parts):
         yield "Note",f"{draft}  ·  {done} {len(parts)}/{planned}",None,False
     for i,part in enumerate(parts,1):
-        chapter_heading=part["title"] and not same_heading(part["title"],title)
-        if chapter_heading:
+        chapter_heading=part["title"] and not same_heading(part["title"],title) and not (i==1 and similar(part["title"],title))
+        if i==1 and not chapter_heading and planned>1:
+            heading={"ru":"Введение","uk":"Вступ","en":"Introduction"}[language]
+            if similar(heading,title):heading={"ru":"Обзор","uk":"Огляд","en":"Overview"}[language]
+            label="Раздел" if language=="ru" and part["title"].lower().startswith("раздел ") else chapter
+            yield "Heading1",f"{label} 1. {heading}",None,False
+            chapter_heading=True
+        elif chapter_heading:
             name=part["title"]
             if not re.match(r"(?i)^(?:глава|розділ|раздел|chapter)\s+\d+",name):
                 name=f"{chapter} {i}. {name}"
@@ -565,7 +576,7 @@ def _lines(title,parts,language,planned):
                 if m:
                     kind="Heading2" if chapter_heading or (m[1] and len(m[1])>2) else "Heading1"
                     line=m[2] or m[3]
-                    if line in (title,part["title"]):
+                    if line in (title,part["title"]) or (kind=="Heading1" and similar(line,title)):
                         continue
                 elif re.match(r"[-*]\s+",line):
                     line="• "+line[2:].strip()
@@ -631,7 +642,11 @@ def _export(home,title,parts,fmt,language,planned=0,filename="",*,clean=False):
     if fmt=="docx":
         data=_docx(lines,language)
     elif fmt=="md":
-        data=("\n\n".join(_markdown(lines))+"\n").encode("utf-8")
+        rendered="\n\n".join(_markdown(lines))+"\n"
+        if clean:
+            from export_gate127 import ExportGate
+            ExportGate.markdown(rendered,title)
+        data=rendered.encode("utf-8")
     else:
         # Preserve table rows as consecutive lines even in the plain text format.
         plain=[]
@@ -786,6 +801,9 @@ def add_chapter(home,draft_id,title,text,sources=()):
 def export_draft(home,draft_id,fmt=None,*,clean=False,filename=""):
     with _LOCK:
         state=_load(home,draft_id)
+    if "checks" in (state.get("run") or {}):
+        from export_gate127 import recover
+        _require(not recover(state),"Контрольная сумма раздела изменилась. Возобнови сборку документа.")
     title=state["title"]
     # Older builds shortened the H1 before writing the draft. Repair a re-export
     # only when the original explicit field reproduces that exact legacy prefix.

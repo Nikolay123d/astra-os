@@ -28,7 +28,7 @@ sources=C/"out/win110/src"
 music=C/"out/win113/music.wav"
 prior=C/"out/win1223/release"
 cs="AstraDesk.cs ChatWindow.cs DesktopShot.cs Programs.cs VisualActions.cs WindowControl.cs".split()
-py=("client.py resourceflow125.py resources125.py searchproviders125.py services125.py imageproviders125.py research113.py planner112.py local_engine.py skills_core.py voice.py browser111.py "
+py=("client.py resourceflow125.py resources125.py searchproviders125.py services125.py imageproviders125.py document_spec127.py export_gate127.py visual_generator.py research113.py planner112.py local_engine.py skills_core.py voice.py browser111.py "
     "weights.py preferences.py memory_store.py listener.py asr114.py giga114.py voice_setup116.py images117.py documents117.py works117.py videos119.py editorial120.py review1222.py chatsearch1223.py").split()
 common="astra_memory capabilities expert_api knowledge local_qwen provider_health quota_ledger research state_map".split()
 # No source, configuration, executable output, model prompts or web file is ever written through a link.

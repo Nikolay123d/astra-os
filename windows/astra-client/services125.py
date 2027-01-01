@@ -1,5 +1,6 @@
 """Per-profile, Windows-protected credentials and explicit image requests."""
-import base64, hashlib, http.client, io, json, os, re, secrets, threading
+import base64, hashlib, http.client, io, json, os, re, secrets, threading, time
+import visual_generator as visual
 from pathlib import Path
 import documents117 as docs
 import expert_api
@@ -155,10 +156,13 @@ def prompt(text):
     m=re.match(r"(?is)^(?:(?:сгенерируй|создай|згенеруй|створи|generate|create|сделай)\s+(?:мне |мені |an? )?"
                r"(?:изображение|картинку|фотографию|фото|иллюстрацию|арт|зображення|світлину|ілюстрацію|image|picture|photo|illustration)"
                r"|нарисуй|намалюй|draw)(?:\s+|[:,-]+\s*|$)(.*)$",line)
-    if not m:return None
+    if not m:
+        local=re.match(r"(?is)^(?:создай|построй|сделай|створи|create|generate)\s+((?:схему|диаграмму|карточку|діаграму|картку|diagram|card)\b.{2,2000})$",line)
+        return local[1] if local and not docs.requested_name(text) else None
     return re.sub(r"^(?:мне |мені |на тему |с описанием |с таким описанием |of )","",m[1],flags=re.I).strip(" \n:-")
 
-def _save(home,raw):
+def _save(home,raw,fmt="png"):
+    if fmt not in ("png","webp"):raise ValueError("Invalid image format")
     from PIL import Image
     if not isinstance(raw,bytes) or not 30<len(raw)<=16000000:raise ValueError()
     with Image.open(io.BytesIO(raw),formats=["PNG","JPEG","WEBP"]) as img:
@@ -167,11 +171,11 @@ def _save(home,raw):
         clean=img.convert("RGBA" if "A" in img.getbands() else "RGB")
         clean.info.clear()
     out=io.BytesIO()
-    clean.save(out,format="PNG")
+    clean.save(out,format=fmt.upper())
     content=out.getvalue()
     if len(content)>16000000:raise ValueError()
     sha=hashlib.sha256(content).hexdigest()
-    filename="Astra-"+secrets.token_hex(8)+".png"
+    filename="Astra-"+secrets.token_hex(8)+"."+fmt
     path=docs._dir(home)/filename
     with path.open("xb") as f:f.write(content)
     docs._regular(path,16000000)
@@ -195,12 +199,46 @@ def preview(home,req):
             return dict(jpg=base64.b64encode(out.getvalue()).decode("ascii"))
     except Exception:return dict(error="Изображение недоступно.")
 
+def configured(home):
+    import imageproviders125 as images
+    with _lock:return any(s in images.PROVIDERS for s in _read(home))
+
 def create(client,req,description):
+    start=time.monotonic()
+    style=visual.kind(description or "")
+    if style!="raster" and description:
+        from PIL import Image
+        task=re.sub(r"(?i)^(?:схему|диаграмму|карточку|діаграму|картку|diagram|card)\s*[:—-]?\s*","",description)
+        head,sep,body=task.partition(":")
+        lang=docs.language(req["text"])
+        topic=head if sep else {"ru":"Схема" if style=="diagram" else "Карточка","uk":"Схема" if style=="diagram" else "Картка","en":style.title()}[lang]
+        result=visual.generate(dict(topic=topic,prompt=body if sep else task,kind=style,formats=["png"],timeout_sec=4),client.home,cancel=client.cancel)
+        meta=dict(visual127=result,documentLanguage=lang,_private=True)
+        if result["artifact_path"]:
+            path=docs._dir(client.home)/result["artifact_path"]
+            with Image.open(path) as im:
+                meta.update(generated125=dict(name=path.name,sha256=hashlib.sha256(path.read_bytes()).hexdigest(),width=im.width,height=im.height),imageProvider="Pillow")
+            return {"ru":"Изображение создано на этом ПК.","uk":"Зображення створено локально.","en":"Image created locally."}[lang],meta
+        return {"ru":"Не удалось создать изображение.","uk":"Не вдалося створити зображення.","en":"Image creation failed."}[lang],meta
+    line,meta=_remote(client,req,description,start)
+    image=meta.get("generated125")
+    status=meta.pop("_diagnostic","OK" if image else "NO_KEY" if meta.get("resourceRequest",{}).get("reason")=="unconfigured" else "UNAVAILABLE")
+    meta["visual127"]=dict(status="ok" if image else "skipped" if status=="NO_KEY" else "error",
+           artifact_path=image["name"] if image else None,provider=meta.get("imageProvider") or meta.pop("_provider","none"),
+           diagnostic_code=status,elapsed_ms=round(1000*(time.monotonic()-start)))
+    return line,meta
+
+def _remote(client,req,description,start):
     import imageproviders125 as images
     from works117 import _phrase
     lang=docs.language(req["text"])
     tr=lambda *a:_phrase(lang,*a)
-    def failure(reason):return reason,dict(noSpeech=True,_private=True,documentLanguage=lang)
+    diagnostic=""
+    name="none"
+    def failure(reason):
+        extra=dict(noSpeech=True,_private=True,documentLanguage=lang,_provider=name)
+        if diagnostic:extra["_diagnostic"]=diagnostic
+        return reason,extra
     if not description or len(description)>2048:
         return failure(tr("Опиши одну картинку до 2048 знаков.","Опиши одне зображення до 2048 знаків.","Describe one image in up to 2,048 characters."))
     if not req.get("online") or not client.access_state118()["internet"]:
@@ -233,13 +271,19 @@ def create(client,req,description):
         status()
         try:
             queue={"on_queue":lambda data:status(queue=data)} if slot in ("horde_anon_image","horde_image") and client.stream else {}
-            if slot=="horde_anon_image":raw=images.generate(slot,"",description,client.cancel,volunteer_consent=True,**queue)
-            else:raw=images.generate(slot,creds["key"],description,client.cancel,creds["account"],**queue)
+            def request_image(token):
+                if slot=="horde_anon_image":return images.generate(slot,"",description,token,volunteer_consent=True,**queue)
+                return images.generate(slot,creds["key"],description,token,creds["account"],**queue)
+            remaining=start+25-time.monotonic()
+            if remaining<=0:raise TimeoutError("Image deadline")
+            raw=visual.bounded(request_image,client.cancel,remaining)
         except images.QueueExpired:
+            diagnostic="TIMEOUT"
             return failure(tr("AI Horde принял запрос. За отведённое время изображение не получено. Повторять не стала.",
                     "AI Horde прийняв запит. За відведений час зображення не отримано. Повтору не було.",
                     "AI Horde accepted the request. The wait expired without an image. No resubmission."))
         except (ValueError,OSError,TimeoutError,RuntimeError) as exc:
+            diagnostic=visual.code(exc)
             if client.cancel.is_set():break
             # A provider policy refusal must not be retried on another provider.
             if re.search(r"(?i)moderat|safety|content.policy|заблокир|безопас|ограничение содерж|политик|фильтр",str(exc)):
@@ -250,6 +294,7 @@ def create(client,req,description):
                         "Result uncertain. No automatic retry.")+" "+name)
             code=re.search(r"\b[45]\d\d\b",str(exc))
             http=getattr(exc,"http",int(code[0]) if code else 0)
+            if http:diagnostic=f"HTTP_{http}"
             cascade.record("images",slot,http,getattr(exc,"reason",""),getattr(exc,"retry_after",None))
             errors.append(name+(" HTTP "+str(http) if http else ""))
             continue

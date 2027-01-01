@@ -34,7 +34,9 @@ def audit(client,**fields):
     metric=getattr(getattr(client,"s",None),"metric",None)
     if metric:
         try:metric(**fields)
-        except (ValueError,OSError,TypeError):pass
+        except (ValueError,OSError,TypeError) as exc:
+            import logging
+            logging.getLogger(__name__).warning("Metric unavailable (%s)",type(exc).__name__)
 
 class Manifest:
     """The cache deduplicates reads within one turn only. No process-wide URL set."""
@@ -151,6 +153,46 @@ class Manifest:
             ref["sections"]=linked or [{"ru":"В карте источников","uk":"У мапі джерел","en":"In the source map"}[self.language]]
             ref["cited"]=bool(linked)
         entries=list(by_url.values())
+        if hasattr(self,"topic"):
+            from collections import Counter
+            from research113 import _domains
+            stats=Counter()
+            for item in self.providers:stats.update(item.get("rejected") or {})
+            used={r["source"] for r in self.links}
+            cited=[r for r in self.records if r.get("id") in used]
+            planned=(self.progress or {}).get("planned",1)
+            done=(self.progress or {}).get("done",0)
+            floor=max(3,getattr(self,"domain_target",0))
+            domains=len(_domains(self.records))
+            domain_count=len(_domains(cited))
+            complete=bool(meta.get("file")) and not meta.get("partialDocument") and (not self.progress or done==planned)
+            verdict=("PARTIAL" if meta.get("partialDocument") else
+                    "PASS" if complete and domain_count>=floor else "HOLD")
+            if verdict=="HOLD" and complete and self.records and domain_count<floor:
+                meta["insufficientEvidence"]=True
+            if getattr(self,"optional_visual",False):
+                meta.setdefault("visual127",dict(status="skipped",provider="none",diagnostic_code="CONDITIONAL_ONLY",elapsed_ms=0,artifact_path=None))
+            from urllib.parse import parse_qs,urlsplit
+            executed=[]
+            for row in self.providers:
+                fields=parse_qs(urlsplit(row.get("request_url","")).query)
+                query=row.get("public_query") or next((fields[k][0] for k in ("q","query","search","srsearch","gsrsearch") if fields.get(k)),"")
+                if query and query not in executed:executed.append(query)
+            self.diagnostics=dict(
+                topic_extraction=dict(clean_topic=self.topic.clean_topic,search_queries=self.topic.search_queries,
+                                      executed=executed,error=self.topic.error or ("INVALID_TOPIC_EXTRACTION" if self.reason=="INVALID_TOPIC_EXTRACTION" else "")),
+                transport=[dict(provider=p.get("provider"),status=p.get("http_status"),reason=p.get("reason"),
+                    timeout_ms=p.get("timeout_ms"),latency_ms=p.get("latency_ms"),
+                    redirects=[h["target"] for h in p.get("requests",[]) if h.get("target")]) for p in self.providers],
+                filtering=dict(rejected=dict(stats),domains=domains,cited_domains=domain_count,minimum=floor),
+                export_gate=dict(verdict=verdict,done=done,planned=planned,checks=getattr(self,"checks",[]),
+                                 allocation=getattr(self,"allocation",[]),sanitized=bool(meta.get("file")),
+                                 tables=getattr(self,"table_count",0),export=self.export))
+            audit(self.client,event="topic_extraction",manifest=self.id,query_count=len(executed),invalid=bool(self.topic.error))
+            audit(self.client,event="transport",manifest=self.id,providers=len(self.providers),
+                  redirects=sum(len(row["redirects"]) for row in self.diagnostics["transport"]))
+            audit(self.client,event="filtering",manifest=self.id,rejected=sum(stats.values()),domains=domains)
+            audit(self.client,event="export_gate",manifest=self.id,verdict=verdict,domains=domains,cited_domains=domain_count,done=done,planned=planned)
         if self.progress:meta["document"]=self.progress
         if self.mode=="search_unavailable_llm_fallback":
             meta.update(verification="unverified",no_external_sources=True,search_used=False)
@@ -163,6 +205,7 @@ class Manifest:
                    search=self.search,search_attempted=bool(self.providers),
                    mode=self.mode,reason=self.reason,search_used=bool(self.records),providers=self.providers,review=self.review,count=len(entries),no_sources=not self.records,
                    entries=entries,sections=self.links))
+        if hasattr(self,"diagnostics"):meta["sourceManifest"]["diagnostics"]=self.diagnostics
 
 def same_heading(candidate,title):
     """Match a full heading or the long title before a trailing subtitle."""
@@ -242,7 +285,8 @@ def clean_body(text,title=""):
     text=re.sub(r"(?<=\])(?:[ \t]*[,;][ \t]*)(?=\[\d{1,4}\])","",text)
     text=re.sub(r"(?i)\[(?:unverified|verified|требует проверки|не проверено|проверено)\]", "",text).strip()
     if title:text=strip_title(text,title)
-    return _trim_asides(text).strip()
+    from export_gate127 import clean
+    return clean(_trim_asides(text))
 
 def invalid(text,topic):
     if re.search(r"(?i)(?:\b(?:файл|документ)\s+(?:успешно\s+)?(?:готов|сохран[её]н|создан|скачан|загружен|прикрепл[её]н)|"
@@ -490,6 +534,9 @@ def final_issue(body,refs,language,plan,*,cited=True):
     import documents117 as docs
     if not body.strip():return "пустой текст"
     task=plan.get("task","")
+    from export_gate127 import noise,check_table,minimum_rows
+    if issue:=noise(body,task,refs):return issue
+    if plan.get("table") and (issue:=check_table(body,minimum_rows(task))):return issue
     if issue:=invalid(body,task):return issue
     if issue:=_scope_issue(body,refs,task,language):return issue
     if not cited:

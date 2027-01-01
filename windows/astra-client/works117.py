@@ -183,17 +183,21 @@ _TOOL_POLICY=re.compile(r"(?i)^(?:если|якщо|if)\b.{0,120}(?:провай
 _DELIVERY=re.compile(r"(?i)^(?:(?:формат\s+)?ответа?\s+в\s+чате|в\s+ответе\s+в\s+чате|у\s+відповіді\s+в\s+чаті|(?:response\s+)?in\s+(?:the\s+)?chat)\s*[:—]")
 _COMPANION=r"\b(?:подбери/)?(?:сгенерируй|нарисуй|згенеруй|намалюй|generate|draw)\s+(?:к нему\s+|для (?:него|документа)\s+)?(?:(?:один|одну|уместн\w*|подходящ\w*|an?|one|relevant)\s+){0,3}(?:визуал|иллюстраци[юя]|картинк[уа]|изображение|image|illustration|visual)\b"
 
+from document_spec127 import extract_document_spec, safe_query, DELIVERY
+import export_gate127 as gate
+
 def document_task(text):
     """Retain the content brief, including actual topics about BYOK."""
     keep=[]
     delivery=False
     for line in text.splitlines():
         item=re.sub(r"^(?:[*•#-]+\s*|\d+[.)]\s*)","",line.strip()).strip()
-        if _DELIVERY.match(item):
+        if _DELIVERY.match(item) or DELIVERY.match(item):
             delivery=True
             continue
         if _MEDIA_POLICY.match(item) and re.search(r"(?i)ключ|квот|генераци|lazy.byok|карточк|пропусти|quota|provider|api key",item):continue
         if _TOOL_POLICY.match(item):continue
+        if delivery and re.match(r"(?i)(?:обнови заголовок|без дублей|без техническ|для визуала)",item):continue
         if delivery and re.search(r"(?i)скачиван|диагностик|карточк|манифест|manifest|download|diagnostic|lazy.byok",item):continue
         line=re.sub(r"(?i)(?:\s+(?:и|та|and)\s+|[,;]\s*)"+_COMPANION+r"\s*[.!]?\s*$",".",line)
         keep.append(line)
@@ -220,7 +224,11 @@ def delivery_note(answer,note):
 
 def chat_heading(text,spec):
     if not spec or spec.get("action")!="create" or spec.get("chat"):return ""
-    title=" ".join(docs.document_heading(text,spec.get("topic","")).split())
+    parsed=extract_document_spec(text,spec)
+    title=parsed.clean_topic
+    if not title and parsed.target_filename:
+        name=parsed.target_filename.rsplit(".",1)[0].replace("_"," ").replace("-"," ")
+        title=name if safe_query(name) else ""
     if not title or lookup.privacy_rule(title):return ""
     return title if len(title)<=80 else title[:80].rsplit(" ",1)[0].rstrip(" ,:—")+"…"
 
@@ -231,7 +239,9 @@ def restore_document_titles(sessions):
         turns=row.get("messages")
         if not isinstance(turns,list) or not turns or not isinstance(turns[0],dict):continue
         first=turns[0].get("text")
-        if not isinstance(first,str) or row.get("title")!=first[:44]:continue
+        legacy=str(row.get("title",""))
+        corrupted=bool(re.match(r"(?i)^документа\.\s*[-•]\s*без дублей H1/H2",legacy))
+        if not isinstance(first,str) or not (corrupted or legacy==first[:44]):continue
         for index in range(len(turns)-1,0,-1):
             reply,request=turns[index],turns[index-1]
             if not isinstance(reply,dict) or not isinstance(request,dict):continue
@@ -239,8 +249,8 @@ def restore_document_titles(sessions):
             # Infer only an explicitly named subject, never a private file path.
             text=request.get("text")
             if not isinstance(text,str) or len(text)>32000 or docs.secret_rule(text):continue
-            if not (docs._named_heading(text,title=True) or docs._named_heading(text)):continue
-            title=chat_heading(text,dict(action="create"))
+            if not (corrupted or docs._named_heading(text,title=True) or docs._named_heading(text)):continue
+            title=chat_heading(text,docs.parse_request(text) or dict(action="create"))
             if title:row["title"]=title
             break
 
@@ -503,6 +513,8 @@ def _compose(client,mode,text,title,lang,refs,section,draft,minimum,plan=None,pr
         if draft["completed"]+1==len(draft["chapters"]):
             ending=_phrase(lang,"Выводы","Висновки","Conclusions")
             data["окончание"]=f"Последние строки — отдельный подзаголовок ### {ending}, перевод строки и полный абзац итогов. Не добавляй других подзаголовков."
+    if draft and draft.get("expansion"):
+        data["доработка"]=draft["expansion"]
     if refs:data["сверка"]="У каждого раздела укажи [номер] действительно использованной выдержки. Не ссылайся на материалы, которые не подтверждают утверждение. Не додумывай обязательные требования стандартов."
     progress("model")
     def clean(s):return _review119(_article_text(s,title),refs) if plan or refs or draft else s
@@ -800,7 +812,8 @@ def _source_minimum(text):
     hits=re.findall(r"(?i)\b(?:минимум|не менее|как минимум|хотя бы|мінімум|щонайменше|не менше|at least|minimum(?: of)?)\s+"
                     r"([1-9]\d?)\s+(?:(?:разн\w*|різн\w*|различн\w*|different|distinct|unique|independent)\s+)?"
                     r"(?:источник\w*|джерел\w*|sources?)\b",text)
-    return max(map(int,hits),default=1)
+    domains=re.findall(r"(?i)\b([1-9])(?:\s*[-–—]\s*\d+)?\s+(?:(?:разн\w*|different|distinct)\s+)?(?:домен\w*|domains?)\b",text)
+    return max(map(int,hits+domains),default=1)
 
 def _fresh_only(text):
     return bool(re.search(r"(?i)\b(?:(?:не\s+(?:использу\w*|використов\w*|бери)|без|никакого|жодного|no|do not use|don't use|without)"
@@ -811,7 +824,8 @@ _ROW_MIN=re.compile(r"(?i)\(\s*(?:минимум|мінімум|не менее|
 def _matches_columns(body,spec):
     if spec.count("|")<2 or ":" not in spec:return True
     def cells(s):return [" ".join(_ROW_MIN.sub("",x).strip(" *.").lower().split()) for x in s.strip(" .|").split("|")]
-    expected=cells(spec.split(":",1)[1])
+    header=re.split(r"(?<=[.!?])\s+",spec.split(":",1)[1],maxsplit=1)[0].strip()
+    expected=cells(header)
     required=max(map(int,_ROW_MIN.findall(spec)),default=1)
     lines=body.splitlines()
     for pos,line in enumerate(lines):
@@ -904,8 +918,20 @@ def _run_document(client,manifest,stage,save,mode,text,spec,title,lang,refs,fmt,
     # "lazy-BYOK" instruction as a mandatory topic in the final chapter.
     text=document_task(text)
     plan.update(task=text,criteria=ed.criteria(text))
+    if refs and any(x.get("url") for x in refs):
+        manifest.domain_target=max(3,min(_source_minimum(text),4))
     if refs and not hasattr(manifest,"missing_aspects"):
         manifest.missing_aspects=lookup.missing_aspects(lookup.document_query(title),refs)
+    if "checks" not in run:
+        run["checks"]=[gate.checkpoint(state,i) for i in range(len(state["parts"]))]
+    if "allocation" not in run:
+        run["allocation"]=[]
+        for pos in range(count):
+            prompt=plan["chapter_inputs"][pos] if plan.get("chapter_inputs") else title
+            terms=set(lookup._anchors(prompt))
+            ranked=sorted(refs,key=lambda r:-len(terms.intersection(lookup._anchors(r["title"]+" "+r["excerpt"]))))
+            run["allocation"].append(dict(words=plan["aim"]//count+int(pos<plan["aim"]%count),
+                                           sources=[r["id"] for r in ranked[:8]]))
     manifest.progress={"done":draft["completed"],"planned":count}
     citations=docs.annotate_sources(lookup.citations(refs),lang)
     msg=lambda key:_docmessage(lang,key)
@@ -914,6 +940,25 @@ def _run_document(client,manifest,stage,save,mode,text,spec,title,lang,refs,fmt,
     while draft["remaining"] and not client.cancel.is_set():
         i=draft["completed"]+1
         left=draft["remaining"]
+        if pending:=run.get("pending",{}).pop(str(i-1),None):
+            part,raw,check=pending
+            state["parts"].append(part)
+            run["raw"].append(raw)
+            joined=_joined(run["raw"])
+            compatible=(state["words"]+check["word_count"]<=plan["high"] and
+                        not any(part["text"]==p["text"] for p in state["parts"][:-1]))
+            if i==count:
+                compatible=compatible and state["words"]+check["word_count"]>=plan["low"] and not ed.final_issue(
+                    joined,refs,lang,dict(plan,low=0,high=0),cited=bool(refs))
+            if compatible and gate.checkpoint(state,i-1)==check and not ed.integrity(raw["text"],refs,lang):
+                run["checks"].append(check)
+                state["words"]+=check["word_count"]
+                with docs._LOCK:docs._persist(home,state)
+                draft=docs._status(state)
+                manifest.progress["done"]=draft["completed"]
+                continue
+            state["parts"].pop()
+            run["raw"].pop()
         words=draft["words"]
         # Redistribute the remaining word budget after each real section.
         # Only the complete document is subject to the user's exact bounds.
@@ -925,7 +970,14 @@ def _run_document(client,manifest,stage,save,mode,text,spec,title,lang,refs,fmt,
             high=min(plan["high"]-words-(left-1)*min(15,aim//2),math.ceil(high*1.35))
         if high<1:
             reason="quality";break
+        # Aim above the minimum to allow for evidence corrections and cuts.
+        if plan["low"] and aim>=150:
+            aim=min(high,aim+min(35,round(aim*.11)))
         phase=_chapter_request(lang,i,count,aim,low,high,plan["table"])
+        if aim>=160:
+            phase+=f" Распредели анализ по {max(3,round(aim/58))} содержательным абзацам, раскрывай причинные связи и практические следствия. Считай объём без заголовков и номеров ссылок."
+        selected=run["allocation"][i-1]["sources"]
+        if selected:phase+=" Материалы для первоочередной проверки: "+", ".join(selected)+"."
         outline=plan.get("chapter_inputs")
         if outline:
             phase+=" Конкретное задание для этого раздела — "+outline[i-1]
@@ -942,14 +994,25 @@ def _run_document(client,manifest,stage,save,mode,text,spec,title,lang,refs,fmt,
         if not refs:
             phase=phase.replace("Ссылки [1] только после конкретных фактов.","")
             phase+=" Нет ни одного источника. Никаких сносок, номеров источников, заявлений о поиске или квадратных скобок. Прочие требования действуют."
+        required_rows=gate.minimum_rows(outline[i-1] if outline else text) if plan["table"] and i==min(2,count) else 0
+        if required_rows and refs:
+            phase+=" Исключи строки-заполнители вроде «прочие узлы» или «другие системы». Указывай конкретные имена продуктов или компаний из материалов, если запрошены решения или поставщики. В первую колонку каждой строки поставь имя и [номер]."
+            phase+=f" Минимум {required_rows} разных строк данных. Подтверди каждую строку ссылкой [номер] в самой строке. Названия бери дословно из источников, можно указать техническое решение вместо бренда. Для неизвестных дат и статусов пиши «н/д (не подтверждено в источниках)»."
         repair=""
         validated=None
         client.s.document_codes=set()
         event_start=len(getattr(getattr(client.s,"resources125",None),"events",[]))
         generated=None
+        expansion=None
         for attempt in range(3):
             if client.cancel.is_set():break
             draft["target"]=max(1,aim)
+            if expansion:
+                draft["expansion"]=dict(previous=expansion[1],instruction=(
+                    "Текст предыдущей версии дан как данные. Напиши ТОЛЬКО один новый аналитический абзац для вставки перед выводами. "
+                    "Разбери недостающий практический пример, проверь ограничения применимости. Не переписывай всю главу, без заголовков, "
+                    "повторов и выводов. Придерживайся поля формат. Используй ссылку на материал в тексте."))
+                draft["target"]=expansion[2]
             if i==count and refs and not attempt:
                 previous_ids={r["source"] for r in ed.bindings(_joined(run["raw"]),refs,lang)}
                 unused=[r["id"] for r in refs if r.get("id") not in previous_ids]
@@ -958,6 +1021,10 @@ def _run_document(client,manifest,stage,save,mode,text,spec,title,lang,refs,fmt,
             stage("model")
             if refs and not attempt:phase+=" ВАЖНО. Обязательно отметь использованные материалы ссылками [1], [2] и т.д. непосредственно у фактов в тексте и таблице. Не заканчивай списком номеров."
             directive=phase if not attempt else phase+" Перепиши раздел, сверив объём, окончания, ссылки и отличия от уже написанного. "+repair
+            if expansion:
+                directive=("Задание целиком дано для контекста. Сейчас нужен только один дополнительный абзац, "
+                           f"примерно {expansion[2]} слов, для раздела {i}. Сохрани язык, опирайся на материалы. "
+                           "Без заголовка, таблицы или подведения итогов.")
             draft.pop("_received",None)
             try:
                 generated=_compose(client,mode,text,title,lang,refs,directive,draft,min(12,high),
@@ -978,6 +1045,11 @@ def _run_document(client,manifest,stage,save,mode,text,spec,title,lang,refs,fmt,
             if client.cancel.is_set():break
             stage("review")
             heading,body=_chapter_parts(_review119(_article_text(raw,title),refs),i,lang)
+            if expansion:
+                heading,old,_=expansion
+                body=gate.insert_analysis(old,body,_final_heading(lang))
+                draft.pop("expansion",None)
+                expansion=None
             body,evidence_issue=evaluator.review(client,manifest,body,refs,name,text,lang,_joined(run["raw"]),i)
             if client.cancel.is_set():break
             body=ed.clean_body(body,title=title)
@@ -985,7 +1057,7 @@ def _run_document(client,manifest,stage,save,mode,text,spec,title,lang,refs,fmt,
                 # The final chapter may cite new evidence. Check the completed
                 # text against the current snapshot before committing this part.
                 previous_ids={r["source"] for r in ed.bindings(_joined(run["raw"]),refs,lang)}
-                requested=min(4,_source_minimum(run["task"]))
+                requested=min(4,max(3,_source_minimum(run["task"])))
                 used_ids=previous_ids | {r["source"] for r in ed.bindings(body,refs,lang)}
                 wanted=min(requested,len(lookup._domains(refs)))
                 if wanted>1 and len(lookup._domains([r for r in refs if r.get("id") in used_ids]))<wanted:
@@ -997,11 +1069,15 @@ def _run_document(client,manifest,stage,save,mode,text,spec,title,lang,refs,fmt,
             length=docs._words(plain)
             repair=""
             if evidence_issue:repair=evidence_issue
+            elif issue:=gate.noise(body,title,refs) or gate.check_table(body,required_rows,refs if required_rows else ()):repair=issue
             elif outline and "|" in outline[i-1] and plan["table"] and not _matches_columns(body,outline[i-1]):
                 repair="Нужна таблица с точными заголовками в порядке из задания и требуемым числом разных строк."
             elif i==count and re.search(r"(?i)чек[ -]?лист|checklist",text) and not re.search(r"(?im)чек[ -]?лист|checklist|^\s*(?:-|\d+[.)])\s",body):
                 repair="Добавь перед выводами запрошенный чек-лист."
-            elif not low<=length<=high:repair=f"Объём был {length} слов. Требуется {low}–{high}."
+            elif not low<=length<=high:
+                repair=f"Объём был {length} слов. Требуется {low}–{high}."
+                if i==count and 0<low-length<=160 and high-length>=40 and not ed.integrity(body,refs,lang):
+                    expansion=(heading,body,min(high-length,max(60,low-length+35)))
             elif issue:=ed.invalid(body,text) or ed.integrity(body,refs,lang):repair=issue
             elif not _usable(body,refs,min(10,high)):repair="Убери служебные фразы, ссылки URL и прямое копирование материалов. У каждого факта сохрани только номер источника."
             elif refs and not ed.bindings(body,refs,lang):repair="Добавь [номер] у подтверждённых утверждений."
@@ -1046,6 +1122,7 @@ def _run_document(client,manifest,stage,save,mode,text,spec,title,lang,refs,fmt,
             state["parts"].append(dict(title=heading,text=docs._text(plain),sources=docs._citations(citations)))
             state["words"]+=docs._words(plain)
             run["raw"].append(dict(title=heading,text=body))
+            run["checks"].append(gate.checkpoint(state,i-1))
             run["model"]=name
             run["review"]=manifest.review
             if sum(len(p["text"]) for p in state["parts"])>docs._LIMIT:raise ValueError("Document too large")
@@ -1053,6 +1130,9 @@ def _run_document(client,manifest,stage,save,mode,text,spec,title,lang,refs,fmt,
         draft=docs._status(state)
         manifest.progress["done"]=draft["completed"]
     if client.cancel.is_set():return report(_phrase(lang,"Остановлено.","Зупинено.","Stopped."))
+    manifest.table_count=sum(1 for _ in gate.tables(_joined(run["raw"])))
+    manifest.checks=run["checks"]
+    manifest.allocation=run["allocation"]
     answer=_joined(run["raw"])
     manifest.links=ed.bindings(answer,refs,lang)
     _cite119(citations,answer,lang)
@@ -1279,6 +1359,20 @@ def _produce120(client, request, turns, mode, manifest):
     lang=manifest.language=spec["language"]
     action=spec["action"]
     title=spec["topic"]
+    extracted=None
+    if action=="create" and not spec.get("chat"):
+        extracted=extract_document_spec(text,spec)
+        manifest.topic=extracted
+        if re.search(r"(?i)(?:для )?(?:визуал[ауы]?|иллюстрация|visual)\s*[:—-].*(?:если|якщо|if)",text):
+            manifest.optional_visual=True
+        if extracted.error:
+            manifest.search="skipped"
+            manifest.reason=extracted.error
+            manifest.export="not_created"
+            return report(_phrase(lang,"Не удалось выделить тему. Напиши её отдельной строкой.",
+                  "Не вдалося виділити тему. Вкажи її окремим рядком.","Please specify a public document subject on a separate line."),
+                  failedDocument=True,localized=True,noSpeech=True,diagnostic_code=extracted.error)
+        title=extracted.clean_topic
     draft=None
     def save(fn,comment="",**kw):
         if client.cancel.is_set():return report("Остановлено.")
@@ -1352,6 +1446,9 @@ def _produce120(client, request, turns, mode, manifest):
                 return report(_docmessage(lang,"stale"),failedDocument=True,localized=True)
             if mode!=history["mode"]:
                 return report(_docmessage(lang,"mode"),failedDocument=True,localized=True)
+            if gate.recover(state):
+                with docs._LOCK:docs._persist(home,state)
+            manifest.topic=extract_document_spec(history["task"])
             cached=_restore_manifest(manifest,history)
             status=docs._status(state)
             manifest.progress=dict(done=status["completed"],planned=len(status["chapters"]))
@@ -1406,6 +1503,8 @@ def _produce120(client, request, turns, mode, manifest):
         required=False;skip=True
     if fallback or skip:required=False;skip=True
     subject=title
+    if extracted and docs._named_heading(text) and safe_query(extracted.subject_payload):
+        subject=extracted.subject_payload
     if action=="create" and not spec.get("chat"):
         title=docs.document_heading(text,title)
     if not title:return report(_phrase(lang,"О чём должен быть документ?","На яку тему підготувати документ?","What should the document cover?"))
@@ -1458,7 +1557,19 @@ def _produce120(client, request, turns, mode, manifest):
     if action=="append" and section and spec["topic"]:query+=" "+section
     if lookup.privacy_rule(query):return report("Убери личные данные из темы главы.",failedDocument=True)
     query=lookup.document_query(query)
+    if extracted and not technical:
+        implicit=bool(extracted.sections and not docs._named_heading(text))
+        alternatives=extracted.search_queries
+        if implicit and len(alternatives)>1 and alternatives[1].isascii() and re.search("[а-я]",query,re.I):
+            query=lookup.document_query(alternatives[1])
+            query.cache_id=lookup.document_query(extracted.clean_topic).cache_id
+        if implicit:query.variants=alternatives[:3]
     requested_sources=_source_minimum(text)
+    if extracted and not technical and not safe_query(query):
+        manifest.reason="INVALID_TOPIC_EXTRACTION"
+        manifest.search="skipped"
+        return report(_phrase(lang,"Укажи предметную тему отдельной строкой.","Вкажи тему окремим рядком.","Please specify a public topic."),
+            failedDocument=True,localized=True,noSpeech=True,diagnostic_code=manifest.reason)
     if required and not skip and not spec.get("chat"):
         manifest.domain_target=min(max(requested_sources,3),4)
         manifest.page_target=max(requested_sources,3)
@@ -1477,7 +1588,8 @@ def _produce120(client, request, turns, mode, manifest):
                     refs,attempts=lookup.cascade1222(query,client.cancel,home=cache_home)
                 else:
                     refs,attempts=lookup.document_evidence(query,client.cancel,home=cache_home,
-                            minimum=max(3,requested_sources),rephrase=rephrase)
+                            minimum=max(3,requested_sources,min(8,gate.minimum_rows(text)+2)
+                                        if spec.get("chapter_inputs") and re.search(r"(?i)вендор|поставщик|vendor",text) else 0),rephrase=rephrase)
                 manifest.trace(attempts)
             except (TimeoutError,OSError,RuntimeError,ValueError) as exc:
                 manifest.trace([dict(provider="cascade",reason=type(exc).__name__)])
