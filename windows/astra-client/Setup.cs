@@ -826,7 +826,7 @@ partial class Setup:Form {
         var stamp=Path.Combine(app,"installed.version");
         if(File.Exists(stamp)&&new FileInfo(stamp).Length<80){
             string v=File.ReadAllText(stamp).Trim();
-            if(System.Text.RegularExpressions.Regex.IsMatch(v,"^[0-9]+[.][0-9]+[.][0-9]+(?:-[a-zA-Z0-9]+)?$"))return v;
+            if(System.Text.RegularExpressions.Regex.IsMatch(v,"^[0-9]+[.][0-9]+[.][0-9]+(?:-[a-zA-Z0-9]+(?:[.][a-zA-Z0-9]+)*)?$"))return v;
         }
         var exe=Path.Combine(app,"AstraOS.exe");
         return File.Exists(exe)?(FileVersionInfo.GetVersionInfo(exe).FileVersion??"ранняя сборка"):"";
