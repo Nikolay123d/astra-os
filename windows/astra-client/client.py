@@ -133,6 +133,8 @@ class Client:
                     ready=bool(self.valid),quotas=q,modules={**{x:(ROOT/x).is_dir() for x in ["chess_lib","vision","local-ai","tools"]},
                     "opera":(ROOT/"OperaBoard.exe").is_file()})
     def verify(self,p,key):
+        if isinstance(key,str) and key.strip().startswith(("cfut_","cfat_")):
+            return "Токен Cloudflare относится к Workers AI. Выбери генерацию изображений."
         if p=="gemini":
             req=api.Request("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200",headers={"x-goog-api-key":key})
             with api.build_opener(api.ProxyHandler({}),api.NoRedirect(),api.ExpertHTTPS()).open(req,timeout=6) as response:

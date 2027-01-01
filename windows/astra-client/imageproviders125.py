@@ -30,7 +30,7 @@ PROVIDERS={
         quota="Бесплатно без ключа. Низкий приоритет, срок не гарантирован. Задания публичные. Описание и результат могут увидеть другие люди. Не добавляй личные данные."),
     "cf_image":dict(name="Cloudflare Workers AI",model="@cf/black-forest-labs/flux-1-schnell",
         url="https://dash.cloudflare.com/profile/api-tokens",account=True,
-        quota="Workers Free · 10 000 Neurons в сутки на аккаунт. Нужны Account ID и токен Workers AI."),
+        quota="Workers Free · 10 000 Neurons в сутки на аккаунт. Кабинет Cloudflare → API Tokens → Workers AI. Выбери нужный аккаунт и право Workers AI Read или Write. Шаблон Edit Cloudflare Workers не даёт доступ к ИИ. Скопируй Account ID со страницы аккаунта, не Zone ID. Проверка не расходует генерации."),
     "hf_image":dict(name="Hugging Face · fal.ai",model="black-forest-labs/FLUX.1-schnell",
         url="https://huggingface.co/settings/tokens/new?tokenType=fineGrained&ownUserPermissions=inference.serverless.write",account=False,
         quota="Нужен токен hf_ с правом Make calls to Inference Providers. На Free нет ежемесячных кредитов. Проверь баланс и тариф перед генерацией."),
@@ -47,6 +47,9 @@ class TryNext(ValueError):
     """Only for failures where the generation was definitely not performed."""
 
 
+_CF="api.cloudflare.com"
+_CF_VERIFY="/client/v4/user/tokens/verify"
+_CF_MODEL=PROVIDERS["cf_image"]["model"]
 _HF="huggingface.co"
 _SCOPE="Make calls to Inference Providers"
 
@@ -114,6 +117,18 @@ def _credentials(slot,key,account,volunteer_consent=False):
         return
     if not isinstance(key,str) or not key.strip():
         raise _failure("missing","Вставь API-ключ в поле выбранного сервиса.")
+    if key.startswith(("cfut_","cfat_")) and slot!="cf_image":
+        raise _failure("format","Вставь токен Cloudflare только в поле Workers AI.")
+    if slot=="cf_image":
+        if not isinstance(account,str) or not re.fullmatch(r"[a-fA-F0-9]{32}",account):
+            raise _failure("format","Account ID состоит из 32 символов 0–9 и a–f. Скопируй его со страницы аккаунта Cloudflare. Проверь порядок полей.")
+        if re.fullmatch(r"[a-fA-F0-9]{32}",key) or key.lower().startswith(("bearer ","authorization:","api-key:")):
+            raise _failure("format","Во второе поле вставь API Token без Bearer. Account ID указывается в первом поле.")
+        if key.startswith(("cfut_","cfat_")) and not re.fullmatch(r"cf[ua]t_[A-Za-z0-9_-]{40,100}",key):
+            raise _failure("format","Токен Cloudflare неполный или содержит пробелы. Скопируй секрет целиком, не маску из таблицы.")
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{20,128}",key) or key.startswith(("hf_","sk-","gsk_","AIza","nvapi-","tvly-","BSA","csk-","github_pat_","ghp_","cfk_")):
+            raise _failure("format","Нужен API Token Cloudflare без кавычек, не Global API Key или ключ другой платформы.")
+        return
     if slot in ("hf_image","horde_image") and key.lower().startswith(("bearer ","authorization:","apikey:","api-key:")):
         raise _failure("format","Вставь только значение ключа, без Bearer, названия заголовка или кавычек.")
     if slot=="horde_image":
@@ -130,12 +145,8 @@ def _credentials(slot,key,account,volunteer_consent=False):
         return
     if not isinstance(key,str) or not re.fullmatch(r"[a-zA-Z0-9._~+/=-]{12,512}",key):
         raise TryNext("Проверь формат ключа.")
-    if (slot=="hf_image")!=key.startswith("hf_") or (
-            slot=="stability_image" and (not key.startswith("sk-") or key.startswith(("sk-or-","sk-proj-","sk-ant-")))) or (
-            slot=="cf_image" and key.startswith(("sk-","gsk_","AIza","nvapi-"))):
+    if slot=="stability_image" and (not key.startswith("sk-") or key.startswith(("sk-or-","sk-proj-","sk-ant-"))):
         raise TryNext("Этот ключ не подходит выбранному сервису.")
-    if slot=="cf_image" and not (isinstance(account,str) and re.fullmatch("[a-fA-F0-9]{32}",account)):
-        raise TryNext("Нужен Cloudflare Account ID из 32 шестнадцатеричных символов.")
 
 
 def _auth_only(host,raw):
@@ -156,6 +167,77 @@ def _auth_only(host,raw):
         pass
     return False
 
+
+def _cf_failure(status,stage,raw=b"",ray=""):
+    """Never echo an arbitrary server response. Keep only allowlisted diagnostic data."""
+    labels={"token":"Проверка токена","catalog":"Каталог Workers AI","run":"Генерация Workers AI"}
+    hint="Проверь доступ к API Cloudflare."
+    reason="http"
+    codes=[]
+    descriptions=[]
+    allowed={"authentication error","invalid api token","invalid access token","unauthorized",
+             "invalid api key","permission denied","forbidden","access denied","invalid request headers",
+             "invalid format for authorization header","not authorized","authorization error"}
+    try:
+        payload=json.loads(raw) if raw and len(raw)<=8192 else {}
+    except (ValueError,RecursionError):
+        payload={}
+    errors=payload.get("errors") if isinstance(payload,dict) else []
+    for row in errors[:3] if isinstance(errors,list) else []:
+        if not isinstance(row,dict):continue
+        n=row.get("code")
+        if type(n) is int and 0<=n<=99999999:codes.append(n)
+        msg=row.get("message")
+        if isinstance(msg,str) and msg.casefold().strip(". ") in allowed:descriptions.append(msg.strip())
+    if status in (401,403) and stage=="token":
+        reason="invalid_key" if status==401 or 1000 in codes else "forbidden"
+        hint="Токен не подтверждён. Проверь, что секрет не заменён, срок и ограничения IP."
+    elif status in (401,403,404) and stage!="token":
+        reason="cf_access"
+        hint=("Сверь Account ID, выбранный аккаунт и право Workers AI Read или Write. "
+              "Workers Scripts и Workers Routes не дают доступ к моделям.")
+    elif status==429:
+        reason="rate_limited"
+        hint="Ограничение частоты. Повтори позже."
+    elif status==402:
+        reason="quota_exhausted"
+        hint="Проверь остаток бесплатной квоты Workers AI."
+    elif 300<=status<400:
+        reason="redirect"
+        hint="Перенаправление отклонено. Токен другому серверу не передан."
+    elif status==200:reason="response"
+    ray=ray if isinstance(ray,str) and re.fullmatch(r"(?i)[0-9a-f]{12,24}(?:-[a-z]{3})?",ray) else ""
+    detail=[labels[stage]]+["CF "+str(n) for n in codes]+descriptions+[hint]
+    if ray:detail.append("cf-ray "+ray)
+    err=_failure(reason," · ".join(detail),status)
+    err.cf=dict(stage=stage,codes=codes,messages=descriptions,ray=ray,status=status)
+    return err
+
+def _cf_check(key,account):
+    def fetch(path,stage):
+        raw=_request(_CF,path,key,timeout=12)
+        try:data=json.loads(raw)
+        except (ValueError,RecursionError):data=None
+        if not isinstance(data,dict) or data.get("success") is not True:
+            raise _cf_failure(200,stage,raw)
+        return data.get("result")
+    confirmed=False
+    if key.startswith("cfut_"):
+        token=fetch(_CF_VERIFY,"token")
+        if not isinstance(token,dict) or token.get("status")!="active":
+            raise _failure("invalid_key","Cloudflare не подтвердил активный статус токена.",200)
+        confirmed=True
+    try:
+        rows=fetch("/client/v4/accounts/"+account+"/ai/models/search?search="+_CF_MODEL.rsplit("/",1)[1],"catalog")
+    except TryNext as exc:
+        if confirmed:
+            exc.args=("Токен активен. "+str(exc),)
+            if hasattr(exc,"cf"):exc.cf["token_active"]=True
+        raise
+    if not isinstance(rows,list):raise _failure("response","Неизвестный формат каталога Workers AI.",200)
+    if not any(isinstance(m,dict) and m.get("name")==_CF_MODEL for m in rows):
+        raise _failure("not_found","Доступ к каталогу есть, но модель FLUX.1 Schnell не найдена.",200)
+    return True,CheckMessage("HTTP 200 · Каталог Workers AI и модель FLUX.1 Schnell доступны. Генерация не запускалась.","catalog_ok",200)
 
 def _probe_http(host,code):
     # Identity probes are GET only. A 404 from find_user may mean an unknown
@@ -269,7 +351,7 @@ def _request_once(host,path,key,cancel=None,body=None,content_type="application/
     done=threading.Event()
     aborted=threading.Event()
     sent=False
-    probe=checking and host in (_HF,_HORDE)
+    probe=checking and host in (_HF,_HORDE,_CF)
     failure="network"
     phase="подготовка TLS"
     status=0
@@ -316,9 +398,13 @@ def _request_once(host,path,key,cancel=None,body=None,content_type="application/
                 result.append(ValueError(_BLOCKED))
                 return
             if response.status!=200 and not (submit and response.status==202):
-                denied=response.read(8193) if not checking and response.status==403 else b""
+                denied=response.read(8193) if host==_CF or (not checking and response.status==403) else b""
                 auth=bool(denied) and _auth_only(host,denied)
-                error=_probe_http(host,response.status) if probe else _http_error(response.status,checking or auth)
+                if host==_CF and (checking or auth or status in (401,402,429)):
+                    step="token" if path==_CF_VERIFY else "catalog" if checking else "run"
+                    error=_cf_failure(status,step,denied,response.getheader("cf-ray",""))
+                else:
+                    error=_probe_http(host,response.status) if probe else _http_error(response.status,checking or auth)
                 if horde and path==_HEARTBEAT and response.status in (401,402,403,404):
                     error=_failure("service","Публичный статус AI Horde недоступен. Проверь доступ к сервису.",response.status)
                 if auth and host=="router.huggingface.co" and b"does not have sufficient permissions" in denied.lower():
@@ -327,7 +413,7 @@ def _request_once(host,path,key,cancel=None,body=None,content_type="application/
                     seconds=response.getheader("Retry-After","")
                     if isinstance(seconds,str) and seconds.isdigit() and len(seconds)<8:error.retry_after=int(seconds)
                     if response.status==429:
-                        payload=response.read(4096)
+                        payload=denied if host==_CF else response.read(4096)
                         if re.search(rb"insufficient_quota|quota_exceeded|out of credits|insufficient credits|exceeded your monthly",payload,re.I):
                             error.reason="quota_exhausted"
                             if probe:error.args=("HTTP 429 · исчерпана квота. Проверь баланс и дату обновления кредитов.",)
@@ -364,14 +450,14 @@ def _request_once(host,path,key,cancel=None,body=None,content_type="application/
         except http.client.HTTPException:
             failure="response"
         except Exception:
-            # Never include an HTTP body, token, SSL error or request URL in a reply.
-            pass
+            # No exception text or server data is forwarded.
+            failure="response" if sent else "network"
         finally:
             try:
                 if conn is not None:conn.close()
-            except Exception:
-                pass
-            done.set()
+            except (OSError,http.client.HTTPException):
+                if not result:failure="interrupted"
+            finally:done.set()
 
     if cancelled():raise ValueError(_STOP)
     threading.Thread(target=run,daemon=True,name="AstraImageTransport").start()
@@ -384,7 +470,9 @@ def _request_once(host,path,key,cancel=None,body=None,content_type="application/
     if stopped and not (submit and result and isinstance(result[0],bytes)):raise ValueError(_STOP)
     if probe and not result:
         if status:
-            if status!=200:raise _probe_http(host,status)
+            if status!=200:
+                if host==_CF:raise _cf_failure(status,"token" if path==_CF_VERIFY else "catalog")
+                raise _probe_http(host,status)
             raise _failure("response","Проверка прервалась до получения полного ответа. Повтори позже.",status)
         err=_network_error("timeout" if time.monotonic()>=end else failure,phase)
         err.before_send=not issued
@@ -552,13 +640,7 @@ def check(slot,key,account="",*,volunteer_consent=False):
         if slot=="horde_image":
             _horde_user(key)
             return True,CheckMessage("HTTP 200 · Личный ключ AI Horde подтверждён. Генерация не запускалась.","identity_ok",200)
-        if slot=="cf_image":
-            raw=_request("api.cloudflare.com","/client/v4/accounts/"+account+"/ai/models/search?search=flux-1-schnell",key)
-            data=json.loads(raw)
-            if data.get("success") is True and isinstance(data.get("result"),list):
-                if any(m.get("name")==PROVIDERS[slot]["model"] for m in data["result"]):
-                    return True,"Каталог и модель доступны. Генерация не проверялась."
-                return False,"Доступ к каталогу есть, но модель не найдена."
+        if slot=="cf_image":return _cf_check(key,account)
         elif slot=="hf_image":
             return True,_hf_user(key)
         else:
@@ -566,11 +648,16 @@ def check(slot,key,account="",*,volunteer_consent=False):
             if type(credits) in (float,int) and math.isfinite(credits) and credits>=0:
                 return True,("Баланс доступен. Генерация не проверялась." if credits else "Ключ действителен, кредитов нет.")
     except TryNext as exc:
+        if slot=="cf_image":
+            message=CheckMessage(str(exc),getattr(exc,"reason","network"),getattr(exc,"http",0),getattr(exc,"retry_after",None))
+            if hasattr(exc,"cf"):message.cf=exc.cf
+            return False,message
         if slot in ("hf_image","horde_image",_ANON_SLOT):
             if not hasattr(exc,"http"):return False,CheckMessage("Проверка ключа прервалась. Проверь доступ к сети.","network")
             return False,CheckMessage(str(exc),exc.reason,exc.http,getattr(exc,"retry_after",None))
         return False,str(exc)
-    except Exception:pass
+    except (ValueError,OSError,KeyError,TypeError,AttributeError,RuntimeError):
+        return False,CheckMessage("Ответ сервиса не удалось подтвердить. Генерация не запускалась.","response")
     return False,"Проверить ключ не удалось. Генерация не запускалась."
 
 
@@ -612,7 +699,7 @@ def generate(slot,key,prompt,cancel,account="",*,volunteer_consent=False,on_queu
     else:
         if slot=="cf_image":
             host="api.cloudflare.com"
-            path="/client/v4/accounts/"+account+"/ai/run/@cf/black-forest-labs/flux-1-schnell"
+            path="/client/v4/accounts/"+account+"/ai/run/"+_CF_MODEL
             payload=dict(prompt=prompt,steps=4)
         else:
             host="router.huggingface.co"

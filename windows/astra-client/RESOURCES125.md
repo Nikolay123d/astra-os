@@ -72,3 +72,13 @@ node test_noise125.cjs
 - [Tavily](https://docs.tavily.com/documentation/api-credits) и [Brave Search](https://api-dashboard.search.brave.com/documentation/pricing)
 - [Workers AI](https://developers.cloudflare.com/workers-ai/platform/pricing/), [Hugging Face](https://huggingface.co/docs/inference-providers/en/pricing), [Stability AI](https://kb.stability.ai/knowledge-base/where-can-i-find-my-api-key) и [AI Horde](https://aihorde.net/register)
 - [Z.AI](https://docs.z.ai/guides/overview/pricing), [Cerebras](https://inference-docs.cerebras.ai/console/account-billing) и [Cohere](https://docs.cohere.com/docs/rate-limits)
+
+## Проверка Cloudflare Workers AI
+
+1. В настройках изображений впиши Account ID из кабинета Cloudflare и API Token для этого аккаунта. Для Workers AI подходят Workers AI Read или Workers AI Write. Шаблон Edit Cloudflare Workers даёт другие разрешения. Полный токен не вводи в чат.
+2. Для пользовательского токена cfut_ вызывается GET /client/v4/user/tokens/verify. Затем GET /client/v4/accounts/{account_id}/ai/models/search проверяет модель. Для старых и аккаунтных токенов выполняется только проверка каталога. Наличие модели в каталоге не гарантирует остаток квоты или успешную генерацию.
+3. Подключение сохраняется только после успешной проверки в services125.dpapi. Для проверки без записи в профиль из каталога исходников запусти pythonw check_workers_ai.pyw. Этот инструмент не вызывает генерацию.
+4. Обработчик imageproviders125._cf_failure сохраняет только разрешённые поля ошибки в ответе клиенту. Не включай в отчёты полные тела HTTP, заголовок Authorization или ID аккаунта. Ошибка cf_access требует проверки выданного разрешения, аккаунта и ограничений токена.
+5. Нужна проверка слоя изображений без сети — python -B -X utf8 -m unittest test_cloudflare127 test_imageproviders125 test_126_img. Проверка страницы настроек в Chromium — python -B -X utf8 test_126_img_ui.py. Нужны зависимости проекта и каталог shared в PYTHONPATH.
+
+[Каталог Cloudflare](https://developers.cloudflare.com/api/ai/models/methods/list/) · [Вызов модели](https://developers.cloudflare.com/api/ai/methods/run-model/) · [Токены](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/)

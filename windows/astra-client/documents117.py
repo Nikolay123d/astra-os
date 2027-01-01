@@ -24,7 +24,7 @@ _LIMIT = 2_000_000
 TITLE_LIMIT = 1024
 _DRAFT_LIMIT = 12_000_000
 _SECRETS = (
-    ("provider_key",re.compile(r"(?<!\w)(?:BSA(?=[a-z0-9_-]{20})|tvly-|hf_|csk-|gsk_|nvapi-|sk-(?:or-|proj-)?|AIza|gh[pousr]_|github_pat_)[a-z0-9_-]{8,}",re.I)),
+    ("provider_key",re.compile(r"(?<!\w)(?:BSA(?=[a-z0-9_-]{20})|cf[ua]t_|tvly-|hf_|csk-|gsk_|nvapi-|sk-(?:or-|proj-)?|AIza|gh[pousr]_|github_pat_)[a-z0-9_-]{8,}",re.I)),
     ("private_key",re.compile(r"-----BEGIN [\w ]*PRIVATE KEY|\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]+")),
     ("auth_url",re.compile(r"https?://[^/\s?#]*@|[?&](?:auth|authorization|token|key|pwd|pass|cookie|secret|signature|sig|sessionid|x-amz-signature)=[^\s&]+",re.I)),
     ("credential_assignment",re.compile(r"""(?ix)(?<!\w)(?:пароль|pass(?:word|phrase)|pwd|api[ _-]?(?:key|ключ)|ключ[ _-]?api|auth(?:orization)?|access[_ -]?token|токен|token|secret|cookie|sessionid|п[иі]н[ -]?код|pin|cvv|cvc|код (?:подтверждения|підтвердження|доступ[ау]))["']?\s*[:=]\s*["']?[^\s,;"']+""")),

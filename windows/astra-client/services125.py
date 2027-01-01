@@ -100,10 +100,11 @@ def manage(home,req,online):
             if anonymous and (raw or req.get("account")):
                 return dict(ok=False,message="Для режима без регистрации ключ не нужен.",reason="format",http=0)
             if not key and not anonymous:return dict(ok=False,message="Вставь API-ключ в поле выбранного сервиса.",reason="missing",http=0)
-            if (slot!="brave" and key.startswith("BSA")) or slot!="tavily" and key.startswith(("tvly-","csk-","github_pat_","ghp_","sk-or-","gsk_","AIza","nvapi-")):
+            if (slot!="cf_image" and key.startswith(("cfut_","cfat_"))) or (slot!="brave" and key.startswith("BSA")) or slot!="tavily" and key.startswith(("tvly-","csk-","github_pat_","ghp_","sk-or-","gsk_","AIza","nvapi-")):
                 return dict(ok=False,message="Этот ключ относится к другому сервису.",reason="format",http=0)
-            account=req.get("account","").strip() if providers[slot].get("account") else ""
-            if slot not in ("horde_image","hf_image","horde_anon_image") and (not re.fullmatch(r"[!-~]{12,1024}",key) or account and not re.fullmatch(r"[a-zA-Z0-9_-]{1,96}",account)):
+            account=req.get("account","") if providers[slot].get("account") else ""
+            account=account.strip().lower() if isinstance(account,str) else ""
+            if slot not in ("cf_image","horde_image","hf_image","horde_anon_image") and (not re.fullmatch(r"[!-~]{12,1024}",key) or account and not re.fullmatch(r"[a-zA-Z0-9_-]{1,96}",account)):
                 return dict(ok=False,message="Проверь формат ключа и идентификатора.")
             if slot=="tavily":ok,message=_tavily_check(key)
             elif _layer(providers[slot])=="search":
@@ -113,6 +114,7 @@ def manage(home,req,online):
             else:ok,message=imageproviders125.check(slot,key,account)
             if isinstance(message,imageproviders125.CheckMessage):
                 diagnostics=dict(reason=message.reason,http=message.http)
+                if slot=="cf_image" and hasattr(message,"cf"):diagnostics["cloudflare"]=message.cf
                 retry_after=message.retry_after
                 message=str(message)
                 if retry_after and diagnostics["http"]==429:
@@ -121,11 +123,12 @@ def manage(home,req,online):
             for value in (key,account):
                 if value and len(value)>=8:message=message.replace(value,"•••")
             if not ok:
-                with _lock:same=_read(home).get(slot,{}).get("key")==key
+                with _lock:old=_read(home).get(slot,{})
+                same=old.get("key")==key and (slot!="cf_image" or old.get("account","").lower()==account)
                 if same:
                     if diagnostics:
                         reason=diagnostics["reason"]
-                        if reason in ("invalid_key","quota_exhausted","rate_limited","scope_missing"):
+                        if reason in ("invalid_key","quota_exhausted","rate_limited","scope_missing","cf_access"):
                             gates.record(_layer(providers[slot]),slot,diagnostics["http"],reason,retry_after)
                     else:
                         code=re.search(r"\b(401|402|403|429)\b",message)
@@ -251,11 +254,12 @@ def _remote(client,req,description,start):
         elif all(cascade.status("images",s)=="quota_exhausted" for s in order):
             message=tr("Квоты всех генераторов исчерпаны.","Квоти всіх генераторів вичерпано.","All image credits exhausted.")
         else:message=tr("Нет доступного генератора. Можно добавить другой ключ.","Немає доступного генератора. Можна додати інший ключ.","No generator available. You can connect another one.")
+        if errors:message+=" "+" · ".join(errors[:5])
         _,extra=failure(message)
         extra["resourceRequest"]=resources.request("images","exhausted" if order else "unconfigured")
         return message,extra
-    if not order:return recover()
     errors=[]
+    if not order:return recover()
     for slot in order:
         if not cascade.available("images",slot):continue
         name=images.PROVIDERS[slot]["name"]
@@ -288,6 +292,9 @@ def _remote(client,req,description,start):
             # A provider policy refusal must not be retried on another provider.
             if re.search(r"(?i)moderat|safety|content.policy|заблокир|безопас|ограничение содерж|политик|фильтр",str(exc)):
                 return failure(tr("Запрос отклонён фильтром сервиса.","Запит відхилено фільтром сервісу.","The provider declined this request."))
+            if slot=="cf_image" and getattr(exc,"cf",None):
+                diagnostic="HTTP_"+str(exc.http)
+                errors.append(str(exc))
             if not isinstance(exc,images.TryNext):
                 return failure(tr("Не удалось подтвердить результат. Повторно запрос не отправляла.",
                         "Не вдалося підтвердити результат. Повторно не надсилала.",

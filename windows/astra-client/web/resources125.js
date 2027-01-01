@@ -10,6 +10,7 @@ window.Resources125=(()=>{
  function stateText(code,t){
    const labels={
     active:t("Подключён","Підключено","Connected"),disabled:t("Отключён","Вимкнено","Disabled"),
+    cf_access:t("Проверь Account ID и право Workers AI","Перевір Account ID і дозвіл Workers AI","Check Account ID and Workers AI permission"),
     invalid_key:t("Ключ не принят","Ключ відхилено","Invalid key"),rate_limited:t("Лимит запросов","Ліміт запитів","Rate limited"),
     quota_exhausted:t("Квота исчерпана","Квоту вичерпано","Quota exhausted"),
     exhausted:t("Нет свободной квоты","Немає вільної квоти","Quota exhausted"),
@@ -140,6 +141,10 @@ window.Resources125=(()=>{
      if(note)row.append(node("div",note));
      const inputs=node("div",""),key=secret(t("API-ключ","API-ключ","API key")+" · "+meta.name,llm?500:1024),account=meta.account?secret("Account ID · "+meta.name,96):null;
      inputs.className="serviceFields125";inputs.hidden=true;
+     if(slot==="cf_image"&&account){
+       account.placeholder="1 · Account ID · 32 hex";
+       key.placeholder="2 · API Token · cfut_… / cfat_…";
+     }
      if(account)inputs.append(account);inputs.append(key);
      const result=node("div","");result.setAttribute("role","status");
      if(!anonymous)row.append(inputs);row.append(result);

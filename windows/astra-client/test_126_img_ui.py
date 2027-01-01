@@ -48,6 +48,10 @@ with tempfile.TemporaryDirectory() as test_home,sync_playwright() as pw:
         def local_check(payload):
             assert payload["action"] in ("check","status","remove")
             with patch.object(api.http.client,"HTTPSConnection") as factory,patch.object(api.ssl,"create_default_context",return_value=object()):
+                if mode=="cf_access":
+                    factory.return_value.getresponse.side_effect=[
+                        Reply(200,dict(success=True,result=dict(status="active")),{}),
+                        Reply(403,dict(success=False,errors=[dict(code=10000,message="Authentication error")]),{"cf-ray":"1234567890abcdef-PRG"})]
                 if mode=="dns":factory.return_value.connect.side_effect=socket.gaierror(MARKER)
                 if mode=="401":factory.return_value.getresponse.return_value=Reply(401,{"error":MARKER},{})
                 if mode=="scope":factory.return_value.getresponse.return_value=Reply(200,identity(scoped=[]),{})
@@ -95,6 +99,24 @@ with tempfile.TemporaryDirectory() as test_home,sync_playwright() as pw:
         anon.locator('[data-op="remove"]').click()
         expect(anon).to_contain_text("режим AI Horde отключён")
         assert not services._read(home)
+        mode="cf_access"
+        import secrets
+        cf=loc('[data-service="cf_image"]')
+        expect(cf).to_contain_text("Workers AI Read")
+        expect(cf).to_contain_text("Zone ID")
+        cf_fields=cf.locator("input[type=password]")
+        expect(cf_fields).to_have_count(2)
+        cf_account=secrets.token_hex(16)
+        cf_key="cfut_"+secrets.token_urlsafe(34)
+        cf_fields.nth(0).fill(cf_account)
+        cf_fields.nth(1).fill(cf_key)
+        cf.locator('[data-op="check"]').click()
+        expect(cf.locator(".serviceHead125 span")).to_contain_text("HTTP 403")
+        expect(cf.locator('[role=status]')).to_contain_text("Токен активен")
+        expect(cf.locator('[role=status]')).to_contain_text("cf-ray")
+        for i in range(2):expect(cf_fields.nth(i)).to_have_value("")
+        assert not services._read(home)
+        assert not any(s in page.locator("body").inner_text() for s in (cf_account,cf_key))
         mode="scope"
         def submit(slot,expected,key=None):
             panel=loc('[data-service="'+slot+'"]')

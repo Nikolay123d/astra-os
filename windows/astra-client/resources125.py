@@ -14,7 +14,7 @@ _LOCK=threading.RLock()
 LAYERS=("llm","search","images")
 STATES=("active","quota_exhausted","rate_limited","invalid_key","disabled")
 REASONS=(*STATES,"timeout","network","rejected","ok","empty","blocked","cooldown","no_safe_results","cancelled",
-         "scope_missing","dns","tls","certificate","refused","interrupted","response","format","forbidden","not_found",
+         "scope_missing","cf_access","dns","tls","certificate","refused","interrupted","response","format","forbidden","not_found",
          "service","proxy","anonymous","shared","redirect","http","missing")
 NAMES=dict(groq="Groq",groq_light="Groq 20B",gemini="Gemini",nvidia="NVIDIA",openrouter="OpenRouter",
            openrouter_free="OpenRouter Free",cohere="Cohere",zai="Z.AI",cerebras="Cerebras",local="Локальная модель",
@@ -24,7 +24,7 @@ NAMES=dict(groq="Groq",groq_light="Groq 20B",gemini="Gemini",nvidia="NVIDIA",ope
 LABELS={"llm":"Модели","search":"Поиск","images":"Картинки"}
 FAIL={"quota_exhausted":"квота исчерпана","rate_limited":"ограничение частоты","invalid_key":"ключ не принят",
       "disabled":"отключён","timeout":"таймаут","network":"нет ответа","rejected":"результат не принят",
-      "scope_missing":"нет права Make calls to Inference Providers","dns":"ошибка DNS","tls":"ошибка TLS",
+      "cf_access":"проверь Account ID и доступ Workers AI","scope_missing":"нет права Make calls to Inference Providers","dns":"ошибка DNS","tls":"ошибка TLS",
       "certificate":"сертификат TLS не подтверждён","refused":"соединение отклонено","interrupted":"связь прервана",
       "response":"ответ не подтверждён","format":"формат ключа","forbidden":"отказано в доступе",
       "not_found":"данные не найдены","service":"сервис недоступен","proxy":"прокси требует входа",
@@ -93,7 +93,7 @@ class ResourceCascadeManager:
         if slot not in NAMES or layer not in LAYERS:return "disabled"
         code=int(code) if str(code).isdigit() and len(str(code))<=3 else 0
         reason=reason if reason in REASONS else ""
-        if layer=="images" and reason in ("scope_missing","format","anonymous","shared","missing"):state="disabled"
+        if layer=="images" and reason in ("scope_missing","cf_access","format","anonymous","shared","missing"):state="disabled"
         elif layer=="images" and reason=="forbidden":state="active"
         elif reason in STATES[1:]:state=reason
         elif code==402:state="quota_exhausted"

@@ -242,6 +242,12 @@ window.Shell112=(()=>{
      const form=node("div",""),key=field("API-ключ · "+meta.name,1024);
      form.className="serviceFields125";
      const account=meta.account?field("Account ID · "+meta.name,96):null;
+     if(slot==="cf_image"&&account){
+       account.placeholder="1 · Account ID · 32 символа";
+       key.placeholder="2 · API Token · cfut_… / cfat_…";
+       const hint=node("small","В адресе кабинета Account ID стоит сразу после dash.cloudflare.com/. Вставляй только 32 знака, без ссылки. Не используй Zone ID или User ID.");
+       row.append(hint);
+     }
      if(account)form.append(account);form.append(key);if(!anonymous)row.append(form);
      const bar=node("div",""),result=node("div","");
      result.className="serviceResult125";result.setAttribute("role","status");
@@ -272,7 +278,7 @@ window.Shell112=(()=>{
          }
          if(action==="remove"&&!confirm(anonymous?"Отключить AI Horde без регистрации?":"Удалить ключ "+meta.name+" с этого компьютера?"))return;
          serviceBusy=true;lockServices125();
-         result.textContent=action==="check"?(anonymous?"Проверяю доступность AI Horde… До 40 с.":["hf_image","horde_image"].includes(slot)?"Проверяю ключ… До 40 с с учётом повторного соединения.":"Проверяю ключ…"):"Выполняю…";
+         result.textContent=action==="check"?(anonymous?"Проверяю доступность AI Horde… До 40 с.":slot==="cf_image"?"Проверяю токен и каталог Workers AI… До 24 с.":["hf_image","horde_image"].includes(slot)?"Проверяю ключ… До 40 с с учётом повторного соединения.":"Проверяю ключ…"):"Выполняю…";
          try{
            const reply=await rpc("keys125",payload);
            if(!current())return;
@@ -280,7 +286,7 @@ window.Shell112=(()=>{
            for(const secret of [payload.key,payload.account])if(secret)text=text.replaceAll(secret,"•••");
            result.textContent=text;
            if(!reply.ok){
-             if(action==="check"&&["horde_image","hf_image","horde_anon_image"].includes(slot)){
+             if(action==="check"&&["cf_image","horde_image","hf_image","horde_anon_image"].includes(slot)){
                await refresh();
                if(!current())return;
                const failure=window.Resources125?.status(reply.reason)||"Проверка не завершена";

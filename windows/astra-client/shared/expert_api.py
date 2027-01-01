@@ -878,7 +878,7 @@ def valid(name,key):
     if name in TEXT_EXTRAS and key.startswith(("AIza","AQ.","sk-","github_pat_","ghp_","hf_")):return False
     return not PROVIDERS[name][3]
 
-_BLOCKED_REPLY=re.compile(r"<think|<script|nvapi-|gsk_|sk-or-|csk-|tvly-|hf_|github_pat_|-----BEGIN [\w ]*PRIVATE KEY",re.I)
+_BLOCKED_REPLY=re.compile(r"<think|<script|nvapi-|gsk_|sk-or-|cf[ua]t_|csk-|tvly-|hf_|github_pat_|-----BEGIN [\w ]*PRIVATE KEY",re.I)
 
 def _groq_chat(response,on_delta,cancelled):
     """Bound SSE bytes and accept only choice zero's public content, never reasoning."""
