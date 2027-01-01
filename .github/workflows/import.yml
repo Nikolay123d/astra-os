@@ -1,0 +1,119 @@
+name: Windows 1.1.1 RC12.7 - verify and publish Windows prerelease
+on:
+  push:
+    branches:
+      - release/import-verified-windows-111-rc12-7
+permissions:
+  contents: write
+concurrency: astra-windows-v111rc12-7-import
+jobs:
+  import:
+    if: github.repository == 'Nikolay123d/astra-os' && !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Verify the RC12.3 base and rebuild the RC12.7 installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "f41161b74f07f912eedd4b461ca90c98805c9b7bcd9ec24f4c042839dc6e9039  files/SHA256SUMS.txt" | sha256sum --strict --check
+          echo "213f23424f7c7e709baf880de9cb66e5a849dacd3af10edd8522800f3217cd13  scan_public.py" | sha256sum --strict --check
+          echo "4ad836091e3695f13f59c115b8ded33c4876ee7f73b8dea4b2242f4843d81c7e  restore_artifact.py" | sha256sum --strict --check
+          echo "6f3747801eea3fd2399e99b9acb3fd90485f53b6c92d80a2a3ea209530b1aa0b  ranges.json" | sha256sum --strict --check
+          echo "6abf42a23b79b3a6e4c1b6e56de17e0228fbc8f724993ff045df193ba5b209e8  updated.bin" | sha256sum --strict --check
+          curl -q --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 20 --max-time 540 https://github.com/Nikolay123d/astra-os/releases/download/v1.1.1-windows-rc12.3/AstraOS-1.1.1-rc12.3-Windows-x64.exe -o baseline.exe
+          python3 restore_artifact.py
+          cd files
+          echo "6d5e91fb198d19b319b8b985173abf05228731a561167a384c0cf780f76a2cc6  AstraOS-1.1.1-rc12.7-Windows-x64.exe" | sha256sum --strict --check
+          sha256sum --strict --ignore-missing --check SHA256SUMS.txt
+          unzip -tq AstraOS-1.1.1-rc12.7-Windows-Source.zip
+          unzip -tq AstraOS-1.1.1-rc12.7-Windows-Evidence.zip
+          python3 - <<'PY'
+          from pathlib import Path
+          import json
+          import zipfile
+          source="08b83580df67d42e5616dd55ab814271a9212e0b"
+          sha="6d5e91fb198d19b319b8b985173abf05228731a561167a384c0cf780f76a2cc6"
+          exe="AstraOS-1.1.1-rc12.7-Windows-x64.exe"
+          with zipfile.ZipFile("AstraOS-1.1.1-rc12.7-Windows-Source.zip") as src:
+              if src.comment!=source.encode() or "NOTICE.md" not in src.namelist() or "windows/BUILD_INSTRUCTIONS.md" not in src.namelist():
+                  raise SystemExit("Incorrect Windows source commit or missing notices")
+              if any(f!="NOTICE.md" and not f.startswith("windows/") for f in src.namelist()):
+                  raise SystemExit("Unexpected source root")
+          with zipfile.ZipFile("AstraOS-1.1.1-rc12.7-Windows-Evidence.zip") as evidence:
+              proof=evidence.read("verified.txt").decode("utf8")
+              check=json.loads(evidence.read("stream-check.json"))
+              smoke=json.loads(evidence.read("installer-check.json"))
+              if not (source in proof and sha in proof and "RC12" in proof and check["file"]==exe and check["version"]=="1.1.1-rc12.7" and check["sha"].lower()==sha and check["size"]==Path(exe).stat().st_size and smoke["file"]==exe and smoke["sha256"].lower()==sha and smoke["isolated"] is True and smoke["command"]=="--verify" and smoke["returncode"]==0):
+                  raise SystemExit("Incorrect public evidence pins")
+              for key in "home browser memory planner offer live recognition".split():
+                  data=evidence.read(key+".png")
+                  if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+                      raise SystemExit("Invalid screenshot: "+key)
+                  with Path("rc12-"+key+".png").open("xb") as target:
+                      target.write(data)
+          files = {f.name for f in Path(".").iterdir()}
+          inventory = {line.split("  ",1)[1] for line in Path("SHA256SUMS.txt").read_text("ascii").splitlines()}
+          if len(inventory)!=13 or files != inventory | {"SHA256SUMS.txt"}:
+              raise SystemExit("Unexpected release inventory")
+          PY
+          sha256sum --strict --check SHA256SUMS.txt
+          python3 -B ../scan_public.py *.exe *.zip *.md
+      - name: Publish RC12.7 as a prerelease and compare release digests
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SRC: '08b83580df67d42e5616dd55ab814271a9212e0b'
+          TAG: v1.1.1-windows-rc12.7
+          EXE: AstraOS-1.1.1-rc12.7-Windows-x64.exe
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$SRC" --jq .sha)" = "$SRC"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/windows/1.1.1-rc12.7" --jq .object.sha)" = "$SRC"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq length)" = 0
+          cd files
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$SRC" --prerelease --latest=false --title 'Astra OS 1.1.1-rc12.7 · Windows x64 · Aurora · Проверочная версия' --notes-file CHANGELOG.md "$EXE" *.zip *.md rc12-*.png SHA256SUMS.txt
+          # Capture GitHub's timestamp, not the runner clock or commit time.
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json publishedAt,targetCommitish,isDraft,isPrerelease > ../initial.json
+          python3 - <<'PY'
+          import json,os
+          from datetime import datetime,timezone
+          from zoneinfo import ZoneInfo
+          from pathlib import Path
+          row=json.loads(Path("../initial.json").read_text("utf8"))
+          if row["isDraft"] or not row["isPrerelease"] or not row["publishedAt"] or row["targetCommitish"]!=os.environ["SRC"]:
+              raise SystemExit("Unexpected release status or source")
+          utc=datetime.fromisoformat(row["publishedAt"].replace("Z","+00:00")).astimezone(timezone.utc)
+          local=utc.astimezone(ZoneInfo("Europe/Prague"))
+          header=f"**Опубликовано {local:%d.%m.%Y в %H:%M:%S %Z} (Europe/Prague) · {utc:%Y-%m-%d %H:%M:%S UTC}**"
+          body=Path("CHANGELOG.md").read_text("utf-8-sig").strip()
+          Path("../notes.md").write_text(header+"\n\n"+body+"\n","utf8")
+          print(header)
+          PY
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file ../notes.md
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json publishedAt,isDraft,isPrerelease,body,assets > ../result.json
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$SRC"
+          python3 - <<'PY'
+          from pathlib import Path
+          import json,hashlib
+          result=json.loads(Path("../result.json").read_text("utf8"))
+          if result["isDraft"] or not result["isPrerelease"]:
+              raise SystemExit("Not a public prerelease")
+          if result["publishedAt"]!=json.loads(Path("../initial.json").read_text("utf8"))["publishedAt"]:
+              raise SystemExit("Published timestamp changed unexpectedly")
+          if result["body"].strip().replace("\r\n","\n")!=Path("../notes.md").read_text("utf8").strip():
+              raise SystemExit("Release note mismatch")
+          assets={a["name"]:a for a in result["assets"]}
+          if set(assets)!={f.name for f in Path(".").iterdir()}:
+              raise SystemExit("GitHub inventory mismatch")
+          for name,asset in assets.items():
+              f=Path(name)
+              with f.open("rb") as h:
+                  digest="sha256:"+hashlib.file_digest(h,"sha256").hexdigest()
+              if asset["state"]!="uploaded" or asset["size"]!=f.stat().st_size or asset["digest"]!=digest:
+                  raise SystemExit("GitHub asset mismatch "+name)
+          print("GitHub prerelease verified",len(assets))
+          PY
